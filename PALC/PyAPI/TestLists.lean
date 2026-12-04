@@ -69,6 +69,13 @@ open PastaLean
 #guard_msgs in
 #eval pyInsert [1, 2, 3] 99 42
 
+#guard
+  (pyInsert ([] : List Nat) 0 42).length == 1 &&
+  (pyInsert [1, 2, 3] 1 42).length == 4 &&
+  (pyInsert [1, 2, 3] 3 42).length == 4 &&
+  (pyInsert [1, 2, 3] 99 42).length == 4 &&
+  (pyInsert [1, 2, 3] (-5) 42).length == 4
+
 /-! ### Array-backed sequences (`'rn` twin) — numerical parity with the `List` ops.
 
 The runnable twin backs Python `list` with `Array α` for O(1) append/index (vs `List`'s O(n)),
