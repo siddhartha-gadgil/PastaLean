@@ -160,9 +160,12 @@ theorem pyListCount_extend [DecidableEq α] (xs ys : List α) (elem : α) :
 
 theorem pyInsert_length_increase_one (xs : List α) (idx : Int) (elem : α) :
   (pyInsert xs idx elem).length = xs.length + 1 := by
-    unfold pyInsert pyListInsert
-    grind only [usr List.append_assoc, = List.length_append, = List.cons_append, = List.length_drop,
-      = List.length_take, = List.length_cons, = min_def, = List.length_nil, #ecfa, #80a4]
+  unfold pyInsert pyListInsert
+  split_ifs with h_nonneg h_in_bounds
+  · simp [List.length_take, List.length_drop, Nat.min_eq_left h_in_bounds]
+    omega
+  · simp
+  · simp
 
 theorem pyInsert_eq_append (xs : List α) (idx : Int) (elem : α) (h : idx >= xs.length) :
   pyInsert xs idx elem = pyAppend xs elem := by
