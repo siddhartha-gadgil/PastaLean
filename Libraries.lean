@@ -12,8 +12,6 @@ import Libraries.datetime.Timezone
 import Libraries.datetime.Time
 import Libraries.datetime.Datetime
 import Libraries.datetime.Mapping
-import Libraries.heapq.Converted
-import Libraries.heapq.TheoremsHeapq
 import Libraries.functools.FunctoolsDef
 import Libraries.functools.Mapping
 import Libraries.itertools.ItertoolsDef

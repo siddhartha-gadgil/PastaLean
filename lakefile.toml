@@ -15,12 +15,12 @@ rev = "master"
 [[require]]
 name = "verso-slides"
 scope = "leanprover"
-rev = "v4.36.0"
+rev = "v4.37.0-rc2"
 
 [[require]]
 name = "mathlib"
 scope = "leanprover-community"
-rev = "v4.36.0"
+rev = "v4.37.0-rc2"
 
 [[lean_lib]]
 name = "PastaLean"
