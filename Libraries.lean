@@ -5,6 +5,9 @@ import Libraries.bisect.BisectDef
 import Libraries.bisect.Mapping
 import Libraries.collections.CollectionsDef
 import Libraries.collections.Mapping
+import Libraries.heapq.Shim
+import Libraries.heapq.Converted
+import Libraries.heapq.TheoremsHeapq
 import Libraries.functools.FunctoolsDef
 import Libraries.functools.Mapping
 import Libraries.itertools.ItertoolsDef
