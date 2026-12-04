@@ -31,19 +31,21 @@ noncomputable def euclidean_distance := fun (p1 : List Int) ↦ fun (p2 : List I
 
 attribute [simp] euclidean_distance
 
-def euclidean_distance'rn : List Int → List Int → PastaLean.PyExcept Float := fun (p1 : List Int) ↦
-  fun (p2 : List Int) ↦ do
-  if h_1 : PastaLean.pyLen p1 != PastaLean.pyLen p2 then 
-    throw
-        (PastaLean.PyException.Raise "ValueError" (ToString.toString "Points must have the same number of dimensions"))
-  -- Using zip, list comprehension, and math.pow
-  let mut sq_diffs :=
-    ((PastaLean.pyIter (PastaLean.pyZip p1 p2)).map fun (p'_pair_1 : Int × Int) =>
-        let a := Prod.fst p'_pair_1;
-        let b := Prod.snd p'_pair_1;
-        Libraries.math.pyMathPow (a -ₚ b) (2 : Int)) |>.toArray
-  let p'_ret_1 := Libraries.math.pyMathSqrt (PastaLean.pySum sq_diffs)
-  return p'_ret_1
+def euclidean_distance'rn := fun (p1 : List Int) ↦ fun (p2 : List Int) ↦
+  ((do
+      if h_1 : PastaLean.pyLen p1 != PastaLean.pyLen p2 then 
+        throw
+            (PastaLean.PyException.Raise "ValueError"
+              (ToString.toString "Points must have the same number of dimensions"))
+      -- Using zip, list comprehension, and math.pow
+      let mut sq_diffs :=
+        ((PastaLean.pyIter (PastaLean.pyZip p1 p2)).map fun (p'_pair_1 : Int × Int) =>
+            let a := Prod.fst p'_pair_1;
+            let b := Prod.snd p'_pair_1;
+            Libraries.math.pyMathPow (a -ₚ b) (2 : Int)) |>.toArray
+      let p'_ret_1 := Libraries.math.pyMathSqrt (PastaLean.pySum sq_diffs)
+      return p'_ret_1) :
+    PastaLean.PyExcept _)
 
 noncomputable def find_nearest_neighbor := fun (target : List Int) ↦ fun (dataset : List (List Int)) ↦
   ((do
@@ -76,33 +78,34 @@ noncomputable def find_nearest_neighbor := fun (target : List Int) ↦ fun (data
 
 attribute [simp] find_nearest_neighbor
 
-def find_nearest_neighbor'rn : List Int → List (List Int) → PastaLean.PyExcept (Float × List Int) :=
-  fun (target : List Int) ↦ fun (dataset : List (List Int)) ↦ do
-  try
-    -- Calculate distances using list comprehension
-    let mut distances :=
-      (← (PastaLean.pyIter dataset).mapM fun (point : List Int) => euclidean_distance'rn target point)
-    -- Find the minimum distance
-    let mut min_dist := PastaLean.pyMin distances
-    -- Find the index of the minimum distance
-    -- Using a loop since index() might not be supported based on tests
-    let mut min_index : Int := -(1 : Int)
-    for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate distances))do
-      let i := Prod.fst p'_pair_1
-      let d := Prod.snd p'_pair_1
-      if h_1 : d == min_dist then 
-        min_index := i
-        break
-    let p'_ret_1 := (min_dist, dataset⦋min_index⦌)
-    return p'_ret_1
-  catch caught =>
-    if (caught).OfKind == "ValueError" then 
-      let e := caught
-      let _ ← pyPrintIO [pyPrintArg s! "Error calculating distances: {e}"]
-      let p'_ret_2 := (-(1.0 : Float), [])
-      return p'_ret_2
-    else
-      throw caught
+def find_nearest_neighbor'rn := fun (target : List Int) ↦ fun (dataset : List (List Int)) ↦
+  ((do
+      try
+        -- Calculate distances using list comprehension
+        let mut distances :=
+          (← (PastaLean.pyIter dataset).mapM fun (point : List Int) => euclidean_distance'rn target point)
+        -- Find the minimum distance
+        let mut min_dist := PastaLean.pyMin distances
+        -- Find the index of the minimum distance
+        -- Using a loop since index() might not be supported based on tests
+        let mut min_index : Int := -(1 : Int)
+        for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate distances))do
+          let i := Prod.fst p'_pair_1
+          let d := Prod.snd p'_pair_1
+          if h_1 : d == min_dist then 
+            min_index := i
+            break
+        let p'_ret_1 := (min_dist, dataset⦋min_index⦌)
+        return p'_ret_1
+      catch caught =>
+        if (caught).OfKind == "ValueError" then 
+          let e := caught
+          let _ ← pyPrintIO [pyPrintArg s! "Error calculating distances: {e}"]
+          let p'_ret_2 := (-(1.0 : Float), [])
+          return p'_ret_2
+        else
+          throw caught) :
+    PastaLean.PyExcept (Float × List Int))
 
 noncomputable def run_example :=
   ((do

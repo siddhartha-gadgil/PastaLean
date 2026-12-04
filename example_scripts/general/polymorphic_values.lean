@@ -55,29 +55,33 @@ theorem add_thm : ∀ (a : PyAny), ∀ (b : PyAny), a +ₚ b +ₚ b = a +ₚ (b 
 
 -- A try/except whose branches return different types (int vs str) → the whole function is PyAny,
 -- so the `PyExcept _` codomain in Exceptions.lean infers `PyAny` on its own.
-def describe : Int → PastaLean.ProofMode.PyProofM PastaLean.PyAny := fun (x : Int) ↦ do
-  try
-    if h_1 : x < (0 : Int) then 
-      throw (PastaLean.PyException.Raise "ValueError" "")
-    return (x : PastaLean.PyAny)
-  catch caught =>
-    if (caught).OfKind == "ValueError" then 
-      return ("negative" : PastaLean.PyAny)
-    else
-      throw caught
+def describe := fun (x : Int) ↦
+  ((do
+      try
+        if h_1 : x < (0 : Int) then 
+          throw (PastaLean.PyException.Raise "ValueError" "")
+        return (x : PastaLean.PyAny)
+      catch caught =>
+        if (caught).OfKind == "ValueError" then 
+          return ("negative" : PastaLean.PyAny)
+        else
+          throw caught) :
+    PastaLean.ProofMode.PyProofM PastaLean.PyAny)
 
 attribute [simp] describe
 
-def describe'rn : Int → PastaLean.PyExcept PastaLean.PyAny := fun (x : Int) ↦ do
-  try
-    if h_1 : x < (0 : Int) then 
-      throw (PastaLean.PyException.Raise "ValueError" "")
-    return (x : PastaLean.PyAny)
-  catch caught =>
-    if (caught).OfKind == "ValueError" then 
-      return ("negative" : PastaLean.PyAny)
-    else
-      throw caught
+def describe'rn := fun (x : Int) ↦
+  ((do
+      try
+        if h_1 : x < (0 : Int) then 
+          throw (PastaLean.PyException.Raise "ValueError" "")
+        return (x : PastaLean.PyAny)
+      catch caught =>
+        if (caught).OfKind == "ValueError" then 
+          return ("negative" : PastaLean.PyAny)
+        else
+          throw caught) :
+    PastaLean.PyExcept PastaLean.PyAny)
 
 def main : IO Unit := do
   let inputText ← IO.getStdin >>= fun h => h.readToEnd

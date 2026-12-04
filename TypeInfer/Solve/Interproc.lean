@@ -382,10 +382,18 @@ partial def collectSigs (module : Json) (seedSigs : Sigs := {}) (seedParams : Pa
         -- Infer the body env ONCE and reuse it for both the return type and the call-site refinement
         -- (the return and the calls need the same env, so `returnTypeOf`'s internal re-inference was
         -- pure duplication — the single dominant cost of a fixpoint iteration).
-        let env := inferFunction sigs fnEnv hints fn
+        let env := inferFunction sigs fnEnv hints fn params
         nextSigs := nextSigs.insert name (returnTypeFromEnv sigs env fn)
         nextParams := refineFrom nextParams (collectCalls sigs env pnames fn)
         nextParams := refineFrom nextParams (collectMethodCalls sigs env classNames methodSelf pnames fn)
+        -- Publish what `fn`'s OWN body taught about its parameters (`heap[pos] = v` ⇒ `list`). Call
+        -- sites alone never learn it, so `heapify(x)` could not read `x : list` off `_siftup(x, i)`.
+        -- Fills `unknown` slots only, keeping the fixpoint monotone.
+        let pnamesFn := paramNames fn
+        let cur := (nextParams.get? name).getD (Array.replicate pnamesFn.size .unknown)
+        nextParams := nextParams.insert name ((Array.range cur.size).map fun i =>
+          if cur[i]! == .unknown then ((pnamesFn[i]?).bind (fun p => env.get? p)).getD .unknown
+          else cur[i]!)
     -- Class methods: refine callees from each method body, with `self` typed to its class.
     for (cls, mn, m) in methodEntries do
       let key := s!"{cls}.{mn}"
@@ -395,7 +403,7 @@ partial def collectSigs (module : Json) (seedSigs : Sigs := {}) (seedParams : Pa
       let hints := match (baseMap.find? (·.1 == cls)).bind (·.2[0]?) with
         | some b => hints.insert "super#cls" (.cls b)
         | none => hints
-      let env := inferFunction sigs fnEnv hints m
+      let env := inferFunction sigs fnEnv hints m params
       let ret := returnTypeFromEnv sigs env m
       nextSigs := nextSigs.insert key ret
       -- Also store the method's FUNCTION type under a `#fn`-suffixed key (no Python name has `#`), so a

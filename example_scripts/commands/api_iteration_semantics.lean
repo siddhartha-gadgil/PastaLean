@@ -105,12 +105,13 @@ def greedy_flips := fun (nums : List Int) ↦
         let x := Prod.snd p'_pair_1
         if h_1 : x = (0 : Int) then 
           if h_2 : i +ₚ (2 : Int) ≥ PastaLean.pyLen nums then 
-            let p'_ret_1 := -(1 : Int)
+            let p'_ret_1 := (-(1 : Int), nums)
             return p'_ret_1
           nums := PastaLean.pySetItem nums (i +ₚ (1 : Int)) (PastaLean.pyBitXor nums⦋i +ₚ (1 : Int)⦌ (1 : Int))
           nums := PastaLean.pySetItem nums (i +ₚ (2 : Int)) (PastaLean.pyBitXor nums⦋i +ₚ (2 : Int)⦌ (1 : Int))
           ops := ops +ₚ (1 : Int)
-      return ops)
+      let p'_ret_1 := (ops, nums)
+      return p'_ret_1)
 
 attribute [simp, taste_ingr] greedy_flips
 
@@ -129,12 +130,13 @@ def greedy_flips'rn := fun (nums : List Int) ↦
         let x := Prod.snd p'_pair_1
         if h_1 : x == (0 : Int) then 
           if h_2 : i +ₚ (2 : Int) ≥ PastaLean.pyLen nums then 
-            let p'_ret_1 := -(1 : Int)
+            let p'_ret_1 := (-(1 : Int), nums)
             return p'_ret_1
           nums := PastaLean.pySetItem nums (i +ₚ (1 : Int)) (PastaLean.pyBitXor nums⦋i +ₚ (1 : Int)⦌ (1 : Int))
           nums := PastaLean.pySetItem nums (i +ₚ (2 : Int)) (PastaLean.pyBitXor nums⦋i +ₚ (2 : Int)⦌ (1 : Int))
           ops := ops +ₚ (1 : Int)
-      return ops)
+      let p'_ret_1 := (ops, nums)
+      return p'_ret_1)
 
 def flip_invert := fun (image : List (List Int)) ↦
   Id.run
@@ -186,9 +188,11 @@ def main' :=
       let _ ←
         PastaLean.ProofMode.pyPrintProof
             [pyPrintArg (feb_days (2004 : Int)), pyPrintArg (feb_days (1900 : Int)), pyPrintArg (feb_days (2000 : Int))]
-      let _ ←
-        PastaLean.ProofMode.pyPrintProof
-            [pyPrintArg (greedy_flips [(0 : Int), (1 : Int), (1 : Int), (1 : Int), (0 : Int), (0 : Int)])]
+      let p'_unpack_value_1 := greedy_flips [(0 : Int), (1 : Int), (1 : Int), (1 : Int), (0 : Int), (0 : Int)]
+      let p'_unpack_pair_1 := p'_unpack_value_1
+      let mut p'_thread_t1 := Prod.fst p'_unpack_pair_1
+      let mut _ := Prod.snd p'_unpack_pair_1
+      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg p'_thread_t1]
       let _ ←
         PastaLean.ProofMode.pyPrintProof
             [pyPrintArg
@@ -212,8 +216,11 @@ def main''rn :=
         pyPrintIO
             [pyPrintArg (feb_days'rn (2004 : Int)), pyPrintArg (feb_days'rn (1900 : Int)),
               pyPrintArg (feb_days'rn (2000 : Int))]
-      let _ ←
-        pyPrintIO [pyPrintArg (greedy_flips'rn [(0 : Int), (1 : Int), (1 : Int), (1 : Int), (0 : Int), (0 : Int)])]
+      let p'_unpack_value_1 := greedy_flips'rn [(0 : Int), (1 : Int), (1 : Int), (1 : Int), (0 : Int), (0 : Int)]
+      let p'_unpack_pair_1 := p'_unpack_value_1
+      let mut p'_thread_t1 := Prod.fst p'_unpack_pair_1
+      let mut _ := Prod.snd p'_unpack_pair_1
+      let _ ← pyPrintIO [pyPrintArg p'_thread_t1]
       let _ ←
         pyPrintIO
             [pyPrintArg

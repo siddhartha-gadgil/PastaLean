@@ -15,8 +15,7 @@ namespace PastaLean.User.Root
 
 -- A `@cache` DP whose recursion sits inside a list comprehension: the runnable twin memoizes it
 -- via a monadic `mapM` over the shared `StateM` cache (turning exponential into polynomial).
-private partial def _max_score'dfs : Int → List Int → Int → Int := fun (i : Int) ↦ fun (nums : List Int) ↦
-  fun (n : Int) ↦
+partial def _max_score'dfs : Int → List Int → Int → Int := fun (i : Int) ↦ fun (nums : List Int) ↦ fun (n : Int) ↦
   if i ≥ n -ₚ (1 : Int) then (0 : Int)
   else
     PastaLean.pyMax

@@ -16,8 +16,8 @@ namespace PastaLean.User.Root
 -- A @cache-memoized recursive DP whose body REASSIGNS a parameter (`k += ...`). The memoized run-twin
 -- binds params as immutable binders, so each mutated param needs a `let mut k := k` shadow — without it
 -- the reassignment fails to elaborate ("`k` cannot be mutated").
-private partial def _ways'dfs : Int → Int → String → Int → Int := fun (i : Int) ↦ fun (k : Int) ↦
-  fun (corridor : String) ↦ fun (n : Int) ↦
+partial def _ways'dfs : Int → Int → String → Int → Int := fun (i : Int) ↦ fun (k : Int) ↦ fun (corridor : String) ↦
+  fun (n : Int) ↦
   Id.run
     (do
       let mut k := k

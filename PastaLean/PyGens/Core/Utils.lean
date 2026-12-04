@@ -498,39 +498,32 @@ def pythonNameIsPrivate (name : String) : Bool :=
     && name != "_"                                  -- bare `_` is the wildcard
     && !(name.startsWith "__" && name.endsWith "__") -- `__dunder__` is public
 
-/-- The `visibility` slot of `declModifiers`, whose shape is
-`docComment? attributes? visibility? noncomputable? unsafe? (partial|nonrec)?`. -/
-private def declModifiersVisibilityIdx : Nat := 2
+/-- The `declModifiers` slots holding `private` and `protected` — two separate optional slots,
+not one `visibility` slot. -/
+private def declModifiersVisibilityIdxs : Array Nat := #[2, 3]
 
-/-- Splice a `private` modifier into an existing `def`/declaration command.
-
-`private` is a `declModifiers` prefix the parser only accepts directly before `def`, so we harvest
-the modifier from a throwaway declaration and set it into the target's `declModifiers`. Only the
-visibility slot is overwritten: replacing the whole node would drop `partial`/`noncomputable`.
-Non-declaration commands are unchanged. -/
-def makeCommandPrivate (cmd : TSyntax `command) : PygenM (TSyntax `command) := do
-  let template ← `(command| private def __PastaLean_priv_tmpl := ())
-  let privVisibility := match template.raw with
-    | .node _ ``Lean.Parser.Command.declaration #[.node _ _ mods, _] =>
-        mods[declModifiersVisibilityIdx]!
-    | _ => Syntax.missing
+/-- Copy a visibility modifier onto a declaration command, harvested from a throwaway declaration
+(the parser accepts it only directly before `def`). Only the visibility slots are overwritten:
+replacing the whole node would drop `partial`/`noncomputable`. -/
+private def withVisibilityOf (template cmd : TSyntax `command) : PygenM (TSyntax `command) := do
+  let tmplMods := match template.raw with
+    | .node _ ``Lean.Parser.Command.declaration #[.node _ _ mods, _] => mods
+    | _ => #[]
   match cmd.raw with
   | .node info ``Lean.Parser.Command.declaration #[.node modInfo modKind mods, decl] =>
-      let mods := mods.set! declModifiersVisibilityIdx privVisibility
+      if mods.size != tmplMods.size then return cmd
+      let mods := declModifiersVisibilityIdxs.foldl (fun ms i => ms.set! i tmplMods[i]!) mods
       return ⟨.node info ``Lean.Parser.Command.declaration #[.node modInfo modKind mods, decl]⟩
   | _ => return cmd
 
-/--
-Prefix a top-level `def` command with `private` when its Python `name` follows the
-leading-underscore privacy convention, so it cannot be imported from other modules
-(matching Python's intent). Names are otherwise preserved verbatim (`_foo` stays `_foo`).
-Null-node command wrappers (multiple commands) are returned unchanged.
--/
-def applyPrivacy (name : String) (cmd : TSyntax `command) : PygenM (TSyntax `command) := do
-  if pythonNameIsPrivate name && !cmd.raw.isOfKind nullKind then
-    makeCommandPrivate cmd
-  else
-    pure cmd
+/-- Genuinely non-importable — for a declaration PastaLean invents, which no Python name refers to. -/
+def makeCommandPrivate (cmd : TSyntax `command) : PygenM (TSyntax `command) := do
+  withVisibilityOf (← `(command| private def __PastaLean_priv_tmpl := ())) cmd
 
+/-- No visibility modifier for a Python `_name`: the leading underscore is a convention, not
+enforcement (`m._foo` is legal), and a `private`/`protected` def would put a converted library's
+helpers out of reach of theorems in other modules. The name is kept verbatim. -/
+def applyPrivacy (_name : String) (cmd : TSyntax `command) : PygenM (TSyntax `command) :=
+  pure cmd
 
 end PastaLean

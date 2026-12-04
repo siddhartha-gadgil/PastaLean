@@ -13,6 +13,7 @@ from .toplevel_state import (
     annotate_main_entrypoint,
     annotate_toplevel_state,
     annotate_if_assigned_names,
+    _MUTATING_METHODS,
 )
 from .contract_passta import CONTRACT_FUNCS as PASSTA_STAR_MEMBERS
 from ..backend import LeanBackendClient
@@ -1639,6 +1640,7 @@ def translate_to_json(source_code, filepath=None, best_effort=False, infer_only=
             logger.warning("  unsupported: %s", src)
     rename_reserved_shadows(data)
     annotate_library_imports(data)          # inference reads library_module/member
+    annotate_threaded_params(data)          # a top-level mutator hands its parameter back
     if not infer_only:
         annotate_exception_effects(data)    # codegen effects only — the inferTypes task ignores them
         annotate_io_effects(data)
@@ -1989,6 +1991,208 @@ def _stamp_class_dispatch(ast_json):
     walk_stmts(body, {}, None)
     return ast_json
 
+
+
+# --------------------------------------------------------------------------------------------
+# Top-level mutated-parameter threading
+# --------------------------------------------------------------------------------------------
+
+# Free functions whose first argument is mutated in place. Mirrors `mutatingFreeFn`
+# (`PyGens/Transform/ClosureConvert.lean`), which codegen already lowers to a receiver rebind.
+_MUTATING_FREE_FNS = frozenset(
+    {"heappush", "heappop", "heapify", "heapreplace", "heappushpop"}
+)
+
+
+def _target_root_name(target):
+    """Root `Name` id of `x`, `x[i]`, `x.f`, `x[i].g`; `None` if not rooted at a plain name."""
+    while isinstance(target, dict) and target.get("node_type") in ("Subscript", "Attribute"):
+        target = target.get("value")
+    if isinstance(target, dict) and target.get("node_type") == "Name":
+        return target.get("id")
+    return None
+
+
+def _target_in_place_roots(target):
+    """Names an assign target mutates IN PLACE (`xs[i] = v`, `xs.f = v`, or a tuple of those).
+    A bare `Name` target is a local REBIND, which never reaches the caller, so it is excluded —
+    the same split `targetInPlaceMutates` makes on the Lean side."""
+    roots = set()
+    if not isinstance(target, dict):
+        return roots
+    node_type = target.get("node_type")
+    if node_type in ("Subscript", "Attribute"):
+        root = _target_root_name(target)
+        if root:
+            roots.add(root)
+    elif node_type in ("Tuple", "List"):
+        for elt in target.get("elts", []):
+            roots |= _target_in_place_roots(elt)
+    return roots
+
+
+def _body_in_place_mutations(fn, thread_table):
+    """Names `fn`'s own body mutates in place. `thread_table` maps a top-level function name to the
+    parameter positions it threads, so a call `g(xs, …)` to an already-threading `g` counts as
+    mutating `xs` — this is what carries `_siftdown`'s mutation out through `heappush`."""
+    mutated = set()
+    for node in _func_own_body_nodes(fn):
+        node_type = node.get("node_type")
+        if node_type in ("Assign", "AnnAssign", "AugAssign"):
+            mutated |= _target_in_place_roots(node.get("target"))
+        elif node_type == "Delete":
+            # `del xs[0]` / `del d[k]` mutates the container through a subscript, exactly as an
+            # indexed write does; `del x` on a bare name only unbinds a local.
+            for target in node.get("targets", []):
+                mutated |= _target_in_place_roots(target)
+        elif node_type == "Call":
+            func = node.get("func")
+            if not isinstance(func, dict):
+                continue
+            if func.get("node_type") == "Attribute":
+                if func.get("attr") in _MUTATING_METHODS:
+                    root = _target_root_name(func.get("value"))
+                    if root:
+                        mutated.add(root)
+            elif func.get("node_type") == "Name":
+                callee = func.get("id")
+                args = node.get("args", [])
+                positions = list(thread_table.get(callee, ()))
+                if callee in _MUTATING_FREE_FNS:
+                    positions.append(0)
+                for pos in positions:
+                    if pos < len(args):
+                        root = _target_root_name(args[pos])
+                        if root:
+                            mutated.add(root)
+    return mutated
+
+
+def _name_used_as_value(module_json, name):
+    """Is `name` referenced anywhere other than the callee position of a call? Threading changes a
+    function's result shape, so a reference that escapes as a value (`sorted(xs, key=f)`, `g = f`)
+    cannot be threaded — the same case `closureConvertFunction` refuses for nested helpers."""
+    for node in _walk_json_nodes(module_json):
+        if not isinstance(node, dict) or node.get("node_type") != "Name":
+            continue
+        if node.get("id") != name:
+            continue
+        if not node.get("_callee_position"):
+            return True
+    return False
+
+
+def _mark_callee_positions(module_json):
+    """Stamp `_callee_position` on each `Call.func` that is a plain `Name`, so `_name_used_as_value`
+    can tell a call from a reference. Removed again once the analysis is done."""
+    for node in _walk_json_nodes(module_json):
+        if isinstance(node, dict) and node.get("node_type") == "Call":
+            func = node.get("func")
+            if isinstance(func, dict) and func.get("node_type") == "Name":
+                func["_callee_position"] = True
+
+
+def _clear_callee_positions(module_json):
+    for node in _walk_json_nodes(module_json):
+        if isinstance(node, dict):
+            node.pop("_callee_position", None)
+
+
+def annotate_threaded_params(module_json):
+    """Thread a TOP-LEVEL function's mutated parameters back to its callers.
+
+    Python passes containers by reference, so `def push(h, x): h.append(x)` is visible to the caller.
+    Lean has no such thing under value semantics, so the mutated parameter is handed back on the
+    return and every call site rebinds it — exactly what `closureConvertFunction` already does for
+    NESTED helpers (`ClosureConvert.lean`), what the class table does for self-mutating METHODS, and
+    what `Libraries/Mutator.lean` does for library mutators like `heappush`. Without it a top-level
+    mutator silently compiles to a no-op.
+
+    Stamps `_threaded_params` (the mutated parameter names, in parameter order) on the `FunctionDef`
+    and on every `Call` to it; the Lean backend, which sees one top-level statement at a time, reads
+    the stamp instead of re-deriving the whole-module fact."""
+    if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
+        return
+    body = module_json.get("body", [])
+    funcs = {
+        stmt["name"]: stmt
+        for stmt in body
+        if isinstance(stmt, dict)
+        and stmt.get("node_type") == "FunctionDef"
+        and isinstance(stmt.get("name"), str)
+    }
+    if not funcs:
+        return
+    params = {
+        name: [a.get("arg") for a in (fn.get("args") or {}).get("args", []) if isinstance(a, dict)]
+        for name, fn in funcs.items()
+    }
+
+    # Monotone fixpoint: a function threads a parameter it mutates directly, or passes to a
+    # function that threads that position.
+    table = {name: [] for name in funcs}
+    changed = True
+    while changed:
+        changed = False
+        for name, fn in funcs.items():
+            mutated = _body_in_place_mutations(fn, table)
+            positions = [i for i, p in enumerate(params[name]) if p and p in mutated]
+            if positions != table[name]:
+                table[name] = positions
+                changed = True
+
+    threaded = {name: pos for name, pos in table.items() if pos}
+    if not threaded:
+        return
+
+    _mark_callee_positions(module_json)
+    try:
+        for name in sorted(threaded):
+            if _name_used_as_value(module_json, name):
+                logger.warning(
+                    "'%s' mutates parameter(s) %s but is also used as a value; leaving it "
+                    "unthreaded (the mutation will not reach its callers).",
+                    name, ", ".join(params[name][i] for i in threaded[name]),
+                )
+                del threaded[name]
+    finally:
+        _clear_callee_positions(module_json)
+    if not threaded:
+        return
+
+    for name, positions in threaded.items():
+        funcs[name]["_threaded_params"] = [params[name][i] for i in positions]
+
+    # The Lean backend sees one top-level statement at a time, so a call site must carry everything
+    # the rewrite needs about its callee: which parameters come back, the callee's full parameter
+    # list (arity), and whether a value rides in front of them on the return tuple.
+    for node in _walk_json_nodes(module_json):
+        if not isinstance(node, dict) or node.get("node_type") != "Call":
+            continue
+        func = node.get("func")
+        if not isinstance(func, dict) or func.get("node_type") != "Name":
+            continue
+        callee = func.get("id")
+        positions = threaded.get(callee)
+        if not positions:
+            continue
+        node["_threaded_params"] = [params[callee][i] for i in positions]
+        node["_threaded_positions"] = list(positions)
+        node["_threaded_origparams"] = [p for p in params[callee] if p]
+        node["_threaded_has_value"] = _has_valued_return(funcs[callee])
+
+
+def _has_valued_return(fn):
+    """Does `fn`'s own body `return` a value anywhere? A threaded function that also returns a value
+    hands back `(value, …threaded)`, so the call site has to unpack one element further."""
+    for node in _func_own_body_nodes(fn):
+        if (
+            isinstance(node, dict)
+            and node.get("node_type") == "Return"
+            and node.get("value") not in (None, {})
+        ):
+            return True
+    return False
 
 def _lean_ident(name):
     """A safe Lean identifier from a Python name, or None if unusable."""

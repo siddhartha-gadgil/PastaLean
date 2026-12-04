@@ -13,7 +13,7 @@ set_option maxHeartbeats 200000
 
 namespace PastaLean.User.Root
 
-private def _count_interesting'zero :=
+def _count_interesting'zero :=
   (0 : Int)
 
 attribute [simp, taste_ingr] _count_interesting'zero
@@ -37,7 +37,7 @@ def count_interesting := fun (nums : List Int) ↦ fun (m : Int) ↦ fun (k : In
 
 attribute [simp, taste_ingr] count_interesting
 
-private def _count_interesting'zero'rn :=
+def _count_interesting'zero'rn :=
   (0 : Int)
 
 def count_interesting'rn := fun (nums : List Int) ↦ fun (m : Int) ↦ fun (k : Int) ↦

@@ -110,7 +110,8 @@ def bump := fun (head : Option ListNode) ↦
         head := some { (head).getD default with val := ((head).getD default).val +ₚ (1 : Int) }
         n := n +ₚ (1 : Int)
         head := ((head).getD default).next
-      return n)
+      let p'_ret_1 := (n, head)
+      return p'_ret_1)
 
 attribute [simp, taste_ingr] bump
 
@@ -123,7 +124,8 @@ def bump'rn := fun (head : Option ListNode'rn) ↦
         head := some { (head).getD default with val := ((head).getD default).val +ₚ (1 : Int) }
         n := n +ₚ (1 : Int)
         head := ((head).getD default).next
-      return n)
+      let p'_ret_1 := (n, head)
+      return p'_ret_1)
 
 -- Reassigning the Option-typed cursor itself, the standard linked-list walk.
 def total := fun (head : Option ListNode) ↦

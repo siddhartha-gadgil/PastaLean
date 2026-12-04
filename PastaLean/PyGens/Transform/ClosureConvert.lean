@@ -1204,4 +1204,99 @@ partial def closureConvertFunction (fnJson : Json) : PygenM (Array (Array Json) 
       current := rewritten
   return (groups, current)
 
+/-! ### Top-level mutated-parameter threading
+
+A TOP-LEVEL function that mutates a parameter in place (`def push(h, x): h.append(x)`) must hand it
+back for the same reason a nested helper must: Python passes containers by reference, so the caller
+sees the mutation, and Lean's value semantics do not. Without this the function compiles to a no-op.
+
+The whole-module fact — which parameter of which function is mutated, transitively through calls —
+is computed by the Python driver (`annotate_threaded_params`) and stamped as `_threaded_params` on
+the `FunctionDef` and on every `Call` to it, because the backend sees one top-level statement at a
+time. The rewrite itself is the machinery nested helpers already use, with the function keeping its
+own name and gaining no capture parameters.
+-/
+
+/-- The distinct threaded callees reachable in `json`: `(name, threaded, origParams, hasValue)`,
+read off the `_threaded_*` stamps the Python driver left on each `Call`. -/
+private partial def collectThreadedCallees (json : Json)
+    (acc : Array (String × Array String × Array String × Bool)) :
+    Array (String × Array String × Array String × Bool) :=
+  let acc :=
+    if jsonNodeType? json == some "Call" then
+      match json.getObjVal? "func", json.getObjValAs? (Array String) "_threaded_params" with
+      | .ok func, .ok threaded =>
+          match func.getObjValAs? String "id" with
+          | .ok name =>
+              if acc.any (fun (n, _, _, _) => n == name) then acc
+              else acc.push (name, threaded,
+                (json.getObjValAs? (Array String) "_threaded_origparams").toOption.getD #[],
+                (json.getObjValAs? Bool "_threaded_has_value").toOption.getD false)
+          | _ => acc
+      | _, _ => acc
+    else acc
+  match json with
+  | .arr elems => elems.foldl (fun a e => collectThreadedCallees e a) acc
+  | .obj fields => fields.toList.foldl (fun a (_, v) => collectThreadedCallees v a) acc
+  | _ => acc
+
+/-- Drop the `_threaded_*` stamps from every `Call` in `json`, NOT descending into a nested
+`FunctionDef` (whose calls `rewriteThreadedStmts` deliberately leaves verbatim, to be threaded when
+that helper is itself lifted). Rewriting consumes a stamp; leaving it would re-thread an already
+rewritten call when the generator re-enters on the converted node. -/
+private partial def stripThreadStamps (json : Json) : Json :=
+  if jsonNodeType? json == some "FunctionDef" then json
+  else
+    let json := match json with
+      | .arr elems => Json.arr (elems.map stripThreadStamps)
+      | .obj fields => Json.mkObj (fields.toList.map fun (k, v) => (k, stripThreadStamps v))
+      | other => other
+    match json with
+    | .obj fields =>
+        Json.mkObj (fields.toList.filter fun (k, _) =>
+          !(#["_threaded_params", "_threaded_positions", "_threaded_origparams",
+             "_threaded_has_value"] : Array String).contains k)
+    | other => other
+
+/-- Turn every call to a threaded top-level function in `stmts` into a rebinding statement
+(`heappush(h, x)` as a statement becomes `h = heappush(h, x)`; `x = heappop(h)` becomes
+`(x, h) = heappop(h)`). Needed in any statement list, not only a function body: the `__main__`
+guard is a statement list too, and a call left unthreaded there is not merely a lost mutation —
+`while h: heappop(h)` never terminates. A no-op under `--heap`. -/
+def threadTopLevelCalls (stmts : Array Json) : PygenM (Array Json) := do
+  if ← getHeapMode then return stmts
+  let callees := collectThreadedCallees (Json.arr stmts) #[]
+  if callees.isEmpty then return stmts
+  let counter ← IO.mkRef 0
+  let mut stmts := stmts
+  for (name, th, origParams, hasValue) in callees do
+    stmts ← rewriteThreadedStmts name name #[] th origParams hasValue counter stmts
+  return stmts.map stripThreadStamps
+
+/-- Rewrite one top-level `FunctionDef`: thread every call it makes, then, if this function itself
+threads parameters, hand them back on each return. A no-op under `--heap` (real reference semantics
+need no threading) and on a function that neither threads nor calls a threaded function. -/
+def threadTopLevelParams (json : Json) : PygenM Json := do
+  if ← getHeapMode then return json
+  let body := (json.getObjValAs? (Array Json) "body").toOption.getD #[]
+  let threaded := (json.getObjValAs? (Array String) "_threaded_params").toOption.getD #[]
+  let mut body ← threadTopLevelCalls body
+  let json := json.setObjVal! "_threaded_params" Json.null
+  if threaded.isEmpty then return json.setObjVal! "body" (Json.arr body)
+  -- A function that sometimes returns a value and sometimes falls through would need an `Option`
+  -- result, which its callers do not expect — the same refusal `liftHelper` makes.
+  let hasValue := hasValuedReturn (Json.arr body)
+  let name := (json.getObjValAs? String "name").toOption.getD "<anonymous>"
+  if hasValue && !statementListDefinitelyReturns body.toList then
+    throwError s!"'{name}' mutates parameter(s) {threaded} and can fall off the end while \
+      returning a value; give it an explicit `return`."
+  body := match threadReturns threaded hasValue (Json.arr body) with
+    | .arr stmts => stmts
+    | _ => body
+  unless statementListDefinitelyReturns body.toList do
+    body := body.push (returnNode (tupleNode (threaded.map nameNode)))
+  -- The return is now a tuple, so a boxed scalar codomain (`_box_return` → `PyAny`) would reject it.
+  let json := json.setObjVal! "_box_return" (Json.bool false)
+  return json.setObjVal! "body" (Json.arr body)
+
 end PastaLean

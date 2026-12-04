@@ -17,7 +17,7 @@ namespace PastaLean.User.Root
 -- result is TUPLE-UNPACKED (`a, b = dfs(i)`) inside a `for` loop. The threaded call rewrites to
 -- `((a, b), vis) = dfs'(i, vis)` — a NESTED tuple target in a `do` block — which nests null-node
 -- wrappers; the do-sequence flattener must recurse or the inner wrapper leaks as a stray `null`.
-private partial def _count_components'dfs := fun (i : Int) ↦ fun (adj : List (List Int)) ↦ fun (vis : List Bool) ↦
+partial def _count_components'dfs := fun (i : Int) ↦ fun (adj : List (List Int)) ↦ fun (vis : List Bool) ↦
   Id.run
     (do
       let mut vis := vis
@@ -56,7 +56,7 @@ def count_components := fun (n : Int) ↦ fun (adj : List (List Int)) ↦
 
 attribute [simp, taste_ingr] count_components
 
-private partial def _count_components'dfs'rn := fun (i : Int) ↦ fun (adj : List (List Int)) ↦ fun (vis : List Bool) ↦
+partial def _count_components'dfs'rn := fun (i : Int) ↦ fun (adj : List (List Int)) ↦ fun (vis : List Bool) ↦
   Id.run
     (do
       let mut vis := vis

@@ -191,7 +191,8 @@ def mul : PyAny → PyAny → PyAny
   | .int n, .str a => .str (String.join (List.replicate n.toNat a))
   | a, b => (numBinop (· * ·) (· * ·) a b).getD .none
 
-private def toRat : Sum Int Rat → Rat := fun | .inl n => (n : Rat) | .inr q => q
+/-- Not `private`: proofs about `cmp`/`div` in other modules have to unfold it. -/
+def toRat : Sum Int Rat → Rat := fun | .inl n => (n : Rat) | .inr q => q
 
 /-- Python `/` is always true division → `float`. -/
 def div (a b : PyAny) : PyAny :=

@@ -59,7 +59,7 @@ def nested_lc'rn :=
   let a := ((PastaLean.pyRange (3 : Int)).map fun (_ : Int) => PastaLean.pyRange (5 : Int) : List (List Int))
   a
 
-private def _lc_with_function_call'add_one := fun (x : Int) ↦ x +ₚ (1 : Int)
+def _lc_with_function_call'add_one := fun (x : Int) ↦ x +ₚ (1 : Int)
 
 attribute [simp, taste_ingr] _lc_with_function_call'add_one
 
@@ -69,7 +69,7 @@ def lc_with_function_call :=
 
 attribute [simp, taste_ingr] lc_with_function_call
 
-private def _lc_with_function_call'add_one'rn := fun (x : Int) ↦ x +ₚ (1 : Int)
+def _lc_with_function_call'add_one'rn := fun (x : Int) ↦ x +ₚ (1 : Int)
 
 def lc_with_function_call'rn :=
   let a := (PastaLean.pyRange (5 : Int)).map fun (x : Int) => _lc_with_function_call'add_one'rn x

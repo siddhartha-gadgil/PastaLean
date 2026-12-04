@@ -39,7 +39,7 @@ def c :=
 def e :=
   (0.02 : Rat)
 
-private def _f :=
+def _f :=
   (0.3 : Rat)
 
 def grass_rate := fun (g : Rat) ↦ fun (r_pop : Rat) ↦

@@ -13,35 +13,39 @@ set_option maxHeartbeats 200000
 
 namespace PastaLean.User.Root
 
-def fail : Int → PastaLean.ProofMode.PyProofM String := fun (x : Int) ↦ do
-  if h_1 : x < (0 : Int) then 
-    throw (PastaLean.PyException.Raise "ValueError" (ToString.toString "negative"))
-  let p'_ret_1 := s! "value {x}"
-  return p'_ret_1
+def fail := fun (x : Int) ↦
+  ((do
+      if h_1 : x < (0 : Int) then 
+        throw (PastaLean.PyException.Raise "ValueError" (ToString.toString "negative"))
+      let p'_ret_1 := s! "value {x}"
+      return p'_ret_1) :
+    PastaLean.ProofMode.PyProofM String)
 
 attribute [simp] fail
 
-def fail'rn : Int → PastaLean.PyExcept String := fun (x : Int) ↦ do
-  if h_1 : x < (0 : Int) then 
-    throw (PastaLean.PyException.Raise "ValueError" (ToString.toString "negative"))
-  let p'_ret_1 := s! "value {x}"
-  return p'_ret_1
+def fail'rn := fun (x : Int) ↦
+  ((do
+      if h_1 : x < (0 : Int) then 
+        throw (PastaLean.PyException.Raise "ValueError" (ToString.toString "negative"))
+      let p'_ret_1 := s! "value {x}"
+      return p'_ret_1) :
+    PastaLean.PyExcept String)
 
-def call_fail := fun x ↦
+def call_fail := fun (x : Int) ↦
   ((do
       let mut y : String := (← fail x)
       return y) :
-    PastaLean.ProofMode.PyProofM _)
+    PastaLean.ProofMode.PyProofM String)
 
 attribute [simp] call_fail
 
-def call_fail'rn := fun x ↦
+def call_fail'rn := fun (x : Int) ↦
   ((do
       let mut y : String := (← fail'rn x)
       return y) :
-    PastaLean.PyExcept _)
+    PastaLean.PyExcept String)
 
-def safe := fun n ↦
+def safe := fun (n : Int) ↦
   ((do
       try
         let p'_ret_1 := (← fail n)
@@ -53,11 +57,11 @@ def safe := fun n ↦
           return p'_ret_2
         else
           throw caught) :
-    PastaLean.ProofMode.PyProofM _)
+    PastaLean.ProofMode.PyProofM String)
 
 attribute [simp] safe
 
-def safe'rn := fun n ↦
+def safe'rn := fun (n : Int) ↦
   ((do
       try
         let p'_ret_1 := (← fail'rn n)
@@ -69,9 +73,9 @@ def safe'rn := fun n ↦
           return p'_ret_2
         else
           throw caught) :
-    PastaLean.PyExcept _)
+    PastaLean.PyExcept String)
 
-private def _simple_catch'helper := fun (x : Int) ↦ x +ₚ (1 : Int)
+def _simple_catch'helper := fun (x : Int) ↦ x +ₚ (1 : Int)
 
 attribute [simp, taste_ingr] _simple_catch'helper
 
@@ -90,7 +94,7 @@ def simple_catch : PastaLean.ProofMode.PyProofM String := do
 
 attribute [simp] simple_catch
 
-private def _simple_catch'helper'rn := fun (x : Int) ↦ x +ₚ (1 : Int)
+def _simple_catch'helper'rn := fun (x : Int) ↦ x +ₚ (1 : Int)
 
 def simple_catch'rn : PastaLean.PyExcept String := do
   let mut x : Int := (1 : Int)
@@ -187,81 +191,89 @@ def nested_try'rn : PastaLean.PyExcept String := do
     else
       throw caught
 
-def try_with_else_finally : Int → PastaLean.ProofMode.PyProofM String := fun (num : Int) ↦ do
-  try
-    if h_1 : num < (0 : Int) then 
-      throw (PastaLean.PyException.Raise "ValueError" (ToString.toString "Negative number"))
-    else
-      if h_2 : num = (0 : Int) then 
-        throw (PastaLean.PyException.Raise "ZeroDivisionError" (ToString.toString "Zero is not allowed"))
-      else
-        let p'_ret_1 := s! "Number is {num}"
-        return p'_ret_1
-  catch caught =>
-    if (caught).OfKind == "ValueError" then 
-      let e := caught
-      let p'_ret_1 := s! "Caught ValueError: {e}"
-      return p'_ret_1
-    else
-      if (caught).OfKind == "ZeroDivisionError" then 
-        let e := caught
-        let p'_ret_2 := s! "Caught ZeroDivisionError: {e}"
-        return p'_ret_2
-      else
-        throw caught
-  finally
-    do
-      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg "Finally block executed"]
+def try_with_else_finally := fun (num : Int) ↦
+  ((do
+      try
+        if h_1 : num < (0 : Int) then 
+          throw (PastaLean.PyException.Raise "ValueError" (ToString.toString "Negative number"))
+        else
+          if h_2 : num = (0 : Int) then 
+            throw (PastaLean.PyException.Raise "ZeroDivisionError" (ToString.toString "Zero is not allowed"))
+          else
+            let p'_ret_1 := s! "Number is {num}"
+            return p'_ret_1
+      catch caught =>
+        if (caught).OfKind == "ValueError" then 
+          let e := caught
+          let p'_ret_1 := s! "Caught ValueError: {e}"
+          return p'_ret_1
+        else
+          if (caught).OfKind == "ZeroDivisionError" then 
+            let e := caught
+            let p'_ret_2 := s! "Caught ZeroDivisionError: {e}"
+            return p'_ret_2
+          else
+            throw caught
+      finally
+        do
+          let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg "Finally block executed"]) :
+    PastaLean.ProofMode.PyProofM String)
 
 attribute [simp] try_with_else_finally
 
-def try_with_else_finally'rn : Int → PastaLean.PyExcept String := fun (num : Int) ↦ do
-  try
-    if h_1 : num < (0 : Int) then 
-      throw (PastaLean.PyException.Raise "ValueError" (ToString.toString "Negative number"))
-    else
-      if h_2 : num == (0 : Int) then 
-        throw (PastaLean.PyException.Raise "ZeroDivisionError" (ToString.toString "Zero is not allowed"))
-      else
-        let p'_ret_1 := s! "Number is {num}"
-        return p'_ret_1
-  catch caught =>
-    if (caught).OfKind == "ValueError" then 
-      let e := caught
-      let p'_ret_1 := s! "Caught ValueError: {e}"
-      return p'_ret_1
-    else
-      if (caught).OfKind == "ZeroDivisionError" then 
-        let e := caught
-        let p'_ret_2 := s! "Caught ZeroDivisionError: {e}"
-        return p'_ret_2
-      else
-        throw caught
-  finally
-    do
-      let _ ← pyPrintIO [pyPrintArg "Finally block executed"]
+def try_with_else_finally'rn := fun (num : Int) ↦
+  ((do
+      try
+        if h_1 : num < (0 : Int) then 
+          throw (PastaLean.PyException.Raise "ValueError" (ToString.toString "Negative number"))
+        else
+          if h_2 : num == (0 : Int) then 
+            throw (PastaLean.PyException.Raise "ZeroDivisionError" (ToString.toString "Zero is not allowed"))
+          else
+            let p'_ret_1 := s! "Number is {num}"
+            return p'_ret_1
+      catch caught =>
+        if (caught).OfKind == "ValueError" then 
+          let e := caught
+          let p'_ret_1 := s! "Caught ValueError: {e}"
+          return p'_ret_1
+        else
+          if (caught).OfKind == "ZeroDivisionError" then 
+            let e := caught
+            let p'_ret_2 := s! "Caught ZeroDivisionError: {e}"
+            return p'_ret_2
+          else
+            throw caught
+      finally
+        do
+          let _ ← pyPrintIO [pyPrintArg "Finally block executed"]) :
+    PastaLean.PyExcept String)
 
-def raise_error : Int → PastaLean.ProofMode.PyProofM String := fun (num : Int) ↦ do
-  if h_1 : num < (0 : Int) then 
-    throw (PastaLean.PyException.Raise "ValueError" (ToString.toString "Negative number"))
-  else
-    if h_2 : num = (0 : Int) then 
-      throw (PastaLean.PyException.Raise "ZeroDivisionError" (ToString.toString "Zero is not allowed"))
-    else
-      let p'_ret_1 := s! "Number is {num}"
-      return p'_ret_1
+def raise_error := fun (num : Int) ↦
+  ((do
+      if h_1 : num < (0 : Int) then 
+        throw (PastaLean.PyException.Raise "ValueError" (ToString.toString "Negative number"))
+      else
+        if h_2 : num = (0 : Int) then 
+          throw (PastaLean.PyException.Raise "ZeroDivisionError" (ToString.toString "Zero is not allowed"))
+        else
+          let p'_ret_1 := s! "Number is {num}"
+          return p'_ret_1) :
+    PastaLean.ProofMode.PyProofM String)
 
 attribute [simp] raise_error
 
-def raise_error'rn : Int → PastaLean.PyExcept String := fun (num : Int) ↦ do
-  if h_1 : num < (0 : Int) then 
-    throw (PastaLean.PyException.Raise "ValueError" (ToString.toString "Negative number"))
-  else
-    if h_2 : num == (0 : Int) then 
-      throw (PastaLean.PyException.Raise "ZeroDivisionError" (ToString.toString "Zero is not allowed"))
-    else
-      let p'_ret_1 := s! "Number is {num}"
-      return p'_ret_1
+def raise_error'rn := fun (num : Int) ↦
+  ((do
+      if h_1 : num < (0 : Int) then 
+        throw (PastaLean.PyException.Raise "ValueError" (ToString.toString "Negative number"))
+      else
+        if h_2 : num == (0 : Int) then 
+          throw (PastaLean.PyException.Raise "ZeroDivisionError" (ToString.toString "Zero is not allowed"))
+        else
+          let p'_ret_1 := s! "Number is {num}"
+          return p'_ret_1) :
+    PastaLean.PyExcept String)
 
 def catch_loop := fun (num : Int) ↦
   ((do

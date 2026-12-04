@@ -25,8 +25,7 @@ that loop by definition, so this is semantics-preserving.
 -/
 -- `sum(dfs(i) for i in …)`: `dfs` mutates the captured `seen` set; the visited state must persist
 -- across the generator's iterations (a flood-fill / connected-components shape).
-private partial def _count_components'dfs := fun (i : Int) ↦ fun (adj : List (List Int)) ↦
-  fun (seen : PastaLean.PySet Int) ↦
+partial def _count_components'dfs := fun (i : Int) ↦ fun (adj : List (List Int)) ↦ fun (seen : PastaLean.PySet Int) ↦
   Id.run
     (do
       let mut seen := seen
@@ -58,7 +57,7 @@ def count_components := fun (n : Int) ↦ fun (adj : List (List Int)) ↦
 
 attribute [simp, taste_ingr] count_components
 
-private partial def _count_components'dfs'rn := fun (i : Int) ↦ fun (adj : List (List Int)) ↦
+partial def _count_components'dfs'rn := fun (i : Int) ↦ fun (adj : List (List Int)) ↦
   fun (seen : PastaLean.PySet Int) ↦
   Id.run
     (do
@@ -91,7 +90,7 @@ def count_components'rn := fun (n : Int) ↦ fun (adj : List (List Int)) ↦
 
 -- A bare LIST comprehension whose element mutates captured `total` (via a helper that returns the
 -- running value): the accumulator loop threads `total` correctly.
-private def _running'step := fun (x : Int) ↦ fun (total : Int) ↦
+def _running'step := fun (x : Int) ↦ fun (total : Int) ↦
   let total := (total +ₚ x : Int)
   (total, total)
 
@@ -112,7 +111,7 @@ def running := fun (xs : List Int) ↦
 
 attribute [simp, taste_ingr] running
 
-private def _running'step'rn := fun (x : Int) ↦ fun (total : Int) ↦
+def _running'step'rn := fun (x : Int) ↦ fun (total : Int) ↦
   let total := (total +ₚ x : Int)
   (total, total)
 

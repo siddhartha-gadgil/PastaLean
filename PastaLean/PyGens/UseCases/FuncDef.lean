@@ -542,7 +542,8 @@ def functionValueSyntax (argInfos : Array (TSyntax `ident × Option (TSyntax `te
     (boxReturn : Bool := false) (retFloat : Bool := false) (optMutParams : Array (String × String) := #[])
     (heapCellParams : Array (Name × Bool) := #[])
     (heapRefParams : Array (Name × Option String) := #[])
-    (retAscription : Option (TSyntax `term) := none) :
+    (retAscription : Option (TSyntax `term) := none)
+    (effRetTy? : Option (TSyntax `term) := none) :
     PygenM (TSyntax `term) := withFreshVariables do
   -- Postcondition markers (`Ensures`, `Result()`-bearing `Assert`) are verification-only and have no
   -- runtime lowering, so they must never reach the emitted body — the spec theorem is built
@@ -592,7 +593,7 @@ def functionValueSyntax (argInfos : Array (TSyntax `ident × Option (TSyntax `te
   -- another): ascribe `Option X` so the `None` branch and the bare-`x` branch (via `Coe X (Option X)`)
   -- unify instead of the first `return None` fixing the monad to `Option ?α`.
   let effCodomain : TSyntax `term ← if boxReturn then `(PastaLean.PyAny)
-    else match retAscription with | some t => pure t | none => `(_)
+    else match retAscription.orElse (fun _ => effRetTy?) with | some t => pure t | none => `(_)
   -- Heap tier (`--heap`): a body that touches the heap runs in `HeapM Val` (or, with IO, the
   -- `PyHeapIO`/`PyHeapProofM` stack). Takes precedence — `HeapM`'s error dimension is `PyException`,
   -- so it already subsumes exceptions. Codomain is ascribed to the body so a `_` return can infer.
@@ -707,6 +708,30 @@ def functionArrowTypeSyntax? (argInfos : Array (TSyntax `ident × Option (TSynta
         return none
   return some result
 
+/-- The codomain to ascribe to an effectful lambda body (`fun x ↦ (… : M R)`), in place of a `_`.
+Only where pinning it is safe: NOT in heap mode (a returned container is a `Ref τ` there), and not
+for a numeric `R` — `return 0` in a float-returning body must still widen. -/
+def effectReturnAscription? (json : Json) : PygenM (Option (TSyntax `term)) := do
+  if ← getHeapMode then return none
+  let retJson? : Option Json :=
+    match jsonFieldOption json "returns" with
+    | some a => if a.isNull then jsonFieldOption json "_ret_ty" else some a
+    | none => jsonFieldOption json "_ret_ty"
+  let some retJson := retJson? | return none
+  match TypeInfer.ofAnnotation retJson with
+  | .int | .bool | .float => return none
+  | _ => functionReturnTypeSyntax? json
+
+/-- Did the Python source annotate every parameter? An INFERRED parameter type does not count: it
+leaves the lambda shape (`fun x ↦ (body : M R)`) alone rather than hoisting an explicit signature. -/
+def functionArgsAllAnnotated (json : Json) : Bool :=
+  match (json.getObjVal? "args").bind (·.getObjValAs? (Array Json) "args") with
+  | .ok args => args.all fun arg =>
+      match jsonFieldOption arg "annotation" with
+      | some a => !a.isNull
+      | none => false
+  | .error _ => false
+
 /--
 For top-level effectful defs, prefer putting the effect in the signature instead of on
 the body cast when the argument types are known.
@@ -724,6 +749,8 @@ def functionCommandWithEffectSignature? (nameIdent : TSyntax `ident)
   -- A function heap-tier ONLY via a container/object ref param carries no body heap marker, so also
   -- defer when it takes reference params.
   if (← needsHeapMonad bodyElems) || (← functionHeapRefParams json).size > 0 then return none
+  -- An unannotated parameter keeps the lambda shape; the body's own uses constrain it.
+  if !functionArgsAllAnnotated json then return none
   let returnTy? ← functionReturnTypeSyntax? json
   -- Params with Python defaults go on the signature as `optParam` binders; otherwise the whole
   -- effect type is an arrow (`A → B → M R`) and the body is lambda-wrapped as before.
@@ -1134,6 +1161,10 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
         -- captured variables as extra parameters (`Transform/ClosureConvert.lean`). Mutually-recursive
         -- siblings are emitted together in one `mutual` block. The rewritten function has no nested
         -- defs left, so re-entering here terminates.
+        -- A top-level parameter this function mutates in place is handed back on the return and
+        -- rebound at every call site (`Transform/ClosureConvert.lean`), mirroring what the lift
+        -- below does for a nested helper's mutated captures.
+        let json ← threadTopLevelParams json
         let (helperGroups, converted) ← closureConvertFunction json
         if !helperGroups.isEmpty then
           let mut cmds : Array (TSyntax `command) := #[]
@@ -1338,10 +1369,13 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
                   | false, true, _ => `(noncomputable def $nameIdent $binders* := $body)
                   | false, false, _ => `(def $nameIdent $binders* := $body)
               | none =>
+              let effRetTy? ← effectReturnAscription? json
               let valueStx ← functionValueSyntax argInfos bodyElems boxReturn retFloat
                 (optMutParams := optMutParamsOf json)
                 (heapCellParams := ← functionHeapCellParams json) (heapRefParams := heapRefParams)
                 (retAscription := ← optionalReturnAscription? json)
+                -- Not in heap mode: there a returned container is a `Ref τ`, not τ.
+                (effRetTy? := effRetTy?)
               -- take care of recursion function Type
               if isRecursive then
                 -- A recursive heap-tier function (touches the heap or takes a ref param) runs in

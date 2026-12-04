@@ -1,3 +1,4 @@
+import PastaLean.PyGens.Transform.ClosureConvert
 import PastaLean.PyGens.Core.Assign
 
 open Lean Meta Elab Term Qq Std
@@ -898,6 +899,9 @@ def ifSyntax : (kind : SyntaxNodeKind) → Json →
             (state threading) or be an `if __name__ == \"__main__\"` guard."
         let .ok bodyElems := json.getObjValAs? (Array Json) "body" | throwError
           s!"If node does not have a 'body' field or it is not a JSON array: {json}"
+        -- The guard body is a statement list like any other, so a call to a top-level function that
+        -- mutates one of its parameters has to be rebound here too (`Transform/ClosureConvert.lean`).
+        let bodyElems ← threadTopLevelCalls bodyElems
         let mut bodyStxArray := #[]
         for elem in bodyElems do
           let elemStx ← getStmtDoElem elem

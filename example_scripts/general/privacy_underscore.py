@@ -2,8 +2,8 @@
 # is private, EXCEPT dunders (`__x__`), which are the public protocol.
 #   foo       -> public            __foo   -> private (strong / name-mangled)
 #   _foo      -> private           __foo__ -> public  (dunder)
-# Private names become Lean `private def`s (genuinely non-importable); names are otherwise
-# preserved verbatim (`_foo` stays `_foo`).
+# The underscore is a convention, not enforcement (`m._foo` is legal), so no Lean visibility
+# modifier is emitted; names are preserved verbatim (`_foo` stays `_foo`).
 
 def public_fn():
     return 1

@@ -43,7 +43,7 @@ def functions_append_closure'rn :=
         let _ ← pyPrintIO [pyPrintArg (func ())]) :
     IO _)
 
-private def _make_adder'add := fun (x : Int) ↦ fun (n : Int) ↦ x +ₚ n
+def _make_adder'add := fun (x : Int) ↦ fun (n : Int) ↦ x +ₚ n
 
 attribute [simp, taste_ingr] _make_adder'add
 
@@ -54,14 +54,14 @@ def make_adder := fun (n : Int) ↦
 
 attribute [simp, taste_ingr] make_adder
 
-private def _make_adder'add'rn := fun (x : Int) ↦ fun (n : Int) ↦ x +ₚ n
+def _make_adder'add'rn := fun (x : Int) ↦ fun (n : Int) ↦ x +ₚ n
 
 def make_adder'rn := fun (n : Int) ↦
   -- A closure RETURNED as a value: `add` captures `n`. PastaLean lifts `add` to a provable sibling
   -- and returns `fun x => add x n` (n baked in) — a genuine Lean closure. `make_adder(5)(3) == 8`.
   fun (x : Int) ↦ _make_adder'add'rn x n
 
-private def _double'wrapper := fun (x : Int) ↦ fun (f : Int → Int) ↦ (2 : Int) *ₚ f x
+def _double'wrapper := fun (x : Int) ↦ fun (f : Int → Int) ↦ (2 : Int) *ₚ f x
 
 attribute [simp, taste_ingr] _double'wrapper
 
@@ -71,7 +71,7 @@ def double := fun (f : Int → Int) ↦
 
 attribute [simp, taste_ingr] double
 
-private def _double'wrapper'rn := fun (x : Int) ↦ fun (f : Int → Int) ↦ (2 : Int) *ₚ f x
+def _double'wrapper'rn := fun (x : Int) ↦ fun (f : Int → Int) ↦ (2 : Int) *ₚ f x
 
 def double'rn := fun (f : Int → Int) ↦
   -- A decorator is just a closure returning a wrapper over the decorated function.
@@ -119,11 +119,11 @@ def value_capture_loop'rn :=
       let p'_ret_1 := (PastaLean.pyIter fs).map fun (g : Unit → Int) => g ()
       return p'_ret_1)
 
-private def __curry_add'f'g := fun (c : Int) ↦ fun (b : Int) ↦ fun (a : Int) ↦ a +ₚ b +ₚ c
+def __curry_add'f'g := fun (c : Int) ↦ fun (b : Int) ↦ fun (a : Int) ↦ a +ₚ b +ₚ c
 
 attribute [simp, taste_ingr] __curry_add'f'g
 
-private def _curry_add'f := fun (b : Int) ↦ fun (a : Int) ↦ fun (c : Int) ↦ __curry_add'f'g c b a
+def _curry_add'f := fun (b : Int) ↦ fun (a : Int) ↦ fun (c : Int) ↦ __curry_add'f'g c b a
 
 attribute [simp, taste_ingr] _curry_add'f
 
@@ -134,16 +134,16 @@ def curry_add := fun (a : Int) ↦
 
 attribute [simp, taste_ingr] curry_add
 
-private def __curry_add'f'g'rn := fun (c : Int) ↦ fun (b : Int) ↦ fun (a : Int) ↦ a +ₚ b +ₚ c
+def __curry_add'f'g'rn := fun (c : Int) ↦ fun (b : Int) ↦ fun (a : Int) ↦ a +ₚ b +ₚ c
 
-private def _curry_add'f'rn := fun (b : Int) ↦ fun (a : Int) ↦ fun (c : Int) ↦ __curry_add'f'g'rn c b a
+def _curry_add'f'rn := fun (b : Int) ↦ fun (a : Int) ↦ fun (c : Int) ↦ __curry_add'f'g'rn c b a
 
 def curry_add'rn := fun (a : Int) ↦
   -- Currying — triple-nested RETURNED closures, each level capturing the one above. Lowers to
   -- nested Lean lambdas over lifted `[simp]` siblings. `curry_add(1)(2)(3) == 6`.
   fun (b : Int) ↦ _curry_add'f'rn b a
 
-private def _add_one'w := fun (x : Int) ↦ fun (f : Int → Int) ↦ f x +ₚ (1 : Int)
+def _add_one'w := fun (x : Int) ↦ fun (f : Int → Int) ↦ f x +ₚ (1 : Int)
 
 attribute [simp, taste_ingr] _add_one'w
 
@@ -153,7 +153,7 @@ def add_one := fun (f : Int → Int) ↦
 
 attribute [simp, taste_ingr] add_one
 
-private def _add_one'w'rn := fun (x : Int) ↦ fun (f : Int → Int) ↦ f x +ₚ (1 : Int)
+def _add_one'w'rn := fun (x : Int) ↦ fun (f : Int → Int) ↦ f x +ₚ (1 : Int)
 
 def add_one'rn := fun (f : Int → Int) ↦
   -- A second decorator; stacking `@add_one @double` composes the two wrapper closures.
@@ -175,8 +175,7 @@ def stacked'undecorated'rn := fun (x : Int) ↦
 def stacked'rn :=
   add_one'rn (double'rn stacked'undecorated'rn)
 
-private def _multi_capture'poly := fun (x : Int) ↦ fun (a : Int) ↦ fun (b : Int) ↦ fun (c : Int) ↦
-  a *ₚ x *ₚ x +ₚ b *ₚ x +ₚ c
+def _multi_capture'poly := fun (x : Int) ↦ fun (a : Int) ↦ fun (b : Int) ↦ fun (c : Int) ↦ a *ₚ x *ₚ x +ₚ b *ₚ x +ₚ c
 
 attribute [simp, taste_ingr] _multi_capture'poly
 
@@ -186,18 +185,17 @@ def multi_capture := fun (a : Int) ↦ fun (b : Int) ↦ fun (c : Int) ↦
 
 attribute [simp, taste_ingr] multi_capture
 
-private def _multi_capture'poly'rn := fun (x : Int) ↦ fun (a : Int) ↦ fun (b : Int) ↦ fun (c : Int) ↦
-  a *ₚ x *ₚ x +ₚ b *ₚ x +ₚ c
+def _multi_capture'poly'rn := fun (x : Int) ↦ fun (a : Int) ↦ fun (b : Int) ↦ fun (c : Int) ↦ a *ₚ x *ₚ x +ₚ b *ₚ x +ₚ c
 
 def multi_capture'rn := fun (a : Int) ↦ fun (b : Int) ↦ fun (c : Int) ↦
   -- One closure capturing THREE outer variables at once.
   fun (x : Int) ↦ _multi_capture'poly'rn x a b c
 
-private def _sibling_closures'lin := fun (x : Int) ↦ fun (a : Int) ↦ fun (b : Int) ↦ a *ₚ x +ₚ b
+def _sibling_closures'lin := fun (x : Int) ↦ fun (a : Int) ↦ fun (b : Int) ↦ a *ₚ x +ₚ b
 
 attribute [simp, taste_ingr] _sibling_closures'lin
 
-private def _sibling_closures'apply3 := fun (a : Int) ↦ fun (b : Int) ↦ _sibling_closures'lin (3 : Int) a b
+def _sibling_closures'apply3 := fun (a : Int) ↦ fun (b : Int) ↦ _sibling_closures'lin (3 : Int) a b
 
 attribute [simp, taste_ingr] _sibling_closures'apply3
 
@@ -208,16 +206,16 @@ def sibling_closures := fun (a : Int) ↦ fun (b : Int) ↦
 
 attribute [simp, taste_ingr] sibling_closures
 
-private def _sibling_closures'lin'rn := fun (x : Int) ↦ fun (a : Int) ↦ fun (b : Int) ↦ a *ₚ x +ₚ b
+def _sibling_closures'lin'rn := fun (x : Int) ↦ fun (a : Int) ↦ fun (b : Int) ↦ a *ₚ x +ₚ b
 
-private def _sibling_closures'apply3'rn := fun (a : Int) ↦ fun (b : Int) ↦ _sibling_closures'lin'rn (3 : Int) a b
+def _sibling_closures'apply3'rn := fun (a : Int) ↦ fun (b : Int) ↦ _sibling_closures'lin'rn (3 : Int) a b
 
 def sibling_closures'rn := fun (a : Int) ↦ fun (b : Int) ↦
   -- `apply3` (a 0-arg closure) CALLS the sibling closure `lin`, and is RETURNED. Calling the returned
   -- 0-arg closure applies it to `Unit`: `sibling_closures(2, 1)() == lin(3) == 2*3 + 1 == 7`.
   fun () ↦ _sibling_closures'apply3'rn a b
 
-private def _aliased_list_closure'push := fun (v : Int) ↦ fun (xs : List Int) ↦
+def _aliased_list_closure'push := fun (v : Int) ↦ fun (xs : List Int) ↦
   Id.run
     (do
       let mut xs := xs
@@ -245,7 +243,7 @@ def aliased_list_closure :=
 
 attribute [simp, taste_ingr] aliased_list_closure
 
-private def _aliased_list_closure'push'rn := fun (v : Int) ↦ fun (xs : List Int) ↦
+def _aliased_list_closure'push'rn := fun (v : Int) ↦ fun (xs : List Int) ↦
   Id.run
     (do
       let mut xs := xs
@@ -269,7 +267,7 @@ def aliased_list_closure'rn :=
   let xs := Prod.snd p'_unpack_pair_1
   (xs, «alias»)
 
-private def _counter_closure'bump := fun (k : Int) ↦ fun (count : Int) ↦
+def _counter_closure'bump := fun (k : Int) ↦ fun (count : Int) ↦
   let count := (count +ₚ k : Int)
   (count, count)
 
@@ -290,7 +288,7 @@ def counter_closure :=
 
 attribute [simp, taste_ingr] counter_closure
 
-private def _counter_closure'bump'rn := fun (k : Int) ↦ fun (count : Int) ↦
+def _counter_closure'bump'rn := fun (k : Int) ↦ fun (count : Int) ↦
   let count := (count +ₚ k : Int)
   (count, count)
 

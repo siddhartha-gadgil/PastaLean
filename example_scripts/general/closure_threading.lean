@@ -19,7 +19,7 @@ namespace PastaLean.User.Root
 -- Union-find: `find` (self-recursive, mutates captured `p` via path compression) plus a
 -- sibling `union` that CALLS `find`. `union -> find` is a DAG, so they lift as separate
 -- threaded helpers and `union`'s `find` calls thread `p` across the boundary.
-private partial def _count_components'find := fun (x : Int) ↦ fun (p : List Int) ↦
+partial def _count_components'find := fun (x : Int) ↦ fun (p : List Int) ↦
   Id.run
     (do
       let mut p := p
@@ -31,7 +31,7 @@ private partial def _count_components'find := fun (x : Int) ↦ fun (p : List In
       let p'_ret_1 := (p⦋x⦌, p)
       return p'_ret_1)
 
-private def _count_components'union := fun (a : Int) ↦ fun (b : Int) ↦ fun (p : List Int) ↦
+def _count_components'union := fun (a : Int) ↦ fun (b : Int) ↦ fun (p : List Int) ↦
   Id.run
     (do
       let mut p := p
@@ -70,7 +70,7 @@ def count_components := fun (n : Int) ↦ fun (edges : List (List Int)) ↦
 
 attribute [simp, taste_ingr] count_components
 
-private partial def _count_components'find'rn := fun (x : Int) ↦ fun (p : List Int) ↦
+partial def _count_components'find'rn := fun (x : Int) ↦ fun (p : List Int) ↦
   Id.run
     (do
       let mut p := p
@@ -82,7 +82,7 @@ private partial def _count_components'find'rn := fun (x : Int) ↦ fun (p : List
       let p'_ret_1 := (p⦋x⦌, p)
       return p'_ret_1)
 
-private def _count_components'union'rn := fun (a : Int) ↦ fun (b : Int) ↦ fun (p : List Int) ↦
+def _count_components'union'rn := fun (a : Int) ↦ fun (b : Int) ↦ fun (p : List Int) ↦
   Id.run
     (do
       let mut p := p
@@ -119,7 +119,7 @@ def count_components'rn := fun (n : Int) ↦ fun (edges : List (List Int)) ↦
 
 -- `while find(a) != find(b):` — a threaded call in a `while` TEST (re-evaluated each
 -- iteration). Lowers to `while True: <thread test>; if not test: break; <body>`.
-private partial def _connect_until_joined'find := fun (x : Int) ↦ fun (p : List Int) ↦
+partial def _connect_until_joined'find := fun (x : Int) ↦ fun (p : List Int) ↦
   Id.run
     (do
       let mut p := p
@@ -166,7 +166,7 @@ def connect_until_joined := fun (n : Int) ↦ fun (edges : List (List Int)) ↦
 
 attribute [simp, taste_ingr] connect_until_joined
 
-private partial def _connect_until_joined'find'rn := fun (x : Int) ↦ fun (p : List Int) ↦
+partial def _connect_until_joined'find'rn := fun (x : Int) ↦ fun (p : List Int) ↦
   Id.run
     (do
       let mut p := p
@@ -213,7 +213,7 @@ def connect_until_joined'rn := fun (n : Int) ↦ fun (edges : List (List Int)) �
 
 -- Mutable PARAMETER threading: `push` mutates its `pq` argument in place (heappush /
 -- heappop) and its caller must see the change — the arg is rebound at the call site.
-private def _k_smallest_after_pushes'push := fun (pq : List Int) ↦ fun (x : Int) ↦ fun (k : Int) ↦
+def _k_smallest_after_pushes'push := fun (pq : List Int) ↦ fun (x : Int) ↦ fun (k : Int) ↦
   Id.run
     (do
       let mut pq := pq
@@ -235,7 +235,7 @@ def k_smallest_after_pushes := fun (nums : List Int) ↦ fun (k : Int) ↦
 
 attribute [simp, taste_ingr] k_smallest_after_pushes
 
-private def _k_smallest_after_pushes'push'rn := fun (pq : List Int) ↦ fun (x : Int) ↦ fun (k : Int) ↦
+def _k_smallest_after_pushes'push'rn := fun (pq : List Int) ↦ fun (x : Int) ↦ fun (k : Int) ↦
   Id.run
     (do
       let mut pq := pq
@@ -254,7 +254,7 @@ def k_smallest_after_pushes'rn := fun (nums : List Int) ↦ fun (k : Int) ↦
       return p'_ret_1)
 
 -- A mutated parameter via a tuple-of-subscripts target (`arr[i], arr[j] = arr[j], arr[i]`).
-private def _selection_sort'swap := fun (a : List Int) ↦ fun (i : Int) ↦ fun (j : Int) ↦
+def _selection_sort'swap := fun (a : List Int) ↦ fun (i : Int) ↦ fun (j : Int) ↦
   Id.run
     (do
       let mut a := a
@@ -280,7 +280,7 @@ def selection_sort := fun (arr : List Int) ↦
 
 attribute [simp, taste_ingr] selection_sort
 
-private def _selection_sort'swap'rn := fun (a : List Int) ↦ fun (i : Int) ↦ fun (j : Int) ↦
+def _selection_sort'swap'rn := fun (a : List Int) ↦ fun (i : Int) ↦ fun (j : Int) ↦
   Id.run
     (do
       let mut a := a
@@ -305,7 +305,7 @@ def selection_sort'rn := fun (arr : List Int) ↦
 -- Short-circuited threaded call in an accumulator comprehension: `dfs` (mutating captured
 -- `color`) runs only when `color[i] == 0` — the `or` is lowered to an `if` per item so the
 -- mutation stays behind the short-circuit.
-private partial def _is_bipartite'dfs := fun (i : Int) ↦ fun (c : Int) ↦ fun (graph : List (List Int)) ↦
+partial def _is_bipartite'dfs := fun (i : Int) ↦ fun (c : Int) ↦ fun (graph : List (List Int)) ↦
   fun (color : List Int) ↦
   Id.run
     (do
@@ -344,7 +344,7 @@ def is_bipartite := fun (n : Int) ↦ fun (graph : List (List Int)) ↦
 
 attribute [simp, taste_ingr] is_bipartite
 
-private partial def _is_bipartite'dfs'rn := fun (i : Int) ↦ fun (c : Int) ↦ fun (graph : List (List Int)) ↦
+partial def _is_bipartite'dfs'rn := fun (i : Int) ↦ fun (c : Int) ↦ fun (graph : List (List Int)) ↦
   fun (color : List Int) ↦
   Id.run
     (do
@@ -383,12 +383,12 @@ def is_bipartite'rn := fun (n : Int) ↦ fun (graph : List (List Int)) ↦
 
 -- A nested def that calls a sibling needing a capture the caller never names directly:
 -- `evaluate` binds `n`; `outer` calls `check` which reads `n`, so `outer` must forward it.
-private def _any_valid_pair'check := fun (i : Int) ↦ fun (j : Int) ↦ fun (s : String) ↦ fun (n : Int) ↦
+def _any_valid_pair'check := fun (i : Int) ↦ fun (j : Int) ↦ fun (s : String) ↦ fun (n : Int) ↦
   if (((0 : Int) ≤ i ∧ i < n) ∧ (0 : Int) ≤ j ∧ j < n) ∧ s⦋i⦌ = s⦋j⦌ then (1 : Int) else (0 : Int)
 
 attribute [simp, taste_ingr] _any_valid_pair'check
 
-private def _any_valid_pair'outer := fun (i : Int) ↦ fun (s : String) ↦ fun (n : Int) ↦
+def _any_valid_pair'outer := fun (i : Int) ↦ fun (s : String) ↦ fun (n : Int) ↦
   Id.run
     (do
       let mut total : Int := (0 : Int)
@@ -405,12 +405,12 @@ def any_valid_pair := fun (s : String) ↦
 
 attribute [simp, taste_ingr] any_valid_pair
 
-private def _any_valid_pair'check'rn := fun (i : Int) ↦ fun (j : Int) ↦ fun (s : String) ↦ fun (n : Int) ↦
+def _any_valid_pair'check'rn := fun (i : Int) ↦ fun (j : Int) ↦ fun (s : String) ↦ fun (n : Int) ↦
   if decide ((0 : Int) ≤ i) && decide (i < n) && (decide ((0 : Int) ≤ j) && decide (j < n)) && s⦋i⦌ == s⦋j⦌ then
     (1 : Int)
   else (0 : Int)
 
-private def _any_valid_pair'outer'rn := fun (i : Int) ↦ fun (s : String) ↦ fun (n : Int) ↦
+def _any_valid_pair'outer'rn := fun (i : Int) ↦ fun (s : String) ↦ fun (n : Int) ↦
   Id.run
     (do
       let mut total : Int := (0 : Int)
@@ -425,7 +425,7 @@ def any_valid_pair'rn := fun (s : String) ↦
 
 -- False-positive guard: a `lambda` sort key and a threaded `find` call live in the SAME
 -- statement, but `find` is NOT inside the lambda, so it must still thread.
-private partial def _sort_then_union'find := fun (x : Int) ↦ fun (p : List Int) ↦
+partial def _sort_then_union'find := fun (x : Int) ↦ fun (p : List Int) ↦
   Id.run
     (do
       let mut p := p
@@ -466,7 +466,7 @@ def sort_then_union := fun (n : Int) ↦ fun (edges : List (List Int)) ↦
 
 attribute [simp, taste_ingr] sort_then_union
 
-private partial def _sort_then_union'find'rn := fun (x : Int) ↦ fun (p : List Int) ↦
+partial def _sort_then_union'find'rn := fun (x : Int) ↦ fun (p : List Int) ↦
   Id.run
     (do
       let mut p := p
@@ -507,8 +507,7 @@ def sort_then_union'rn := fun (n : Int) ↦ fun (edges : List (List Int)) ↦
 
 -- Threaded call in an `if` TEST comprehension: `if any(hasCycle(v) for v):` hoists the
 -- accumulator loop before the `if`.
-private partial def _has_any_cycle'hasCycle := fun (u : Int) ↦ fun (graph : List (List Int)) ↦
-  fun (state : List Int) ↦
+partial def _has_any_cycle'hasCycle := fun (u : Int) ↦ fun (graph : List (List Int)) ↦ fun (state : List Int) ↦
   Id.run
     (do
       let mut state := state
@@ -551,8 +550,7 @@ def has_any_cycle := fun (n : Int) ↦ fun (graph : List (List Int)) ↦
 
 attribute [simp, taste_ingr] has_any_cycle
 
-private partial def _has_any_cycle'hasCycle'rn := fun (u : Int) ↦ fun (graph : List (List Int)) ↦
-  fun (state : List Int) ↦
+partial def _has_any_cycle'hasCycle'rn := fun (u : Int) ↦ fun (graph : List (List Int)) ↦ fun (state : List Int) ↦
   Id.run
     (do
       let mut state := state
@@ -601,7 +599,8 @@ def reset_grid := fun (grid : List (List Int)) ↦ fun (m : Int) ↦
       let mut grid := grid
       for i in (PastaLean.pyRange (PastaLean.pyLen grid))do
         grid := PastaLean.pySetItem grid i (PastaLean.pyListRepeat [(0 : Int)] m)
-      return grid)
+      let p'_ret_1 := (grid, grid)
+      return p'_ret_1)
 
 attribute [simp, taste_ingr] reset_grid
 
@@ -611,11 +610,12 @@ def reset_grid'rn := fun (grid : List (List Int)) ↦ fun (m : Int) ↦
       let mut grid := grid
       for i in (PastaLean.pyRange (PastaLean.pyLen grid))do
         grid := PastaLean.pySetItem grid i (PastaLean.pyListRepeat [(0 : Int)] m)
-      return grid)
+      let p'_ret_1 := (grid, grid)
+      return p'_ret_1)
 
 -- Threaded call in an `IfExp` CONDITION inside a list comprehension: `find` runs only when
 -- both endpoints are known (short-circuit `or`), lowered to a per-item guard.
-private partial def _query_connected'find := fun (x : Int) ↦ fun (p : List Int) ↦
+partial def _query_connected'find := fun (x : Int) ↦ fun (p : List Int) ↦
   Id.run
     (do
       let mut p := p
@@ -663,7 +663,7 @@ def query_connected := fun (n : Int) ↦ fun (edges : List (List Int)) ↦ fun (
 
 attribute [simp, taste_ingr] query_connected
 
-private partial def _query_connected'find'rn := fun (x : Int) ↦ fun (p : List Int) ↦
+partial def _query_connected'find'rn := fun (x : Int) ↦ fun (p : List Int) ↦
   Id.run
     (do
       let mut p := p

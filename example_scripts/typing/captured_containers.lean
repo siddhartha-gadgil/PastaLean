@@ -23,7 +23,7 @@ gets stuck. Each local below is only pinned down by a *later* statement, not by 
 -/
 -- `graph` starts as `{}`; its key/value types come from the loop that fills it, and the loop target
 -- is a TUPLE (`for a, b in pairs`) — which the inference used to skip entirely.
-private def _pick'first_one := fun (pairs : List (List Int)) ↦ fun (graph : Std.HashMap Int Int) ↦
+def _pick'first_one := fun (pairs : List (List Int)) ↦ fun (graph : Std.HashMap Int Int) ↦
   Id.run
     (do
       for u in (PastaLean.pyIter (PastaLean.pyKeys graph))do
@@ -47,7 +47,7 @@ def pick := fun (pairs : List (List Int)) ↦
 
 attribute [simp, taste_ingr] pick
 
-private def _pick'first_one'rn := fun (pairs : List (List Int)) ↦ fun (graph : Std.HashMap Int Int) ↦
+def _pick'first_one'rn := fun (pairs : List (List Int)) ↦ fun (graph : Std.HashMap Int Int) ↦
   Id.run
     (do
       for u in (PastaLean.pyIter (PastaLean.pyKeys graph))do
@@ -68,7 +68,7 @@ def pick'rn := fun (pairs : List (List Int)) ↦
       return p'_ret_1)
 
 -- `seen` is refined by `+=` through a subscript, and `buckets` by `.append` through a subscript.
-private def _tally'score := fun (seen : Std.HashMap String Int) ↦ fun (buckets : Std.HashMap Int (List String)) ↦
+def _tally'score := fun (seen : Std.HashMap String Int) ↦ fun (buckets : Std.HashMap Int (List String)) ↦
   Id.run
     (do
       let mut total : Int := (0 : Int)
@@ -93,7 +93,7 @@ def tally := fun (words : List String) ↦
 
 attribute [simp, taste_ingr] tally
 
-private def _tally'score'rn := fun (seen : Std.HashMap String Int) ↦ fun (buckets : Std.HashMap Int (List String)) ↦
+def _tally'score'rn := fun (seen : Std.HashMap String Int) ↦ fun (buckets : Std.HashMap Int (List String)) ↦
   Id.run
     (do
       let mut total : Int := (0 : Int)
@@ -117,7 +117,7 @@ def tally'rn := fun (words : List String) ↦
 -- `defaultdict`/`Counter` are backed by `PyDefaultDict`, NOT the plain dict a `dict[_,_]`
 -- annotation emits — so a captured one needs that exact type, not merely *a* type. `todo` is a list
 -- of pairs, and `i, j = todo[k]` reads a TUPLE out of it (not a list, despite the subscript).
-private def _walk'total := fun (graph : Libraries.collections.PyDefaultDict Int (List Int)) ↦
+def _walk'total := fun (graph : Libraries.collections.PyDefaultDict Int (List Int)) ↦
   fun (seen : Libraries.collections.PyDefaultDict Int Int) ↦ fun (todo : List (Int × Int)) ↦
   Id.run
     (do
@@ -149,7 +149,7 @@ def walk := fun (pairs : List (List Int)) ↦
 
 attribute [simp, taste_ingr] walk
 
-private def _walk'total'rn := fun (graph : Libraries.collections.PyDefaultDict Int (List Int)) ↦
+def _walk'total'rn := fun (graph : Libraries.collections.PyDefaultDict Int (List Int)) ↦
   fun (seen : Libraries.collections.PyDefaultDict Int Int) ↦ fun (todo : List (Int × Int)) ↦
   Id.run
     (do
@@ -215,7 +215,7 @@ def group_max'rn := fun (words : List String) ↦
 -- A capturing helper passed as a VALUE (`key=`), not called directly. Lifting it leaves a partial
 -- application, so the wrapper lambda needs its parameter TYPED — an untyped binder is exactly what
 -- an inference-hungry callback cannot resolve.
-private def _ranked'score := fun (x : Int) ↦ fun (weights : List Int) ↦ x *ₚ weights⦋x %ₚ PastaLean.pyLen weights⦌
+def _ranked'score := fun (x : Int) ↦ fun (weights : List Int) ↦ x *ₚ weights⦋x %ₚ PastaLean.pyLen weights⦌
 
 attribute [simp, taste_ingr] _ranked'score
 
@@ -224,7 +224,7 @@ def ranked := fun (items : List Int) ↦ fun (weights : List Int) ↦
 
 attribute [simp, taste_ingr] ranked
 
-private def _ranked'score'rn := fun (x : Int) ↦ fun (weights : List Int) ↦ x *ₚ weights⦋x %ₚ PastaLean.pyLen weights⦌
+def _ranked'score'rn := fun (x : Int) ↦ fun (weights : List Int) ↦ x *ₚ weights⦋x %ₚ PastaLean.pyLen weights⦌
 
 def ranked'rn := fun (items : List Int) ↦ fun (weights : List Int) ↦
   PastaLean.pySortBy (fun (x : Int) ↦ _ranked'score'rn x weights) false items

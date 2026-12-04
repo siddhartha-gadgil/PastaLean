@@ -28,7 +28,7 @@ the function's value unchanged; the class markers only drop the `self`/`cls` bin
 -- User decorators with NO annotation on the wrapped `f`: TypeInfer unifies each decorator's parameter
 -- with the function it decorates (`inc`, typed `int -> int`), so `f` is inferred `Callable[[int], int]`
 -- and `f(x)` in the lifted wrapper elaborates — no `Callable` annotation needed.
-private def _double'w := fun (x : Int) ↦ fun (f : Int → Int) ↦ (2 : Int) *ₚ f x
+def _double'w := fun (x : Int) ↦ fun (f : Int → Int) ↦ (2 : Int) *ₚ f x
 
 attribute [simp, taste_ingr] _double'w
 
@@ -36,11 +36,11 @@ def double := fun (f : Int → Int) ↦ fun (x : Int) ↦ _double'w x f
 
 attribute [simp, taste_ingr] double
 
-private def _double'w'rn := fun (x : Int) ↦ fun (f : Int → Int) ↦ (2 : Int) *ₚ f x
+def _double'w'rn := fun (x : Int) ↦ fun (f : Int → Int) ↦ (2 : Int) *ₚ f x
 
 def double'rn := fun (f : Int → Int) ↦ fun (x : Int) ↦ _double'w'rn x f
 
-private def _plus_one'w := fun (x : Int) ↦ fun (f : Int → Int) ↦ f x +ₚ (1 : Int)
+def _plus_one'w := fun (x : Int) ↦ fun (f : Int → Int) ↦ f x +ₚ (1 : Int)
 
 attribute [simp, taste_ingr] _plus_one'w
 
@@ -48,7 +48,7 @@ def plus_one := fun (f : Int → Int) ↦ fun (x : Int) ↦ _plus_one'w x f
 
 attribute [simp, taste_ingr] plus_one
 
-private def _plus_one'w'rn := fun (x : Int) ↦ fun (f : Int → Int) ↦ f x +ₚ (1 : Int)
+def _plus_one'w'rn := fun (x : Int) ↦ fun (f : Int → Int) ↦ f x +ₚ (1 : Int)
 
 def plus_one'rn := fun (f : Int → Int) ↦ fun (x : Int) ↦ _plus_one'w'rn x f
 
@@ -67,7 +67,7 @@ def inc'rn :=
 
 -- The reverse direction: the decorator's `Callable` parameter type flows BACK into the decorated
 -- function, pinning `add`'s otherwise-unknown params to `int` (they would be boxed as PyAny otherwise).
-private def _checked'w := fun (a : Int) ↦ fun (b : Int) ↦ fun (f : Int → Int → Int) ↦ f a b
+def _checked'w := fun (a : Int) ↦ fun (b : Int) ↦ fun (f : Int → Int → Int) ↦ f a b
 
 attribute [simp, taste_ingr] _checked'w
 
@@ -75,7 +75,7 @@ def checked := fun (f : Int → Int → Int) ↦ fun (a : Int) ↦ fun (b : Int)
 
 attribute [simp, taste_ingr] checked
 
-private def _checked'w'rn := fun (a : Int) ↦ fun (b : Int) ↦ fun (f : Int → Int → Int) ↦ f a b
+def _checked'w'rn := fun (a : Int) ↦ fun (b : Int) ↦ fun (f : Int → Int → Int) ↦ f a b
 
 def checked'rn := fun (f : Int → Int → Int) ↦ fun (a : Int) ↦ fun (b : Int) ↦ _checked'w'rn a b f
 

@@ -16,7 +16,7 @@ namespace PastaLean.User.Root
 -- A named nested def passed as `key=` is never called by name, so its param type must be inferred from
 -- the collection the key ranges over (here `range(n)` → int). Both `min(..., key=f)` and
 -- `sorted(..., key=f)` exercise it; a `key=lambda` (already handled) is included as a control.
-private def _best_index'score := fun (i : Int) ↦ fun (vals : List Int) ↦ vals⦋i⦌ *ₚ (2 : Int) -ₚ i
+def _best_index'score := fun (i : Int) ↦ fun (vals : List Int) ↦ vals⦋i⦌ *ₚ (2 : Int) -ₚ i
 
 attribute [simp, taste_ingr] _best_index'score
 
@@ -26,13 +26,13 @@ def best_index := fun (vals : List Int) ↦
 
 attribute [simp, taste_ingr] best_index
 
-private def _best_index'score'rn := fun (i : Int) ↦ fun (vals : List Int) ↦ vals⦋i⦌ *ₚ (2 : Int) -ₚ i
+def _best_index'score'rn := fun (i : Int) ↦ fun (vals : List Int) ↦ vals⦋i⦌ *ₚ (2 : Int) -ₚ i
 
 def best_index'rn := fun (vals : List Int) ↦
   let n := (PastaLean.pyLen vals : Int)
   PastaLean.pyMinBy (fun (i : Int) ↦ _best_index'score'rn i vals) (PastaLean.pyRange n)
 
-private def _sort_by_last_digit'last_digit := fun (x : Int) ↦ x %ₚ (10 : Int)
+def _sort_by_last_digit'last_digit := fun (x : Int) ↦ x %ₚ (10 : Int)
 
 attribute [simp, taste_ingr] _sort_by_last_digit'last_digit
 
@@ -40,7 +40,7 @@ def sort_by_last_digit := fun (nums : List Int) ↦ PastaLean.pySortBy _sort_by_
 
 attribute [simp, taste_ingr] sort_by_last_digit
 
-private def _sort_by_last_digit'last_digit'rn := fun (x : Int) ↦ x %ₚ (10 : Int)
+def _sort_by_last_digit'last_digit'rn := fun (x : Int) ↦ x %ₚ (10 : Int)
 
 def sort_by_last_digit'rn := fun (nums : List Int) ↦ PastaLean.pySortBy _sort_by_last_digit'last_digit false nums
 

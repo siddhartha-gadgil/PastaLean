@@ -273,7 +273,11 @@ partial def usageEvidence (fnParams : Std.HashMap String (Array PyType)) (known 
                       match fnParams.get? fn with
                       | some ptys =>
                           match (List.range args.size).find? (fun i => nameId? args[i]! == some name) with
-                          | some i => match ptys[i]? with | some t => if t.isKnown then t else .unknown | none => .unknown
+                          -- A container SHAPE with an unknown element (`list[?]` — a callee whose
+                          -- own param was inferred, not annotated) still pins the argument.
+                          | some i => match ptys[i]? with
+                              | some t => if t.isKnown || t.isContainer then t else .unknown
+                              | none => .unknown
                           | none => .unknown
                       | none => .unknown
                   -- `f(p[i])` / `f(p[i] + p[j])`: an ELEMENT of `p` flows into an annotated scalar

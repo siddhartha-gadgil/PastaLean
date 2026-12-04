@@ -82,11 +82,16 @@ partial def loopVarOver (name : String) (j : Json) : Option String :=
 
 /-- Seed each unannotated parameter from unambiguous body usage (`p.split()` → str, `p.append()` →
 list, `p.keys()` → dict). This is the safe part of the use-based inference the old Python pre-pass did. -/
-def paramUsageSeed (fn : Json) : Env := Id.run do
+def paramUsageSeed (fn : Json) (siblings : Std.HashMap String (Array PyType) := {}) : Env := Id.run do
   let body := fn.getObjValAs? (Array Json) "body" |>.toOption.getD #[]
   -- Enrich the annotation-only callee map with each nested helper's INFERRED param signature, so a
   -- value passed to an UNannotated helper (`is_prime(x)`) picks up the helper's used-inferred type.
   let mut fnParams := collectFnParams fn
+  -- Sibling top-level functions, from the interprocedural fixpoint: `heapify(x)` whose only use of
+  -- `x` is `_siftup(x, i)` learns `list` from `_siftup`'s own inferred signature. Never overrides a
+  -- key this function already owns (its own params would be circular).
+  for (nm, ptys) in siblings.toList do
+    if !fnParams.contains nm then fnParams := fnParams.insert nm ptys
   for st in flatStmts body.toList do
     if nodeTypeOf st == some "FunctionDef" then
       if let some nm := (st.getObjValAs? String "name").toOption then
@@ -405,7 +410,8 @@ def defaultLiteralSeed (sigs : Sigs) (fn : Json) : Env := Id.run do
 with the enclosing scope so a nested def's captures start typed; `hints` seeds unannotated
 parameters with types learned from call sites; `sigs` resolves calls to user functions. Precedence:
 enclosing captures > annotations > call-site hints > body-usage. -/
-partial def inferFunction (sigs : Sigs) (outer hints : Env) (fn : Json) : Env := Id.run do
+partial def inferFunction (sigs : Sigs) (outer hints : Env) (fn : Json)
+    (siblings : Std.HashMap String (Array PyType) := {}) : Env := Id.run do
   let body := (fn.getObjValAs? (Array Json) "body").toOption.getD #[]
   let stmts := flatStmts body.toList
   -- Weakest → strongest: body-usage, enclosing captures, call-site hints, annotations. Hints and
@@ -439,7 +445,7 @@ partial def inferFunction (sigs : Sigs) (outer hints : Env) (fn : Json) : Env :=
       | some name, some ann => m.insert name (ofAnnotation ann)
       | _, _ => m
     else m) {}
-  let mut env := paramUsageSeed fn
+  let mut env := paramUsageSeed fn siblings
   env := mergeRefining (defaultLiteralSeed sigs fn) env
   env := mergeRefining outer env
   env := mergeRefining hints env

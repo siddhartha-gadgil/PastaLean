@@ -8,6 +8,7 @@ datePublished: 2026-10-17
 series:
   name: "Building PastaLean"
   part: 1
+  total: 3
 crossPost: false
 ---
 
@@ -283,7 +284,9 @@ provability.
 
 The two jobs want opposite things. For proving, a Python `float` becomes an exact rational, because
 IEEE floating point says `0.1 + 0.2` is not `0.3` and you cannot build a proof on arithmetic that is
-approximately true; and a list becomes the structure Mathlib's lemmas are stated about. For running,
+approximately true; and a list becomes the structure Mathlib's lemmas are stated about. That one
+decision has consequences all the way down, and
+[part 3 of this series](/blogs/exact-floats-and-specs-that-fight-back/) is about them. For running,
 both are slow — that structure is a linked list, so a loop that is linear in Python becomes
 quadratic. The runnable twin uses arrays and gets Python's performance. Effects split the same way:
 printing and raising are real in the runnable twin and no-ops in the provable one, which is what
@@ -458,10 +461,11 @@ person, or a model with a person checking it, is the tactic script underneath �
 *why* those invariants survive a round of the loop and together give the postcondition. That is the
 one step nobody has automated.
 
-## `TypeInfer`: the type inference engine
+## The part that makes the rest possible
 
-Lean fixes a function's parameter types *before* it looks at the body, so every binder needs a type
-up front. Python supplies almost none, and the hints it does supply are not enforced:
+One stage of that pipeline is a project in its own right, and the next post in this series is about
+it. Lean fixes a function's parameter types *before* it looks at the body, so every binder needs a
+type up front. Python supplies almost none, and the hints it does supply are not enforced:
 
 ```python
 def add(a: int, b: int) -> int:
@@ -470,40 +474,14 @@ def add(a: int, b: int) -> int:
 add("Hi", "!")      # this works fine. Python does not check the hints.
 ```
 
-A hint is evidence, not truth, and most code carries none. `TypeInfer` recovers the rest from how
-values are used, and because the engine is written in Lean, the laws it rests on are
-**machine-checked**: widening a type never excludes a value the program can produce. When no single
-type exists — a parameter used at incompatible types by different callers, a function returning a
-string on one path and an integer on another — the value is boxed rather than rejected, so the
-program still compiles and runs. That costs provability, not translation.
+A hint is evidence, not truth, and most code carries none. So PastaLean ships `TypeInfer`, a type
+inference engine written in Lean that recovers the rest from how values are used — and, because it
+is written in Lean, one whose governing laws are machine-checked rather than asserted.
 
-Two benchmarks measure it, and they test different things. TypeEvalPy is per file: every
-ground-truth annotation is one *fact* keyed by its source location, and a tool is scored by how many
-it recovers by exact match. On the autogen set (5,453 snippets, 77,268 facts) `TypeInfer` is the
-best static tool on the leaderboard.
-
-
-| Tool | Return | Param | Var | Matched | Match |
-|---|---|---|---|---|---|
-| **TypeInfer** | **16,220** | **404** | **39,560** | **56,184** | **72.7%** |
-| HeaderGen | 14,086 | 346 | 36,370 | 50,802 | 65.7% |
-| Jedi | 13,160 | 0 | 15,403 | 28,563 | 37.0% |
-| Scalpel | 15,383 | 171 | 18 | 15,572 | 20.2% |
-| Type4Py | 3,143 | 38 | 2,243 | 5,424 | 7.0% |
-
-
-That is 5,382 facts ahead of HeaderGen, the previous static leader, and 12th of 26 on the full board
-— above several instruction-tuned language models, while producing one deterministic type per fact
-with no model and no sampling. It is also the fastest on that run, 1.25 s against HeaderGen's 36.2 s.
-Returns are **90.1%**, because a return type is pinned by the body you are already looking at. Parameters are **45.1%** and are the hardest category for *every* tool
-there, for the reverse reason: a parameter's type is evidence from call sites, and nothing inside
-the function states it. Against the newer production checkers the picture splits, and it is worth
-stating plainly: pyrefly recovers more *variable* types and takes the overall total, 78.6% to 72.7%,
-while `TypeInfer` leads on returns and parameters, the two a transpiler needs.
-
-The second benchmark is the one that matters for real code, because a type usually has to cross a
-file boundary to be recovered at all. TypyBench strips the annotations from 50 real projects (67,897
-slots) and scores graded similarity between inferred and true type trees.
+It turned out to be competitive as a type checker on its own terms. Against the production checkers
+on 50 real projects with their annotations stripped, it is the most accurate *and* the fastest — a
+combination that usually does not happen — on under a quarter of the memory of the next most
+accurate tool:
 
 <svg viewBox="0 0 660 133" role="img" aria-labelledby="ti-repo-t ti-repo-d" style="width:100%;height:auto;font-family:ui-sans-serif,system-ui,sans-serif">
   <title id="ti-repo-t">TypyBench: accuracy, speed and memory</title>
@@ -562,13 +540,19 @@ slots) and scores graded similarity between inferred and true type trees.
 </svg>
 
 
-The per-file numbers say the inference itself is right. The repository numbers say the pass that
-flows types across imports is right, and that is the one a transpiler depends on, since a function
-you call is usually defined in another file. The speed comes from what the engine does not do: it
-never loads Mathlib, starts in 30 milliseconds, and runs thousands of files as independent tasks in
-one process, where the checkers it is compared against load a full checking state per worker. The
-known gap, plainly: no union types yet, so `int` joined with `str` is boxed rather than typed
-`int | str`.
+Two more numbers, because they are the ones that surprised us. Seed a single type error into
+known-good code and ask each tool to find it: `TypeInfer` catches **169 of 204** seeded errors while
+flagging **none** of the 204 untouched originals, where the production checkers flag between a fifth
+and two fifths of the clean files as well. And over 158 real projects whose every file already passes
+its own CI — so every complaint is a candidate false positive — it raises **294 diagnostics across
+68,542 files**, about four per thousand.
+
+It also does not ask to be believed. Every verdict is written out as a *certificate*: a record of
+which uses it weighed at which slot and what it concluded, re-checkable by a 280-line validator that
+imports none of the 6,400-line engine, with a Lean theorem saying what accepting one means.
+
+[**Part 2 takes all of this apart**](/blogs/typeinfer-the-types-python-never-wrote/) — why the
+problem is hard, how the inference actually works, and what the certificates do and do not prove.
 
 ## What this changes
 
@@ -594,10 +578,24 @@ evidence; `verify_theorems` is.
 - Union types, so `int | str` stops being boxed.
 - Dynamic dispatch and multiple inheritance, the two object-model gaps.
 - Stronger proof automation; the tactic script is still the step a human writes.
-- Certificates for the type checker's verdicts, so a clean file carries a re-checkable record of why.
+- A proof that the runnable twin refines the provable one, which today is an empirical tie.
 
 If you want to try it on your own code, `uv run pastalean translate prog.py` is the whole of the
 first step.
+
+### The rest of this series
+
+Each part stands alone, and all three are the same argument applied to a different layer: **do not
+trust what you cannot check.**
+
+1. **PastaLean: deterministic transpilation from Python to Lean** — this post. Why the translator
+   must not be a model, what it covers, and what the benchmarks say.
+2. [**TypeInfer: the types Python never wrote**](/blogs/typeinfer-the-types-python-never-wrote/) —
+   Lean needs a type for every binder and Python supplies almost none. How the engine recovers them,
+   which of its laws are machine-checked, and why a verdict ships with a certificate.
+3. [**Exact floats, and specifications that fight back**](/blogs/exact-floats-and-specs-that-fight-back/)
+   — `0.1 + 0.2 = 0.3` is a theorem in the provable twin and false in the runnable one. Both are
+   right. Plus: how to tell a specification that says something from one that only sounds like it.
 
 ---
 

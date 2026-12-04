@@ -25,8 +25,7 @@ def inf {α : Type} [PastaLean.PyNonFinite α] : α :=
   PastaLean.pyNonFinite "inf"
 
 -- The sentinel flows through an int-annotated recursive DP.
-private partial def _best_pair'dfs : Int → Int → List Int → Int := fun (i : Int) ↦ fun (j : Int) ↦
-  fun (rods : List Int) ↦
+partial def _best_pair'dfs : Int → Int → List Int → Int := fun (i : Int) ↦ fun (j : Int) ↦ fun (rods : List Int) ↦
   if i ≥ PastaLean.pyLen rods then if j = (0 : Int) then (0 : Int) else -inf
   else
     let ans :=
@@ -39,8 +38,7 @@ def best_pair := fun (rods : List Int) ↦ _best_pair'dfs (0 : Int) (0 : Int) ro
 
 attribute [simp, taste_ingr] best_pair
 
-private partial def _best_pair'dfs'rn : Int → Int → List Int → Int := fun (i : Int) ↦ fun (j : Int) ↦
-  fun (rods : List Int) ↦
+partial def _best_pair'dfs'rn : Int → Int → List Int → Int := fun (i : Int) ↦ fun (j : Int) ↦ fun (rods : List Int) ↦
   if i ≥ PastaLean.pyLen rods then if j == (0 : Int) then (0 : Int) else -inf
   else
     let ans :=

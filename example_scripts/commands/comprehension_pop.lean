@@ -25,7 +25,8 @@ def drain_last := fun (buckets : Std.HashMap Int (List Int)) ↦
         let mut p'_popv_4 := PastaLean.pyPopValue (PastaLean.pyGetItem buckets k)
         buckets := PastaLean.pySetItem buckets k (PastaLean.pyPopRest (PastaLean.pyGetItem buckets k))
         p'_comp_1 := PastaLean.pyAppend p'_comp_1 p'_popv_4
-      return p'_comp_1)
+      let p'_ret_1 := (p'_comp_1, buckets)
+      return p'_ret_1)
 
 attribute [simp, taste_ingr] drain_last
 
@@ -38,7 +39,8 @@ def drain_last'rn := fun (buckets : Std.HashMap Int (List Int)) ↦
         let mut p'_popv_4 := PastaLean.pyPopValue (PastaLean.pyGetItem buckets k)
         buckets := PastaLean.pySetItem buckets k (PastaLean.pyPopRest (PastaLean.pyGetItem buckets k))
         p'_comp_1 := PastaLean.pyAppend p'_comp_1 p'_popv_4
-      return p'_comp_1)
+      let p'_ret_1 := (p'_comp_1, buckets)
+      return p'_ret_1)
 
 -- An `if` clause inside the comprehension must guard the (mutating) append.
 def drain_if := fun (buckets : Std.HashMap Int (List Int)) ↦ fun (ks : List Int) ↦
@@ -51,7 +53,8 @@ def drain_if := fun (buckets : Std.HashMap Int (List Int)) ↦ fun (ks : List In
           let mut p'_popv_5 := PastaLean.pyPopValue (PastaLean.pyGetItem buckets k)
           buckets := PastaLean.pySetItem buckets k (PastaLean.pyPopRest (PastaLean.pyGetItem buckets k))
           p'_comp_2 := PastaLean.pyAppend p'_comp_2 p'_popv_5
-      return p'_comp_2)
+      let p'_ret_1 := (p'_comp_2, buckets)
+      return p'_ret_1)
 
 attribute [simp, taste_ingr] drain_if
 
@@ -65,7 +68,8 @@ def drain_if'rn := fun (buckets : Std.HashMap Int (List Int)) ↦ fun (ks : List
           let mut p'_popv_5 := PastaLean.pyPopValue (PastaLean.pyGetItem buckets k)
           buckets := PastaLean.pySetItem buckets k (PastaLean.pyPopRest (PastaLean.pyGetItem buckets k))
           p'_comp_2 := PastaLean.pyAppend p'_comp_2 p'_popv_5
-      return p'_comp_2)
+      let p'_ret_1 := (p'_comp_2, buckets)
+      return p'_ret_1)
 
 def join_pops := fun (groups : Std.HashMap Int (List String)) ↦
   Id.run
@@ -76,7 +80,7 @@ def join_pops := fun (groups : Std.HashMap Int (List String)) ↦
         let mut p'_popv_6 := PastaLean.pyPopValue (PastaLean.pyGetItem groups i)
         groups := PastaLean.pySetItem groups i (PastaLean.pyPopRest (PastaLean.pyGetItem groups i))
         p'_comp_3 := PastaLean.pyAppend p'_comp_3 p'_popv_6
-      let p'_ret_1 := PastaLean.pyStringJoin "" p'_comp_3
+      let p'_ret_1 := (PastaLean.pyStringJoin "" p'_comp_3, groups)
       return p'_ret_1)
 
 attribute [simp, taste_ingr] join_pops
@@ -90,22 +94,31 @@ def join_pops'rn := fun (groups : Std.HashMap Int (List String)) ↦
         let mut p'_popv_6 := PastaLean.pyPopValue (PastaLean.pyGetItem groups i)
         groups := PastaLean.pySetItem groups i (PastaLean.pyPopRest (PastaLean.pyGetItem groups i))
         p'_comp_3 := PastaLean.pyAppend p'_comp_3 p'_popv_6
-      let p'_ret_1 := PastaLean.pyStringJoin "" p'_comp_3
+      let p'_ret_1 := (PastaLean.pyStringJoin "" p'_comp_3, groups)
       return p'_ret_1)
 
 def main' :=
   ((do
       let mut b : Std.HashMap Int (List Int) :=
         Std.HashMap.ofList [((1 : Int), [(10 : Int), (11 : Int)]), ((2 : Int), [(20 : Int)])]
-      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (drain_last b)]
-      let _ ←
-        PastaLean.ProofMode.pyPrintProof
-            [pyPrintArg
-                (drain_if (Std.HashMap.ofList [((1 : Int), [(7 : Int)]), ((2 : Int), [])])
-                  [(1 : Int), (2 : Int), (1 : Int)])]
+      let p'_unpack_value_1 := drain_last b
+      let p'_unpack_pair_1 := p'_unpack_value_1
+      let mut p'_thread_t1 := Prod.fst p'_unpack_pair_1
+      b := Prod.snd p'_unpack_pair_1
+      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg p'_thread_t1]
+      let p'_unpack_value_2 :=
+        drain_if (Std.HashMap.ofList [((1 : Int), [(7 : Int)]), ((2 : Int), [])]) [(1 : Int), (2 : Int), (1 : Int)]
+      let p'_unpack_pair_2 := p'_unpack_value_2
+      let mut p'_thread_t2 := Prod.fst p'_unpack_pair_2
+      let mut _ := Prod.snd p'_unpack_pair_2
+      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg p'_thread_t2]
       let mut g : Std.HashMap Int (List String) :=
         Std.HashMap.ofList [((0 : Int), ["a", "b"]), ((1 : Int), ["c"]), ((2 : Int), ["d", "e"])]
-      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (join_pops g)]) :
+      let p'_unpack_value_3 := join_pops g
+      let p'_unpack_pair_3 := p'_unpack_value_3
+      let mut p'_thread_t3 := Prod.fst p'_unpack_pair_3
+      g := Prod.snd p'_unpack_pair_3
+      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg p'_thread_t3]) :
     PastaLean.ProofMode.PyProofM _)
 
 attribute [simp] main'
@@ -114,15 +127,24 @@ def main''rn :=
   ((do
       let mut b : Std.HashMap Int (List Int) :=
         Std.HashMap.ofList [((1 : Int), [(10 : Int), (11 : Int)]), ((2 : Int), [(20 : Int)])]
-      let _ ← pyPrintIO [pyPrintArg (drain_last'rn b)]
-      let _ ←
-        pyPrintIO
-            [pyPrintArg
-                (drain_if'rn (Std.HashMap.ofList [((1 : Int), [(7 : Int)]), ((2 : Int), [])])
-                  [(1 : Int), (2 : Int), (1 : Int)])]
+      let p'_unpack_value_1 := drain_last'rn b
+      let p'_unpack_pair_1 := p'_unpack_value_1
+      let mut p'_thread_t1 := Prod.fst p'_unpack_pair_1
+      b := Prod.snd p'_unpack_pair_1
+      let _ ← pyPrintIO [pyPrintArg p'_thread_t1]
+      let p'_unpack_value_2 :=
+        drain_if'rn (Std.HashMap.ofList [((1 : Int), [(7 : Int)]), ((2 : Int), [])]) [(1 : Int), (2 : Int), (1 : Int)]
+      let p'_unpack_pair_2 := p'_unpack_value_2
+      let mut p'_thread_t2 := Prod.fst p'_unpack_pair_2
+      let mut _ := Prod.snd p'_unpack_pair_2
+      let _ ← pyPrintIO [pyPrintArg p'_thread_t2]
       let mut g : Std.HashMap Int (List String) :=
         Std.HashMap.ofList [((0 : Int), ["a", "b"]), ((1 : Int), ["c"]), ((2 : Int), ["d", "e"])]
-      let _ ← pyPrintIO [pyPrintArg (join_pops'rn g)]) :
+      let p'_unpack_value_3 := join_pops'rn g
+      let p'_unpack_pair_3 := p'_unpack_value_3
+      let mut p'_thread_t3 := Prod.fst p'_unpack_pair_3
+      g := Prod.snd p'_unpack_pair_3
+      let _ ← pyPrintIO [pyPrintArg p'_thread_t3]) :
     IO _)
 
 def main : IO Unit := do

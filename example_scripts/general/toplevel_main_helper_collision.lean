@@ -18,12 +18,12 @@ namespace PastaLean.User.Root
 -- guard, precisely so the existing `_main` helper is left untouched. Here `_main` stays a
 -- `private def _main` (its own name), `main` becomes `main'`, the call `main()` inside the
 -- guard is rewritten to `main'`, and the guard owns Lean's `def main : IO Unit`.
-private def _main :=
+def _main :=
   "helper"
 
 attribute [simp, taste_ingr] _main
 
-private def _main'rn :=
+def _main'rn :=
   "helper"
 
 def main' :=
