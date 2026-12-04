@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 200000
 
@@ -28,7 +27,7 @@ def process_data := fun (data : List (List Rat)) ↦ fun (weights : List (List R
         let mut result := Libraries.numpy.pyNumpyMatmul centered weights
         return result
       catch caught =>
-        if (caught).OfKind == "ValueError" then 
+        if PastaLean.pyExcIsA caught "ValueError" then 
           let e := caught
           let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "Processing failed: {e}"]
           -- Fallback to a zero matrix if dimensions fail
@@ -40,30 +39,29 @@ def process_data := fun (data : List (List Rat)) ↦ fun (weights : List (List R
 
 attribute [simp] process_data
 
-def process_data'rn := fun (data : List (List Float)) ↦ fun (weights : List (List Float)) ↦
-  ((do
-      try
-        -- Calculate mean of the dataset
-        let mut m := Libraries.numpy.pyNumpyMean data
-        let _ ← pyPrintIO [pyPrintArg s! "Dataset Global Mean: {m}"]
-        -- Center the data by subtracting the mean
-        -- (Using a manual broadcast-like subtraction for this example)
-        -- Note: np.subtract is mapped to pyNumpySubtract
-        let mut centered := Libraries.numpy.pyNumpySubtract data [[m, m], [m, m]]
-        -- Perform matrix multiplication
-        -- Note: np.matmul is mapped to pyNumpyMatmul
-        let mut result := Libraries.numpy.pyNumpyMatmul centered weights
-        return result
-      catch caught =>
-        if (caught).OfKind == "ValueError" then 
-          let e := caught
-          let _ ← pyPrintIO [pyPrintArg s! "Processing failed: {e}"]
-          -- Fallback to a zero matrix if dimensions fail
-          let p'_ret_1 := Libraries.numpy.pyNumpyZerosFloat ((2 : Int), (2 : Int))
-          return p'_ret_1
-        else
-          throw caught) :
-    PastaLean.PyExcept (List (List Float)))
+def process_data'rn : List (List Float) → List (List Float) → PastaLean.PyExcept (List (List Float)) :=
+  fun (data : List (List Float)) ↦ fun (weights : List (List Float)) ↦ do
+  try
+    -- Calculate mean of the dataset
+    let mut m := Libraries.numpy.pyNumpyMean data
+    let _ ← pyPrintIO [pyPrintArg s! "Dataset Global Mean: {m}"]
+    -- Center the data by subtracting the mean
+    -- (Using a manual broadcast-like subtraction for this example)
+    -- Note: np.subtract is mapped to pyNumpySubtract
+    let mut centered := Libraries.numpy.pyNumpySubtract data [[m, m], [m, m]]
+    -- Perform matrix multiplication
+    -- Note: np.matmul is mapped to pyNumpyMatmul
+    let mut result := Libraries.numpy.pyNumpyMatmul centered weights
+    return result
+  catch caught =>
+    if PastaLean.pyExcIsA caught "ValueError" then 
+      let e := caught
+      let _ ← pyPrintIO [pyPrintArg s! "Processing failed: {e}"]
+      -- Fallback to a zero matrix if dimensions fail
+      let p'_ret_1 := Libraries.numpy.pyNumpyZerosFloat ((2 : Int), (2 : Int))
+      return p'_ret_1
+    else
+      throw caught
 
 def run_example :=
   ((do
@@ -132,9 +130,7 @@ def run_example'rn :=
 
 def main : IO Unit := do
   let inputText ← IO.getStdin >>= fun h => h.readToEnd
-  let inputLines := String.splitOn inputText "\n"
-  let inputStream : PastaLean.ProofMode.IOStream :=
-    ⟨0, fun i => PastaLean.ProofMode.IOResult.success (List.getD inputLines i "")⟩
+  let inputStream : PastaLean.ProofMode.IOStream := PastaLean.ProofMode.IOStream.ofText inputText
   let initState : PastaLean.ProofMode.IOState := { input := inputStream, output := [] }
   let (result, finalState) :=
     (((do
