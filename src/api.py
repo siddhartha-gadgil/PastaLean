@@ -136,6 +136,8 @@ class Session:
         prove_asserts: bool = False,
         imports_add: bool = True,
         heap: bool = False,
+        generic_element: str | None = None,
+        library_namespace: str | None = None,
         repo_root: Path = REPO_ROOT,
         client: LeanBackendClient | None = None,
     ):
@@ -149,6 +151,8 @@ class Session:
         self.prove_asserts = prove_asserts
         self.imports_add = imports_add
         self.heap = heap
+        self.generic_element = generic_element
+        self.library_namespace = library_namespace
         self.client = client or LeanBackendClient(repo_root)
         self._lock = threading.Lock()
 
@@ -177,6 +181,8 @@ class Session:
             "prove_asserts": self.prove_asserts,
             "imports_add": self.imports_add,
             "heap": self.heap,
+            "generic_element": self.generic_element,
+            "library_namespace": self.library_namespace,
         }
         unknown = set(overrides) - set(opts)
         if unknown:
@@ -202,6 +208,8 @@ class Session:
                 mode=opts["mode"],
                 prove_asserts=opts["prove_asserts"],
                 heap=opts["heap"],
+                generic_element=opts["generic_element"],
+                library_namespace=opts["library_namespace"],
                 client=self.client,
             )
             # Set by the front end during the call above; read under the same lock.

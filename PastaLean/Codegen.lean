@@ -33,6 +33,15 @@ initialize heapModeRef : IO.Ref Bool ← IO.mkRef false
 /-- Read whether opt-in heap/reference semantics is active (set per backend request). -/
 def getHeapMode : IO Bool := heapModeRef.get
 
+/-- Generic-element conversion (`--generic-element α`, used when translating a *library* module such
+as `heapq`): the name to emit in place of `PyAny` for the dynamic top type, so an unannotated Python
+container becomes `List α` over a bound element type instead of being pinned to `PyAny`. The driver
+emits the matching `variable {α : Type} [Ord α] [Inhabited α]` preamble. `none` = off (the default). -/
+initialize genericElemRef : IO.Ref (Option String) ← IO.mkRef none
+
+/-- Read the generic element-type name, if generic-element conversion is active. -/
+def getGenericElem : IO (Option String) := genericElemRef.get
+
 /-- True when `float` should lower to `ℚ` (the default exact mode). -/
 def numericModeIsExact : IO Bool := return (← getNumericMode) == .exact
 

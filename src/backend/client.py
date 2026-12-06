@@ -173,21 +173,21 @@ class LeanBackendClient:
         return "\n".join(self._stderr_lines)
 
     def _task_payload(self, ast_json, target, check, numeric_mode, run_suffix, user_names,
-                      best_effort=False, heap=False):
-        return json.dumps(
-            {
-                "task": "translate",
-                "ast": ast_json,
-                "target": target,
-                "check": check,
-                "numericMode": numeric_mode,
-                "runSuffix": run_suffix,
-                "userNames": list(user_names),
-                "best_effort": best_effort,
-                "heap": heap,
-            },
-            separators=(",", ":"),
-        )
+                      best_effort=False, heap=False, generic_element=None):
+        payload = {
+            "task": "translate",
+            "ast": ast_json,
+            "target": target,
+            "check": check,
+            "numericMode": numeric_mode,
+            "runSuffix": run_suffix,
+            "userNames": list(user_names),
+            "best_effort": best_effort,
+            "heap": heap,
+        }
+        if generic_element:
+            payload["genericElement"] = generic_element
+        return json.dumps(payload, separators=(",", ":"))
 
     def _one_shot_request(self, json_task, target):
         """Fallback backend path that avoids the persistent server when it misbehaves."""
@@ -275,6 +275,7 @@ class LeanBackendClient:
         user_names=(),
         best_effort=False,
         heap=False,
+        generic_element=None,
     ):
         """Send one translation request to the persistent Lean backend."""
         self.start()
@@ -282,7 +283,8 @@ class LeanBackendClient:
         assert self.proc.stdin is not None
 
         json_task = self._task_payload(ast_json, target, check, numeric_mode, run_suffix, user_names,
-                                       best_effort=best_effort, heap=heap)
+                                       best_effort=best_effort, heap=heap,
+                                       generic_element=generic_element)
         logger.debug("Sending request to Lean backend: target=%s check=%s", target, check)
         try:
             self.proc.stdin.write(json_task + "\n")

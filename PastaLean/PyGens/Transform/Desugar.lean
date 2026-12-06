@@ -321,7 +321,7 @@ private def isValueMutateCall (j : Json) : Bool :=
          -- LIBRARY form: `heapq.heappop(h)` etc, read from the `Libraries` mutator spec so the set
          -- stays in one place — anything declaring `valueRest?` both yields a value and mutates.
          || (match f.getObjValAs? String "library_module", f.getObjValAs? String "library_member" with
-             | .ok m, .ok mem => (Libraries.libraryMutator? m mem).any (·.valueRest?.isSome)
+             | .ok m, .ok mem => (Libraries.libraryMutator? m mem).any (·.valueRestFns?.isSome)
              | _, _ => false)
      | none => false))
 

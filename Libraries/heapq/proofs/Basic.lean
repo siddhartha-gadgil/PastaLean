@@ -14,7 +14,6 @@ strings or lists at once; the order lemmas split on the runtime type with `pyany
 -/
 
 set_option linter.all false
-set_option mvcgen.warning false
 set_option maxHeartbeats 1000000
 
 namespace Libraries.heapq
@@ -123,7 +122,9 @@ theorem getItem_eq_getElem {xs : List PyAny} {i : Int} (h0 : 0 ≤ i) (h1 : i < 
   have hlen : xs.length ≠ 0 := by omega
   simp [pyGetItem, PyGetItem.getItem, pyListGetItem, hneg, hlen]
   rw [if_neg (by omega)]
-  cases hx : xs[i.toNat]? <;> simp [hx]
+  cases hx : xs[i.toNat]? with
+  | none => simp [List.getElem?_eq_none_iff] at hx; omega
+  | some v => simp [hx]
 
 theorem pyAppend_eq (xs : List PyAny) (x : PyAny) : pyAppend xs x = xs ++ [x] := by
   simp [pyAppend, pyListAppend]
@@ -196,11 +197,11 @@ theorem siftdown_spec (h : List PyAny) (s p : Int) :
   simp only [siftdownM, Converted._siftdown, Id.run]
   mvcgen
   invariants
-    · fun (b : MProd (List PyAny) Int) => (⟨b.snd.toNat⟩ : ULift Nat)
+    · fun (b : List PyAny × Int) => (⟨b.snd.toNat⟩ : ULift Nat)
     · ⇓ st => ⌜Sum.elim
-        (fun (b : MProd (List PyAny) Int) =>
+        (fun (b : List PyAny × Int) =>
           b.fst.length = h.length ∧ 0 ≤ b.snd ∧ b.snd < h.length)
-        (fun (b : MProd (List PyAny) Int) =>
+        (fun (b : List PyAny × Int) =>
           b.fst.length = h.length ∧ 0 ≤ b.snd ∧ b.snd < h.length) st⌝
   all_goals (simp_all [shiftRight_one, Sum.elim])
   · refine ⟨by omega, ?_, by omega, by omega⟩
@@ -221,17 +222,17 @@ theorem siftup_spec (h : List PyAny) (p : Int) :
   simp only [siftupM, Converted._siftup, Id.run]
   mvcgen
   invariants
-    · fun (b : MProd Int (MProd (List PyAny) Int)) => (⟨(h.length - b.fst).toNat⟩ : ULift Nat)
+    · fun (b : List PyAny × Int × Int) => (⟨(h.length - b.snd.snd).toNat⟩ : ULift Nat)
     · ⇓ st => ⌜Sum.elim
-        (fun (b : MProd Int (MProd (List PyAny) Int)) =>
-          b.snd.fst.length = h.length ∧ 0 ≤ b.snd.snd ∧ b.snd.snd < h.length ∧
-            p ≤ b.snd.snd ∧ b.fst = 2 * b.snd.snd + 1)
-        (fun (b : MProd Int (MProd (List PyAny) Int)) =>
-          b.snd.fst.length = h.length ∧ 0 ≤ b.snd.snd ∧ b.snd.snd < h.length ∧
-            p ≤ b.snd.snd) st⌝
+        (fun (b : List PyAny × Int × Int) =>
+          b.fst.length = h.length ∧ 0 ≤ b.snd.fst ∧ b.snd.fst < h.length ∧
+            p ≤ b.snd.fst ∧ b.snd.snd = 2 * b.snd.fst + 1)
+        (fun (b : List PyAny × Int × Int) =>
+          b.fst.length = h.length ∧ 0 ≤ b.snd.fst ∧ b.snd.fst < h.length ∧
+            p ≤ b.snd.fst) st⌝
   case vc5.post.success =>
     rename_i r hinv
-    obtain ⟨cp, hp, pos⟩ := r
+    obtain ⟨hp, pos, cp⟩ := r
     simp only [Sum.elim] at hinv
     obtain ⟨hl, h0, h1, hle⟩ := hinv
     dsimp only

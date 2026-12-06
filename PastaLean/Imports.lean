@@ -1,6 +1,8 @@
+module
+
 import Mathlib.Tactic
 import Std.Do
-import Batteries.Data.Rat.Float
+import Batteries.Data.Float.Rat
 import Batteries.Data.Char.AsciiCasing
 import Mathlib.Data.String.Lemmas
 

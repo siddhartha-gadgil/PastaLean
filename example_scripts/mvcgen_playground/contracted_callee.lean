@@ -25,7 +25,7 @@ def classify := fun (a : Int) ↦ fun (b : Int) ↦
 theorem classify_spec : ⦃⌜True⌝⦄ classify a b ⦃⇓result => ⌜result ≥ (0 : Int)⌝⦄ :=
   by
   mvcgen [classify, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start]
-  simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
+  try simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
   all_goals sorry
 
 theorem classify_correct :

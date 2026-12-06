@@ -19,7 +19,7 @@ def lowerLibraryMutatorDoElem? (funcJson : Json) (argsArray : Array Json) (argsC
   let fn := mkIdent spec.stmtFn
   -- The rebuilt value reads the ORIGINAL first argument (`argsCodes[0]` is its term), then reassigns
   -- whatever lvalue it is.
-  let newVal ← `($fn $argsCodes*)
+  let newVal ← if spec.paired then `(($fn $argsCodes*).2) else `($fn $argsCodes*)
   match jsonNodeType? arg0 with
   | some "Name" =>
       let hIdent ← getCode arg0 `ident

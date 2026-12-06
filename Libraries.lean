@@ -14,6 +14,9 @@ import Libraries.datetime.Datetime
 import Libraries.datetime.Mapping
 import Libraries.functools.FunctoolsDef
 import Libraries.functools.Mapping
+import Libraries.heapq.Converted
+import Libraries.heapq.Mapping
+import Libraries.heapq.TheoremsHeapq
 import Libraries.itertools.ItertoolsDef
 import Libraries.json.Errors
 import Libraries.json.Decoder

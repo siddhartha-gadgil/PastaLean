@@ -39,6 +39,26 @@ instance instPyOrdProd [Ord α] [Ord β] : Ord (α × β) where
 def pyOrdLe [Ord α] (a b : α) : Bool :=
   compare a b != Ordering.gt
 
+namespace Generic
+
+/-- Python's `<` on the element type of a library PastaLean converted *generically*
+(`--generic-element`), where inference knows nothing about the element beyond "it is ordered".
+Derived from `Ord`, because Python compares tuples lexicographically and `instPyOrdProd` does, while
+Lean's `<` on a product is the (non-linear) product order. `PyAny` overrides it with its own `<`. -/
+class PyOrd (α : Type) where
+  blt : α → α → Bool
+
+instance (priority := low) {α : Type} [Ord α] : PyOrd α := ⟨fun a b => compare a b == Ordering.lt⟩
+
+/-- `scoped`, so this extra `LT` reaches only the generated library modules that `open scoped
+PastaLean.Generic`; everywhere else `<` keeps whatever instance it already had. -/
+scoped instance (priority := low) {α : Type} [PyOrd α] : LT α := ⟨fun a b => PyOrd.blt a b = true⟩
+
+scoped instance (priority := low) {α : Type} [PyOrd α] (a b : α) : Decidable (a < b) :=
+  inferInstanceAs (Decidable (PyOrd.blt a b = true))
+
+end Generic
+
 /--
 Python `sorted(iterable, key=…, reverse=…)` / `list.sort(key=…, reverse=…)`.
 

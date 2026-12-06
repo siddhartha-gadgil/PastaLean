@@ -14,7 +14,6 @@ The two sift loops therefore get subtree-local re-proofs here (`siftdown_isHeapF
 -/
 
 set_option linter.all false
-set_option mvcgen.warning false
 set_option maxHeartbeats 1000000
 
 namespace Libraries.heapq
@@ -81,10 +80,10 @@ private theorem siftdownF_spec {h : List PyAny} {s p : Int}
   simp only [siftdownM, Converted._siftdown, Id.run]
   mvcgen
   invariants
-    · fun (b : MProd (List PyAny) Int) => (⟨b.snd.toNat⟩ : ULift Nat)
+    · fun (b : List PyAny × Int) => (⟨b.snd.toNat⟩ : ULift Nat)
     · ⇓ st => ⌜Sum.elim
-        (fun (b : MProd (List PyAny) Int) => DInv h (pyGetItem h p) s b.fst b.snd)
-        (fun (b : MProd (List PyAny) Int) => DInv h (pyGetItem h p) s b.fst b.snd ∧
+        (fun (b : List PyAny × Int) => DInv h (pyGetItem h p) s b.fst b.snd)
+        (fun (b : List PyAny × Int) => DInv h (pyGetItem h p) s b.fst b.snd ∧
           (s ≤ par b.snd → pyGetItem b.fst (par b.snd) ≤ pyGetItem h p)) st⌝
   case vc4.pre =>
     simp only [Sum.elim]
@@ -338,14 +337,14 @@ private theorem siftupF_spec (h : List PyAny) (p : Int) :
   simp only [siftupM, Converted._siftup, Id.run]
   mvcgen
   invariants
-    · fun (b : MProd Int (MProd (List PyAny) Int)) =>
-        (⟨((h.length : Int) - b.fst).toNat⟩ : ULift Nat)
+    · fun (b : List PyAny × Int × Int) =>
+        (⟨((h.length : Int) - b.snd.snd).toNat⟩ : ULift Nat)
     · ⇓ st => ⌜Sum.elim
-        (fun (b : MProd Int (MProd (List PyAny) Int)) => SUIv h p b.fst b.snd.fst b.snd.snd)
-        (fun (b : MProd Int (MProd (List PyAny) Int)) => SUDn h p b.snd.fst b.snd.snd) st⌝
+        (fun (b : List PyAny × Int × Int) => SUIv h p b.snd.snd b.fst b.snd.fst)
+        (fun (b : List PyAny × Int × Int) => SUDn h p b.fst b.snd.fst) st⌝
   case vc1.step.isTrue.isTrue =>
     rename_i hpre b mb hg hc hinv
-    obtain ⟨cp, heap, pos⟩ := b
+    obtain ⟨heap, pos, cp⟩ := b
     obtain ⟨hcmp, hp0, hp, hexc⟩ := hpre
     simp only [Sum.elim, WhileVariant.eval, SVal.evalsTo_nil, pyLen_list, pyAdd_int,
       pyMul_int] at hg hc hinv ⊢
@@ -362,7 +361,7 @@ private theorem siftupF_spec (h : List PyAny) (p : Int) :
       (getItem_mem (by omega) (by omega))) hc.2
   case vc2.step.isTrue.isFalse =>
     rename_i hpre b mb hg hc hinv
-    obtain ⟨cp, heap, pos⟩ := b
+    obtain ⟨heap, pos, cp⟩ := b
     obtain ⟨hcmp, hp0, hp, hexc⟩ := hpre
     simp only [Sum.elim, WhileVariant.eval, SVal.evalsTo_nil, pyLen_list, pyAdd_int,
       pyMul_int] at hg hc hinv ⊢
@@ -377,7 +376,7 @@ private theorem siftupF_spec (h : List PyAny) (p : Int) :
     exact lt_le (by by_contra hcon; exact hc ⟨hsn, hcon⟩)
   case vc3.step.isFalse =>
     rename_i hpre b mb hg hinv
-    obtain ⟨cp, heap, pos⟩ := b
+    obtain ⟨heap, pos, cp⟩ := b
     simp only [Sum.elim, pyLen_list] at hg hinv ⊢
     exact su_done hinv.2 hg
   case vc4.pre =>
@@ -387,7 +386,7 @@ private theorem siftupF_spec (h : List PyAny) (p : Int) :
     exact su_init hp0 hp hexc
   case vc5.post.success =>
     rename_i hpre r hinv
-    obtain ⟨cp, heap, pos⟩ := r
+    obtain ⟨heap, pos, cp⟩ := r
     obtain ⟨hcmp, hp0, hp, hexc⟩ := hpre
     simp only [Sum.elim] at hinv
     exact su_exit hcmp hp0 hinv

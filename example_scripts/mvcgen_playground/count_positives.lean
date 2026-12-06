@@ -29,7 +29,7 @@ theorem count_positives_spec : ⦃⌜True⌝⦄ count_positives xs ⦃⇓cnt => 
   try
     mvcgen [count_positives, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
     · ⇓⟨cur, cnt⟩ => ⌜cnt ≥ (0 : Int)⌝
-  simp_all (config := { zetaDelta := true }) [taste_ingr]; simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
+  try simp_all (config := { zetaDelta := true }) [taste_ingr]; simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
   all_goals sorry
 
 theorem count_positives_correct :

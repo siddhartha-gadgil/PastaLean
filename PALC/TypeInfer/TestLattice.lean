@@ -167,18 +167,17 @@ private def mulBy (left right : Json) : Json :=
 
 /-! ### `toAnnotation?` — writing an annotation back
 
-A round-trip on every fully-known type; `none` for `.unknown` (no information); and the concrete
-`PyAny` fallback for `.any` (a genuine conflict), which reads back as the class `PyAny`. -/
+A round-trip on every fully-known type, `.any` included — it is written `PyAny` and read back as
+`.any`, not as a user class of that name — and `none` for `.unknown` (no information). -/
 
 #guard sample.all fun t =>
-  if t.isKnown then (toAnnotation? t).map ofAnnotation == some t
-  else if t == .any then (toAnnotation? t).map ofAnnotation == some (PyType.cls "PyAny")
+  if t.isKnown || t == .any then (toAnnotation? t).map ofAnnotation == some t
   else toAnnotation? t == none
 
 #guard toAnnotation? (.list .unknown) == none
 -- `.any` and a container of it materialise as `PyAny` / `List PyAny`, so heterogeneous literals box.
-#guard (toAnnotation? .any).map ofAnnotation == some (PyType.cls "PyAny")
-#guard (toAnnotation? (.list .any)).map ofAnnotation == some (PyType.list (.cls "PyAny"))
+#guard (toAnnotation? .any).map ofAnnotation == some PyType.any
+#guard (toAnnotation? (.list .any)).map ofAnnotation == some (PyType.list .any)
 
 /-! ### `toTypeSyntax?` — emitting the Lean type -/
 
@@ -189,7 +188,8 @@ private def squash (s : String) : String :=
 private def emitted (t : PyType) : Option String :=
   Unhygienic.run do
     let floatTy : TSyntax `term := ⟨mkIdent `Rat⟩
-    return (← toTypeSyntax? floatTy t).map fun s => squash (s.raw.reprint.getD "")
+    let anyTy : TSyntax `term := ⟨mkIdent `PyAny⟩
+    return (← toTypeSyntax? floatTy anyTy t).map fun s => squash (s.raw.reprint.getD "")
 
 #guard emitted .int == some "Int"
 #guard emitted (.list .int) == some "List Int"

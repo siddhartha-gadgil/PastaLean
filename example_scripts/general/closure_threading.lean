@@ -216,9 +216,9 @@ def _k_smallest_after_pushes'push := fun (pq : List Int) ↦ fun (x : Int) ↦ f
   Id.run
     (do
       let mut pq := pq
-      pq := Libraries.heapq.pyHeappush pq (-x)
+      pq := Libraries.heapq.Converted.heappush pq (-x)
       if h_1 : PastaLean.pyLen pq > k then 
-        pq := Libraries.heapq.pyHeappopRest pq
+        pq := (Libraries.heapq.Converted.heappop pq).2
       return pq)
 
 attribute [simp, taste_ingr] _k_smallest_after_pushes'push
@@ -238,9 +238,9 @@ def _k_smallest_after_pushes'push'rn := fun (pq : List Int) ↦ fun (x : Int) �
   Id.run
     (do
       let mut pq := pq
-      pq := Libraries.heapq.pyHeappush pq (-x)
+      pq := Libraries.heapq.Converted.heappush pq (-x)
       if h_1 : PastaLean.pyLen pq > k then 
-        pq := Libraries.heapq.pyHeappopRest pq
+        pq := (Libraries.heapq.Converted.heappop pq).2
       return pq)
 
 def k_smallest_after_pushes'rn := fun (nums : List Int) ↦ fun (k : Int) ↦

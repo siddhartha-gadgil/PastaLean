@@ -60,6 +60,18 @@ _USER_NAMES = []
 # `translate_to_lean` call and sent to the backend on every request.
 _HEAP_MODE = False
 
+# Generic-element library conversion (`--generic-element α`): the name the backend emits in place of
+# `PyAny`, so an unannotated container in a *library* module (`heapq`) becomes `List α` over a bound
+# element type rather than being pinned to the dynamic top type. `None` = off. Set per
+# `translate_to_lean` call and sent to the backend on every request.
+_GENERIC_ELEMENT = None
+
+# Library conversion (`pastalean library`): the namespace the module is emitted into. A module that
+# lives INSIDE `Libraries` cannot `import Libraries`, nor the `PastaLean` root (which imports
+# `Libraries`) — either way a cycle — so the preamble narrows to `PastaLean.PyAPI`, the runtime
+# alone. `None` = a normal user program (`PastaLean.User.Root`, full imports).
+_LIBRARY_NAMESPACE = None
+
 # Statements the most recent `translate_to_json` degraded to `pyUnsupported(...)` under best-effort.
 _LAST_UNSUPPORTED = []
 
@@ -1903,6 +1915,7 @@ def invoke_lean_backend(ast_json, target, check=True, client=None):
             user_names=_USER_NAMES,
             best_effort=_BEST_EFFORT,
             heap=_HEAP_MODE,
+            generic_element=_GENERIC_ELEMENT,
         )
     except Exception as err:
         return {"result": False, "error": str(err)}
@@ -2629,7 +2642,7 @@ def inject_class_libraries(module_json, client):
     return sorted(used)
 
 
-def translate_to_lean(source_code, target="term", filepath = None, imports_add = True, best_effort=False, mode="both", prove_asserts=False, heap=False, client=None):
+def translate_to_lean(source_code, target="term", filepath = None, imports_add = True, best_effort=False, mode="both", prove_asserts=False, heap=False, client=None, generic_element=None, library_namespace=None):
     """Translate Python source to Lean via JSON IR and the Lean backend executable.
 
     `mode` selects the numeric semantics: "prove" (exact ℚ/ℝ, provable), "run" (Float, runnable), or
@@ -2638,9 +2651,12 @@ def translate_to_lean(source_code, target="term", filepath = None, imports_add =
 
     `client` is the `LeanBackendClient` to translate through; defaults to the process-wide one. Pass
     an explicit client to reuse a single warm Lean process across many files."""
-    global _NUMERIC_MODE, _RUN_SUFFIX, _USER_NAMES, _BEST_EFFORT, _HEAP_MODE
+    global _NUMERIC_MODE, _RUN_SUFFIX, _USER_NAMES, _BEST_EFFORT, _HEAP_MODE, _GENERIC_ELEMENT
+    global _LIBRARY_NAMESPACE
     _NUMERIC_MODE = "approx" if mode == "run" else "exact"
     _BEST_EFFORT = best_effort
+    _GENERIC_ELEMENT = generic_element
+    _LIBRARY_NAMESPACE = library_namespace
     _RUN_SUFFIX, _USER_NAMES = "", []
     client = client or _LEAN_BACKEND
     # Library facts (raising / IO members) drive the effect passes inside `translate_to_json`.
@@ -2859,15 +2875,21 @@ def translate_to_lean(source_code, target="term", filepath = None, imports_add =
                 # `taste?`/`mvcgen` search.
                 proving = "taste?" in body_code or "theorem " in body_code
                 heartbeats = 800000 if proving else 200000
+                # A library module is emitted into its own namespace and imports the runtime ONLY:
+                # it lives inside `Libraries`, so importing `Libraries` (or the `PastaLean` root,
+                # which imports it) would be a cycle.
+                namespace = _LIBRARY_NAMESPACE or "PastaLean.User.Root"
+                runtime_imports = (["import PastaLean.PyAPI"] if _LIBRARY_NAMESPACE
+                                   else ["import PastaLean", "import Libraries"])
+                runtime_opens = (["open PastaLean"] if _LIBRARY_NAMESPACE else
+                                 ["open PastaLean", "open Libraries",
+                                  *[f"open Libraries.{lib}" for lib in class_libraries]])
                 preamble_lines = [
-                    "import PastaLean",
-                    "import Libraries",
+                    *runtime_imports,
                     "import Std.Tactic.Do",
                     *crossfile_imports,
                     "",
-                    "open PastaLean",
-                    "open Libraries",
-                    *[f"open Libraries.{lib}" for lib in class_libraries],
+                    *runtime_opens,
                     "open Std.Do",
                     "",
                     "set_option linter.all false", # shut up warnings which annoyingly popup in output
@@ -2880,10 +2902,22 @@ def translate_to_lean(source_code, target="term", filepath = None, imports_add =
                     # `Root` is the placeholder for a single file; multi-file conversion uses
                     # `PastaLean.User.<Dir>.<File>`. PastaBench renames this placeholder to its
                     # per-problem namespace (no nesting).
-                    "namespace PastaLean.User.Root",
+                    f"namespace {namespace}",
                     "\n",
                 ]
-                full_code = "\n".join(preamble_lines) + body_code + "\n\nend PastaLean.User.Root\n"
+                if _GENERIC_ELEMENT:
+                    # The bound element type the `.any` positions were emitted over. `PyOrd`
+                    # supplies its Python `<`; the scoped instance that derives `<` from `Ord` is
+                    # opened here only, so no other module's comparisons change.
+                    g = _GENERIC_ELEMENT
+                    preamble_lines[-1:-1] = [
+                        f"variable {{{g} : Type}} [Ord {g}] [Inhabited {g}] "
+                        f"[PastaLean.Generic.PyOrd {g}]",
+                        "",
+                    ]
+                    preamble_lines.insert(preamble_lines.index("open Std.Do") + 1,
+                                          "open scoped PastaLean.Generic")
+                full_code = "\n".join(preamble_lines) + body_code + f"\n\nend {namespace}\n"
             else:
                 full_code = body_code
             # Lay an `mvcgen … invariants` spec's `with` closer on its own line (cosmetic), for both

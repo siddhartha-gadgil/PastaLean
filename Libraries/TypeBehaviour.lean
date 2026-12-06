@@ -6,7 +6,7 @@ import Libraries.Behaviour
 
 `TypeInfer` needs only two of a `Behaviour` record's fields — `returns` and `teaches?` (the ones
 tagged `[inference]`). The `[codegen]` fields (`mutator`/`keyedVariant`/…) carry *checked* runtime
-names (`` ``pyHeapify ``), which drag each library's runtime shim — and, transitively, Mathlib — into
+names (`` ``Converted.heapify ``), which drag each library's runtime shim — and, transitively, Mathlib — into
 the import closure. Elaborating those names is a code-generation concern the type engine never reads.
 
 So the pure return-shape behaviour of every library member lives here, importing only `PyType` and the

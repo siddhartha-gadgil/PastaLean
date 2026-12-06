@@ -52,7 +52,7 @@ theorem analyze_spec : ⦃⌜PastaLean.pyLen xs > (0 : Int)⌝⦄ analyze xs thr
     mvcgen [analyze, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
     · ⇓⟨cur, total, count⟩ => ⌜count ≥ (0 : Int)⌝
     · ⇓⟨cur, ss⟩ => ⌜ss ≥ (0 : Int)⌝
-  simp_all (config := { zetaDelta := true }) [taste_ingr]; simp_all (config := { zetaDelta := true }) [taste_ingr]; positivity; sorry; sorry
+  try simp_all (config := { zetaDelta := true }) [taste_ingr]; simp_all (config := { zetaDelta := true }) [taste_ingr]; positivity; sorry; sorry
   all_goals sorry
 
 def analyze'rn : List Int → Int → PastaLean.PyExcept Float := fun (xs : List Int) ↦ fun (threshold : Int) ↦ do

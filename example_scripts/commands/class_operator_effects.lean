@@ -63,7 +63,7 @@ attribute [simp] Money.__add__
 
 instance : PastaLean.PyHAdd Money Money (PastaLean.ProofMode.PyProofM Money) where hAdd := Money.__add__
 
-private def Money.__sub__'Money := fun (self : Money) ↦ fun (other : Money) ↦
+def Money.__sub__'Money := fun (self : Money) ↦ fun (other : Money) ↦
   ((do
       let p'_ret_1 := (← Money.new (self.cents -ₚ other.cents) self.currency)
       return p'_ret_1) :
@@ -73,7 +73,7 @@ attribute [simp] Money.__sub__'Money
 
 instance : PastaLean.PyHSub Money Money (PastaLean.ProofMode.PyProofM Money) where hSub := Money.__sub__'Money
 
-private def Money.__sub__'int := fun (self : Money) ↦ fun (other : Int) ↦
+def Money.__sub__'int := fun (self : Money) ↦ fun (other : Int) ↦
   ((do
       let p'_ret_1 := (← Money.new (self.cents -ₚ other) self.currency)
       return p'_ret_1) :
@@ -174,7 +174,7 @@ def Money'rn.__add__ := fun (self : Money'rn) ↦ fun (other : Money'rn) ↦
 
 instance : PastaLean.PyHAdd Money'rn Money'rn (PastaLean.PyExcept Money'rn) where hAdd := Money'rn.__add__
 
-private def Money'rn.__sub__'Money := fun (self : Money'rn) ↦ fun (other : Money'rn) ↦
+def Money'rn.__sub__'Money := fun (self : Money'rn) ↦ fun (other : Money'rn) ↦
   ((do
       let p'_ret_1 := (← Money'rn.new (self.cents -ₚ other.cents) self.currency)
       return p'_ret_1) :
@@ -182,7 +182,7 @@ private def Money'rn.__sub__'Money := fun (self : Money'rn) ↦ fun (other : Mon
 
 instance : PastaLean.PyHSub Money'rn Money'rn (PastaLean.PyExcept Money'rn) where hSub := Money'rn.__sub__'Money
 
-private def Money'rn.__sub__'int := fun (self : Money'rn) ↦ fun (other : Int) ↦
+def Money'rn.__sub__'int := fun (self : Money'rn) ↦ fun (other : Int) ↦
   ((do
       let p'_ret_1 := (← Money'rn.new (self.cents -ₚ other) self.currency)
       return p'_ret_1) :

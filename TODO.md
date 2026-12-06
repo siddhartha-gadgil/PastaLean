@@ -83,6 +83,15 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
   raises on. A pure runtime check is erased as dead code (`let _ := check x`), so it must travel as a
   value (`PyExcept`); refute does this only for the helpers its preconditions call (`_asserts_raise`).
 
+- **Two `tests/test_refute.py` cases fail (17 passed, 2 failed).** Neither is caused by the
+  translator: `assert_precondition.py:headline` dies on `ModuleNotFoundError: icontract` — an optional
+  dep the suite does not skip the way it skips CrossHair for `sparse_precondition.py`, so either
+  install it or guard it. `str_keyed_dict.py:bump` reports `no counterexample: 0 Lean tests`, i.e. the
+  obligation never ran; `PyArb (Std.HashMap κ ν)` does exist, so the cause is still open — suspect the
+  threaded return (`bump` mutates `d` AND returns it, so it hands back `(d, d)` and `obligations.py`
+  renames `__return__` → `pl_result` with no idea the value moved to `.1`). That is the same defect
+  `buildMonadicSpec` had on the `Ensures` path, now fixed there and not on this one.
+
 ## Libraries
 
 - **`zoneinfo`**: `ZoneInfo("America/New_York")` via `Std.Time`'s tz database. Needs `datetime`'s
@@ -97,8 +106,34 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
   `sub`, `finditer`, `subn`, `Pattern.groups`/`groupindex`, `Match.groupdict`, `re.error` details.
 - Class-library declarations (`Libraries/datetime/Mapping.lean`) are JSON written by hand-maintained
   tooling; a checker that they agree with the Lean signatures would catch drift.
+- **`heapq.nsmallest` / `nlargest` / `merge`** have no runtime: `Converted.lean` is the translation of
+  `cpython/heapq_core.py`, and the rest of `heapq.py` does not convert yet. `merge` is a true
+  generator (`yield from`); `nsmallest`/`nlargest` are blocked by `driver.py`'s
+  `_name_used_as_value` kill switch — one local alias (`_heapreplace = _heapreplace_max`) stops
+  mutated-parameter threading for that function everywhere. Distinguish a local alias that is only
+  ever CALLED from a genuine escape (`sorted(xs, key=f)`), and the whole module converts.
 
 ## Translator
+
+- **`lake build PastaBench` is red on stale goldens.** PastaBench is not a default lake target, so
+  neither `lake build` nor PALC covers it, and its `Generated.lean` files were last regenerated before
+  sets became hash-backed (`a3347abc`): they still ascribe `let mut s : List Int := PastaLean.pySet …`
+  while `pySet : List α → PySet α`. Known hits: `NumberOfExcellentPairs`,
+  `NumberOfDifferentSubsequencesGcds`, `LengthOfTheLongestValidSubstring`,
+  `FindAValueOfAMysteriousFunctionClosestToTarget` (the last one in its hand-written `Proofs.lean`
+  restatement too), plus a `simp` failure in `CountTestedDevicesAfterTestOperations`. A
+  `pastabench.py regen` sweep should fix the generated half; the restatements need updating by hand.
+  Then put PastaBench behind something that runs, or it will rot again.
+
+- **`mvcgen` is deprecated syntax** (`use `vcgen` instead`, since 2026-08-21), and the whole
+  `Std.Do` proof mode is deprecated in favour of `Std.WP` (2026-09-23). Our loop proofs and the
+  generated preamble (`import Std.Tactic.Do` / `open Std.Do`) are on the old one; the deprecation is
+  invisible because the proof files `set_option linter.all false`. Not yet worth migrating: in
+  v4.37.0-rc2 `vcgen` has no in-tree *users* (the stdlib's own 25 `mvcgen` call sites each carry
+  `set_option linter.deprecated.syntax false`), and `Std.WP` ships no replacement for the `⦃⌜P⌝⦄ prog
+  ⦃⇓r => ⌜Q⌝⦄` triple our specs are written in — so we would be inventing the encoding ahead of
+  upstream. `vcgen` does reuse the same `invariants ·` syntax, so the move should be mostly
+  mechanical once the triple lands.
 
 - **Mutating a container's elements through a loop variable** (`for ls in lists: ls.append(42)`) does
   not write back under value semantics (refute reports it as `FIDELITY_BUG`).

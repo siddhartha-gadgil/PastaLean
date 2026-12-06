@@ -10,7 +10,6 @@ preserved is the "hole" invariant: the list with slot `pos` refilled by `newitem
 -/
 
 set_option linter.all false
-set_option mvcgen.warning false
 set_option maxHeartbeats 1000000
 
 namespace Libraries.heapq
@@ -85,12 +84,12 @@ theorem siftdown_perm_spec (h : List PyAny) (s p : Int) :
   simp only [siftdownM, Converted._siftdown, Id.run]
   mvcgen
   invariants
-    · fun (b : MProd (List PyAny) Int) => (⟨b.snd.toNat⟩ : ULift Nat)
+    · fun (b : List PyAny × Int) => (⟨b.snd.toNat⟩ : ULift Nat)
     · ⇓ st => ⌜Sum.elim
-        (fun (b : MProd (List PyAny) Int) =>
+        (fun (b : List PyAny × Int) =>
           b.fst.length = h.length ∧ 0 ≤ b.snd ∧ b.snd < h.length ∧
             pySetItem b.fst b.snd (pyGetItem h p) ~ h)
-        (fun (b : MProd (List PyAny) Int) =>
+        (fun (b : List PyAny × Int) =>
           b.fst.length = h.length ∧ 0 ≤ b.snd ∧ b.snd < h.length ∧
             pySetItem b.fst b.snd (pyGetItem h p) ~ h) st⌝
   all_goals (simp_all [shiftRight_one, Sum.elim])
@@ -119,19 +118,19 @@ theorem siftup_perm_spec (h : List PyAny) (p : Int) :
   simp only [siftupM, Converted._siftup, Id.run]
   mvcgen
   invariants
-    · fun (b : MProd Int (MProd (List PyAny) Int)) => (⟨(h.length - b.fst).toNat⟩ : ULift Nat)
+    · fun (b : List PyAny × Int × Int) => (⟨(h.length - b.snd.snd).toNat⟩ : ULift Nat)
     · ⇓ st => ⌜Sum.elim
-        (fun (b : MProd Int (MProd (List PyAny) Int)) =>
-          b.snd.fst.length = h.length ∧ 0 ≤ b.snd.snd ∧ b.snd.snd < h.length ∧
-            p ≤ b.snd.snd ∧ b.fst = 2 * b.snd.snd + 1 ∧
-            pySetItem b.snd.fst b.snd.snd (pyGetItem h p) ~ h)
-        (fun (b : MProd Int (MProd (List PyAny) Int)) =>
-          b.snd.fst.length = h.length ∧ 0 ≤ b.snd.snd ∧ b.snd.snd < h.length ∧
-            p ≤ b.snd.snd ∧ pySetItem b.snd.fst b.snd.snd (pyGetItem h p) ~ h) st⌝
+        (fun (b : List PyAny × Int × Int) =>
+          b.fst.length = h.length ∧ 0 ≤ b.snd.fst ∧ b.snd.fst < h.length ∧
+            p ≤ b.snd.fst ∧ b.snd.snd = 2 * b.snd.fst + 1 ∧
+            pySetItem b.fst b.snd.fst (pyGetItem h p) ~ h)
+        (fun (b : List PyAny × Int × Int) =>
+          b.fst.length = h.length ∧ 0 ≤ b.snd.fst ∧ b.snd.fst < h.length ∧
+            p ≤ b.snd.fst ∧ pySetItem b.fst b.snd.fst (pyGetItem h p) ~ h) st⌝
   case vc5.post.success =>
     rename_i hpre r hinv
     obtain ⟨hp0, -⟩ := hpre
-    obtain ⟨cp, heapv, pos⟩ := r
+    obtain ⟨heapv, pos, cp⟩ := r
     simp only [Sum.elim] at hinv
     obtain ⟨hl, h0, h1, hle, hperm⟩ := hinv
     dsimp only at *

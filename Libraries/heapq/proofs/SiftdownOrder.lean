@@ -9,7 +9,6 @@ that matters for `heappush`: starting from a list that is a heap except for a ho
 -/
 
 set_option linter.all false
-set_option mvcgen.warning false
 set_option maxHeartbeats 1000000
 
 namespace Libraries.heapq
@@ -49,10 +48,10 @@ theorem siftdown_order_spec {h : List PyAny} {s p : Int}
   simp only [siftdownM, Converted._siftdown, Id.run]
   mvcgen
   invariants
-    · fun (b : MProd (List PyAny) Int) => (⟨b.snd.toNat⟩ : ULift Nat)
+    · fun (b : List PyAny × Int) => (⟨b.snd.toNat⟩ : ULift Nat)
     · ⇓ st => ⌜Sum.elim
-        (fun (b : MProd (List PyAny) Int) => Inv h (pyGetItem h p) s b.fst b.snd)
-        (fun (b : MProd (List PyAny) Int) => Inv h (pyGetItem h p) s b.fst b.snd ∧
+        (fun (b : List PyAny × Int) => Inv h (pyGetItem h p) s b.fst b.snd)
+        (fun (b : List PyAny × Int) => Inv h (pyGetItem h p) s b.fst b.snd ∧
           (0 < b.snd → pyGetItem b.fst (par b.snd) ≤ pyGetItem h p)) st⌝
   case vc4.pre =>
     simp only [Sum.elim]

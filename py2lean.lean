@@ -55,6 +55,8 @@ def runTranslateTask (jsonTask : Json) (ctx : Core.Context) (env : Environment) 
     | return errorResponse "Invalid JSON: missing 'ast' field"
   -- Reference semantics (`--heap`): opt-in via the task flag only. Off keeps the value-semantics path.
   PastaLean.heapModeRef.set (jsonTask.getObjValAs? Bool "heap" |>.toOption.getD false)
+  -- Generic-element library conversion (`--generic-element α`): `PyAny` positions become `α`.
+  PastaLean.genericElemRef.set (jsonTask.getObjValAs? String "genericElement" |>.toOption)
   -- The whole-module `inferTypes` pass (run by the driver) marks each statement `_inferred`; only fall
   -- back to the context-free per-statement stamp when it did not run (a bare term, or on failure).
   let alreadyInferred := (json.getObjVal? "_inferred").toOption.isSome

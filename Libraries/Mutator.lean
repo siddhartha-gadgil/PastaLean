@@ -10,6 +10,16 @@ code generator can lower it without hardcoding any library's names (the mutation
 structure LibraryMutator where
   stmtFn : Lean.Name
   valueRest? : Option (Lean.Name × Lean.Name) := none
+  /-- `stmtFn` returns `(value, newFirstArg)` rather than the first argument alone, so lowering
+  projects it (`.2` for the rebuild, `.1` for the value) instead of calling two functions. This is
+  the shape PastaLean's own mutation threading gives a converted mutator, so a library whose
+  implementation is a translation needs no wrappers; `valueRest?` is then unused. -/
+  paired : Bool := false
+
+/-- The `(value, rest)` functions to lower `y = f(x, …)` with, if the member yields a value at all.
+A `paired` mutator names one function for both halves — the caller projects. -/
+def LibraryMutator.valueRestFns? (m : LibraryMutator) : Option (Lean.Name × Lean.Name) :=
+  if m.paired then some (m.stmtFn, m.stmtFn) else m.valueRest?
 
 /-- An iterator with no end. Iterators are modelled as strict `List`s, so these have no runtime
 value at all; instead `for x in f(…)` is desugared to `while True` with `x` advanced at the top of

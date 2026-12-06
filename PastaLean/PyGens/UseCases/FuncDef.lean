@@ -1228,6 +1228,13 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
         -- A top-level parameter this function mutates in place is handed back on the return and
         -- rebound at every call site (`Transform/ClosureConvert.lean`), mirroring what the lift
         -- below does for a nested helper's mutated captures.
+        -- Read before `threadTopLevelParams` nulls the stamp: the spec below needs to know the
+        -- return is `(value, …threaded)` so it binds `Result()` to the value, not the whole tuple.
+        -- Without a valued return the tuple is just `(…threaded)` and carries no `Result()` to bind.
+        let threadedCount :=
+          if hasValuedReturn ((json.getObjVal? "body").toOption.getD (Json.arr #[])) then
+            ((json.getObjValAs? (Array String) "_threaded_params").toOption.getD #[]).size
+          else 0
         let json ← threadTopLevelParams json
         let (helperGroups, converted) ← closureConvertFunction json
         if !helperGroups.isEmpty then
@@ -1379,6 +1386,7 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
             let finalDef ← applyPrivacy name defCmd
             let thmCmd ← buildMonadicSpec (mkIdent (name ++ "_spec").toName)
               (mkIdent (name ++ "_correct").toName) nameIdent (!pythonNameIsPrivate name) argInfos info
+              threadedCount
             -- `thmCmd` is a null node of one-or-two commands (spec + optional readable corollary);
             -- splice its children flat so each elaborates as a command.
             return ⟨mkNullNode (#[finalDef.raw] ++ thmCmd.raw.getArgs)⟩

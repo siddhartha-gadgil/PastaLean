@@ -16,7 +16,11 @@ def pyTypeSyntax? (t : TypeInfer.PyType) : PygenM (Option (TSyntax `term)) := do
   let floatTy : TSyntax `term ← match ← getNumericMode with
     | .exact => pure (mkIdent (if (← getRealContext) then ``Real else ``Rat))
     | .approx => pure (mkIdent ``Float)
-  TypeInfer.toTypeSyntax? floatTy t
+  -- `--generic-element`: a library module's dynamic top type becomes its bound element type.
+  let anyTy : TSyntax `term := match ← getGenericElem with
+    | some n => ⟨mkIdent n.toName⟩
+    | none => ⟨mkIdent `PyAny⟩
+  TypeInfer.toTypeSyntax? floatTy anyTy t
 
 /-- Split a `defaultdict[k, v]` annotation node into its key and value annotations. -/
 def defaultDictAnnParts? (ann : Json) : Option (Json × Json) :=
@@ -233,38 +237,35 @@ def mutatingCallRhsLowering? (value : Json) :
   | none =>
       -- A library member that both mutates its first arg and returns a value (`x = heapq.heappop(h)`),
       -- read from the `Libraries` mutator spec so no library names live in codegen.
-      match (value.getObjVal? "func").toOption.bind libraryMutatorOf? |>.bind (·.valueRest?) with
-      | some (valFn, restFn) =>
-          match value.getObjValAs? (Array Json) "args" with
-          | .ok args =>
-              if args.size == 0 then return none
-              let container := args[0]!
-              let argsCodes ← args.mapM (getCode · `term)
-              let valueTerm ← `($(mkIdent valFn) $argsCodes*)
-              match jsonNodeType? container with
-              -- `x = heapq.heappop(h)` on a plain heap variable: rebind it to the rest.
-              | some "Name" =>
-                  let recvIdent ← getCode container `ident
-                  let update ← `(doElem| $recvIdent:ident := $(mkIdent restFn) $argsCodes*)
-                  return some (valueTerm, update)
-              -- `heappop(self.small)` on an attribute heap (value semantics): rebuild the object with
-              -- the popped-rest field (`self := { self with small := pyHeappopRest self.small }`).
-              | some "Attribute" =>
-                  if ← getHeapMode then return none  -- heap object refs need a pointer-write; skip
-                  match container.getObjVal? "value", container.getObjValAs? String "attr" with
-                  | .ok recv, .ok attr =>
-                      if jsonNodeType? recv == some "Name" then
-                        let recvIdent ← getCode recv `ident
-                        let attrId := mkIdent attr.toName
-                        let restApplied ← `($(mkIdent restFn) $argsCodes*)
-                        let fields := #[← `(Lean.Parser.Term.structInstField| $attrId:ident := $restApplied)]
-                        let update ← `(doElem| $recvIdent:ident := { $recvIdent:term with $fields:structInstField,* })
-                        return some (valueTerm, update)
-                      else return none
-                  | _, _ => return none
-              | _ => return none
-          | _ => return none
-      | none => return none
+      let some spec := (value.getObjVal? "func").toOption.bind libraryMutatorOf? | return none
+      let some (valFn, restFn) := spec.valueRestFns? | return none
+      let .ok args := value.getObjValAs? (Array Json) "args" | return none
+      if args.size == 0 then return none
+      let container := args[0]!
+      let argsCodes ← args.mapM (getCode · `term)
+      -- A `paired` mutator is ONE function returning `(value, rest)`, so both halves project it.
+      let valueTerm ←
+        if spec.paired then `(($(mkIdent valFn) $argsCodes*).1) else `($(mkIdent valFn) $argsCodes*)
+      let restTerm ←
+        if spec.paired then `(($(mkIdent restFn) $argsCodes*).2) else `($(mkIdent restFn) $argsCodes*)
+      match jsonNodeType? container with
+      -- `x = heapq.heappop(h)` on a plain heap variable: rebind it to the rest.
+      | some "Name" =>
+          let recvIdent ← getCode container `ident
+          return some (valueTerm, ← `(doElem| $recvIdent:ident := $restTerm))
+      -- `heappop(self.small)` on an attribute heap (value semantics): rebuild the object with
+      -- the popped-rest field (`self := { self with small := (Converted.heappop self.small).2 }`).
+      | some "Attribute" =>
+          if ← getHeapMode then return none  -- heap object refs need a pointer-write; skip
+          let .ok recv := container.getObjVal? "value" | return none
+          let .ok attr := container.getObjValAs? String "attr" | return none
+          unless jsonNodeType? recv == some "Name" do return none
+          let recvIdent ← getCode recv `ident
+          let attrId := mkIdent attr.toName
+          let fields := #[← `(Lean.Parser.Term.structInstField| $attrId:ident := $restTerm)]
+          return some (valueTerm,
+            ← `(doElem| $recvIdent:ident := { $recvIdent:term with $fields:structInstField,* }))
+      | _ => return none
   | some ((valueFn, restFn), receiverIdent, valueArgs, restArgs) =>
       let valueIdent := mkIdent valueFn
       let restIdent := mkIdent restFn

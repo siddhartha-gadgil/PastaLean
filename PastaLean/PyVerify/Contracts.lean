@@ -654,7 +654,8 @@ def buildBullets (li : LoopInv) : PygenM (Array (TSyntax `term)) := do
 `Assume`; the postcondition stays `True` (`Ensures`/`Assert` are proved as in-body checkpoints). -/
 def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable : Bool)
     (argInfos : Array (TSyntax `ident × Option (TSyntax `term)))
-    (info : MonadicContract) : PygenM (TSyntax `command) := withFreshVariables do
+    (info : MonadicContract) (threadedCount : Nat) : PygenM (TSyntax `command) :=
+    withFreshVariables do
   let paramIdents : Array (TSyntax `ident) := argInfos.map (·.1)
   for p in paramIdents do addVar p.getId
   let preProps ← info.requires.mapM (fun r => withPropCondition true (getCode r `term))
@@ -709,11 +710,26 @@ def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable
     let postProps ← info.ensures.mapM
       (fun e => withPropCondition true (getCode (substResult retId e) `term))
     let post ← conjoin postProps
-    let specCmd ← `(command| @[spec] theorem $thmName :
-        ⦃⌜$pre⌝⦄ $fnName $paramIdents* ⦃⇓ $retBinder => ⌜$post⌝⦄ := by
-          $mv:tactic
-          taste?
-          all_goals sorry)
+    -- A function that mutates its parameters hands them back alongside the value
+    -- (`return (v, p₁, …, pₙ)`, see `annotate_threaded_params`), so `Result()` is the FIRST component,
+    -- not the whole return. Bind the tuple and project inside the proposition — a destructuring
+    -- `⇓⟨result, _, …⟩` binder would read the same but puts a `match` between the postcondition and
+    -- the goal, and the `_correct` corollary below then cannot infer a parameter the precondition
+    -- does not mention.
+    let tupBinder := mkIdent `p'_spec_ret
+    let specCmd ← if threadedCount == 0 then
+        `(command| @[spec] theorem $thmName :
+            ⦃⌜$pre⌝⦄ $fnName $paramIdents* ⦃⇓ $retBinder => ⌜$post⌝⦄ := by
+              $mv:tactic
+              try taste?
+              all_goals sorry)
+      else
+        `(command| @[spec] theorem $thmName :
+            ⦃⌜$pre⌝⦄ $fnName $paramIdents*
+              ⦃⇓ $tupBinder => ⌜let $retBinder := $tupBinder.1; $post⌝⦄ := by
+              $mv:tactic
+              try taste?
+              all_goals sorry)
     -- A helper (`_`-prefixed) keeps only its supporting Hoare `_spec`; the readable `_correct`
     -- corollary is reserved for the one top-level function.
     -- The readable `.run` corollary below relies on `⦃P⦄ x ⦃⇓r => Q r⦄` being DEFEQ to `P → Q x.run`,
@@ -725,7 +741,8 @@ def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable
     -- Human-readable corollary: the same fact with the `Id` monad + Hoare braces stripped —
     -- `∀ params, Requires → (let result := (fn params).run; Ensures)` — proved straight from the
     -- triple (for `Id`, `⦃⌜P⌝⦄ x ⦃⇓r => ⌜Q r⌝⦄` is defeq to `P → Q x.run`, so `exact <spec> h` closes it).
-    let runResult ← `(($fnName $paramIdents*).run)
+    let runResult ← if threadedCount == 0 then `(($fnName $paramIdents*).run)
+      else `(($fnName $paramIdents*).run.1)
     let readableConcl ← `(let $retBinder := $runResult; $post)
     let hpre := mkIdent `hpre
     let mut body : TSyntax `term := readableConcl

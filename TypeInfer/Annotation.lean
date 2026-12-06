@@ -36,6 +36,8 @@ private def baseTypes : List (String × PyType) :=
   -- `ℤ` with no coercion) — a bare `dict` param needs key/value back-inference from usage instead.
   [ ("int", .int), ("bool", .bool), ("str", .str), ("float", .float),
     ("None", .none), ("Any", .unknown), ("object", .unknown),
+    -- `toAnnotation?` writes the dynamic TOP as `PyAny`; read it back as `.any`, not a user class.
+    ("PyAny", .any),
     ("list", .list .any), ("set", .set .any), ("frozenset", .set .any),
     ("dict", .dict .unknown .unknown), ("tuple", .tuple []) ]
 

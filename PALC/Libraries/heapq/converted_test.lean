@@ -50,5 +50,5 @@ private def strs : List PyAny := [.str "pear", .str "apple", .str "fig", .str "d
 
 /-! And on floats. -/
 
-#guard Converted.heapify [.float (5/2), .float (3/2), .float (13/4), .float (1/2)] ==
+#guard Converted.heapify ([.float (5/2), .float (3/2), .float (13/4), .float (1/2)] : List PyAny) ==
   [.float (1/2), .float (3/2), .float (13/4), .float (5/2)]

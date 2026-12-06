@@ -23,6 +23,7 @@ from pathlib import Path
 from . import prepasses
 from .api import Session, TranslationResult
 from .backend import lean as lean_tools
+from .paths import REPO_ROOT
 
 logger = logging.getLogger("pastalean")
 
@@ -81,6 +82,8 @@ def _session_from(args, **overrides) -> Session:
         best_effort=not getattr(args, "strict", False),
         prove_asserts=getattr(args, "prove_asserts", False),
         heap=getattr(args, "heap", False),
+        generic_element=getattr(args, "generic_element", None),
+        library_namespace=getattr(args, "library_namespace", None),
         **overrides,
     )
 
@@ -122,6 +125,77 @@ def _report_compile(label: str, lean_code: str, timeout: float) -> int:
 
 # --------------------------------------------------------------------------------------------
 # subcommands
+
+
+# The bound element type a generic library conversion is written over. `ₚ` is the runtime's "this is
+# the Python one" marker (`+ₚ`, `/ₚ`), so `αₚ` reads as the Python element type a `PyAny` stood for.
+GENERIC_ELEMENT = "\u03b1\u209a"
+
+LIBRARY_BANNER = """/-
+GENERATED — do not edit. Regenerate with:
+
+    {command}
+
+Source: `{source}`
+-/
+"""
+
+
+def _library_target(args) -> tuple[Path, str, Path]:
+    """Resolve `pastalean library <path>` to (source .py, Lean namespace, output .lean).
+
+    A directory follows the layout every converted library uses — the Python under `cpython/`, the
+    Lean beside it — so `pastalean library Libraries/heapq` needs no other argument:
+
+        Libraries/<lib>/cpython/<lib>_core.py  ->  Libraries/<lib>/Converted.lean
+                                                   namespace Libraries.<lib>.Converted
+
+    A `.py` path instead converts that file, and then --namespace and -o are required.
+    """
+    path = Path(args.path)
+    if path.is_dir():
+        lib = path.name
+        sources = [path / "cpython" / f"{lib}_core.py", path / "cpython" / f"{lib}.py"]
+        source = next((p for p in sources if p.is_file()), None)
+        if source is None:
+            raise SystemExit(f"no {lib}_core.py or {lib}.py under {path / 'cpython'}")
+        # The namespace mirrors the path inside the repo, so `./Libraries/heapq` and an absolute
+        # path both land on `Libraries.heapq.Converted`.
+        rel = path.resolve()
+        rel = rel.relative_to(REPO_ROOT) if rel.is_relative_to(REPO_ROOT) else path
+        namespace = args.namespace or f"{'.'.join(p for p in rel.parts if p != '.')}.Converted"
+        output = Path(args.output) if args.output else path / "Converted.lean"
+        return source, namespace, output
+    if not path.is_file():
+        raise SystemExit(f"no such file or directory: {path}")
+    if not args.namespace or not args.output:
+        raise SystemExit("converting a single .py needs --namespace and -o")
+    return path, args.namespace, Path(args.output)
+
+
+def cmd_library(args) -> int:
+    """Convert a Python module into a Lean module of the `Libraries` library."""
+    source, namespace, output = _library_target(args)
+    args.library_namespace = namespace
+    args.generic_element = GENERIC_ELEMENT if args.generic else None
+    with _session_from(args) as session:
+        result = session.translate_file(source)
+    if not result.ok:
+        return _fail(result)
+    # A library is the runtime other programs are lowered onto: a placeholder in it is a silent
+    # wrong answer at every call site, so refuse rather than degrade.
+    if "pyUnsupported" in (result.lean_code or ""):
+        print(f"refusing to write {output}: the translation degraded to pyUnsupported",
+              file=sys.stderr)
+        return 1
+    command = " ".join(["pastalean", "library", str(args.path)]
+                       + (["--namespace", namespace] if args.namespace else [])
+                       + (["-o", str(output)] if args.output else [])
+                       + ([] if args.generic else ["--no-generic"]))
+    banner = LIBRARY_BANNER.format(command=command, source=source)
+    output.write_text(banner + "\n" + result.lean_code + "\n", encoding="utf-8")
+    print(f"wrote {output} ({len(result.lean_code.splitlines())} lines)", file=sys.stderr)
+    return 0
 
 
 def cmd_translate(args) -> int:
@@ -582,6 +656,29 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_daemon = sub.add_parser("refute-daemon")   # internal: the warm backend `refute` calls reuse
     p_daemon.set_defaults(func=lambda _args: __import__("pastalean.refute.daemon", fromlist=["serve"]).serve())
+
+    p_library = sub.add_parser(
+        "library",
+        help="Convert a Python module into a Lean module of the `Libraries` library.",
+        description="Translate a vendored Python module (CPython's own `heapq.py`, say) into the "
+                    "Lean that `Libraries` serves to importing programs. Unlike `translate`, the "
+                    "emitted module imports the runtime ALONE (`PastaLean.PyAPI`): a module inside "
+                    "`Libraries` cannot import `Libraries`, nor the `PastaLean` root that imports "
+                    "it, without a cycle. Refuses to write a module that degraded to "
+                    "pyUnsupported.",
+    )
+    p_library.add_argument("path", help="A library directory (Libraries/heapq) or a single .py file.")
+    p_library.add_argument("--namespace", help="Lean namespace. Default: <dir path>.Converted.")
+    p_library.add_argument("-o", "--output", help="Lean file to write. Default: <dir>/Converted.lean.")
+    p_library.add_argument(
+        "--generic", action=argparse.BooleanOptionalAction, default=True,
+        help="Convert over a bound element type, so the module serves heaps/containers of any "
+             "element rather than only the dynamic `PyAny`. Default: on. --no-generic pins every "
+             "position inference leaves dynamic to `PyAny`.",
+    )
+    _add_translation_flags(p_library)
+    # A library has no runnable twin and no `main`: emit the provable declarations only.
+    p_library.set_defaults(func=cmd_library, mode="prove", target="command")
 
     p_libs = sub.add_parser("libraries", help="List Python libraries with a Lean shim.")
     p_libs.set_defaults(func=cmd_libraries)

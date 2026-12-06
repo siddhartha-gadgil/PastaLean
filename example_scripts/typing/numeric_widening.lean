@@ -60,11 +60,11 @@ def heap_float_sum := fun (vals : List Int) ↦
       (do
         let mut h := ([] : List Rat)
         for v in (PastaLean.pyIter vals) do
-          h := Libraries.heapq.pyHeappush h (v /ₚ (2 : Int))
+          h := Libraries.heapq.Converted.heappush h (v /ₚ (2 : Int))
         let mut acc := (0 : Rat)
         while (PastaLean.pyTruthy h) do
-          let mut p'_popv_1 := Libraries.heapq.pyHeappopVal h
-          h := Libraries.heapq.pyHeappopRest h
+          let mut p'_popv_1 := (Libraries.heapq.Converted.heappop h).1
+          h := (Libraries.heapq.Converted.heappop h).2
           acc := acc +ₚ p'_popv_1
         return acc))
 
@@ -76,11 +76,11 @@ def heap_float_sum'rn := fun (vals : List Int) ↦
       (do
         let mut h := ([] : List Float)
         for v in (PastaLean.pyIter vals) do
-          h := Libraries.heapq.pyHeappush h (PastaLean.pyTrueDiv v (2 : Int))
+          h := Libraries.heapq.Converted.heappush h (PastaLean.pyTrueDiv v (2 : Int))
         let mut acc := (0 : Float)
         while (PastaLean.pyTruthy h) do
-          let mut p'_popv_1 := Libraries.heapq.pyHeappopVal h
-          h := Libraries.heapq.pyHeappopRest h
+          let mut p'_popv_1 := (Libraries.heapq.Converted.heappop h).1
+          h := (Libraries.heapq.Converted.heappop h).2
           acc := acc +ₚ p'_popv_1
         return acc))
 

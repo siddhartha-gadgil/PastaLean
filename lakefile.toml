@@ -3,6 +3,7 @@ version = "0.1.0"
 keywords = ["math"]
 defaultTargets = ["PastaLean", "py2lean"]
 testDriver = "palc"
+allowNonModules = true
 
 [leanOptions]
 pp.unicode.fun = true # pretty-prints `fun a ↦ b`

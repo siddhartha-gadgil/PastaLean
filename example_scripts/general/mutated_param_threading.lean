@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 200000
 
@@ -40,7 +39,7 @@ def bump_driver := fun (n : Int) ↦
   Id.run
     (do
       let mut out : List Int := []
-      for i in (PastaLean.pyRange n)do
+      for i in (PastaLean.pyRange n) do
         out := bump out i
       return out)
 
@@ -50,7 +49,7 @@ def bump_driver'rn := fun (n : Int) ↦
   Id.run
     (do
       let mut out : List Int := []
-      for i in (PastaLean.pyRange n)do
+      for i in (PastaLean.pyRange n) do
         out := bump'rn out i
       return out)
 
@@ -131,7 +130,7 @@ def double_all := fun (xs : List Int) ↦
   Id.run
     (do
       let mut xs := xs
-      for i in (PastaLean.pyRange (PastaLean.pyLen xs))do
+      for i in (PastaLean.pyRange (PastaLean.pyLen xs)) do
         xs := PastaLean.pySetItem xs i (xs⦋i⦌ *ₚ (2 : Int))
       return xs)
 
@@ -141,7 +140,7 @@ def double_all'rn := fun (xs : List Int) ↦
   Id.run
     (do
       let mut xs := xs
-      for i in (PastaLean.pyRange (PastaLean.pyLen xs))do
+      for i in (PastaLean.pyRange (PastaLean.pyLen xs)) do
         xs := PastaLean.pySetItem xs i (xs⦋i⦌ *ₚ (2 : Int))
       return xs)
 
@@ -162,7 +161,7 @@ def readonly_sum := fun (xs : List Int) ↦
   Id.run
     (do
       let mut total : Int := (0 : Int)
-      for x in (PastaLean.pyIter xs)do
+      for x in (PastaLean.pyIter xs) do
         total := total +ₚ x
       return total)
 
@@ -172,7 +171,7 @@ def readonly_sum'rn := fun (xs : List Int) ↦
   Id.run
     (do
       let mut total : Int := (0 : Int)
-      for x in (PastaLean.pyIter xs)do
+      for x in (PastaLean.pyIter xs) do
         total := total +ₚ x
       return total)
 
@@ -198,9 +197,9 @@ def drop_first'rn := fun (xs : List Int) ↦
 def main' :=
   ((do
       let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (bump_driver (3 : Int))]
-      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (transitive_driver)]
-      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (value_mutate_driver)]
-      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (indexed_driver)]
+      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg transitive_driver]
+      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg value_mutate_driver]
+      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg indexed_driver]
       let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (readonly_sum [(1 : Int), (2 : Int), (3 : Int)])]) :
     PastaLean.ProofMode.PyProofM _)
 
@@ -209,9 +208,9 @@ attribute [simp] main'
 def main''rn :=
   ((do
       let _ ← pyPrintIO [pyPrintArg (bump_driver'rn (3 : Int))]
-      let _ ← pyPrintIO [pyPrintArg (transitive_driver'rn)]
-      let _ ← pyPrintIO [pyPrintArg (value_mutate_driver'rn)]
-      let _ ← pyPrintIO [pyPrintArg (indexed_driver'rn)]
+      let _ ← pyPrintIO [pyPrintArg transitive_driver'rn]
+      let _ ← pyPrintIO [pyPrintArg value_mutate_driver'rn]
+      let _ ← pyPrintIO [pyPrintArg indexed_driver'rn]
       let _ ← pyPrintIO [pyPrintArg (readonly_sum'rn [(1 : Int), (2 : Int), (3 : Int)])]) :
     IO _)
 
@@ -220,9 +219,7 @@ def main''rn :=
 -- are deliberately written here, at guard level, rather than inside `main`.
 def main : IO Unit := do
   let inputText ← IO.getStdin >>= fun h => h.readToEnd
-  let inputLines := String.splitOn inputText "\n"
-  let inputStream : PastaLean.ProofMode.IOStream :=
-    ⟨0, fun i => PastaLean.ProofMode.IOResult.success (List.getD inputLines i "")⟩
+  let inputStream : PastaLean.ProofMode.IOStream := PastaLean.ProofMode.IOStream.ofText inputText
   let initState : PastaLean.ProofMode.IOState := { input := inputStream, output := [] }
   let (result, finalState) :=
     (((do
