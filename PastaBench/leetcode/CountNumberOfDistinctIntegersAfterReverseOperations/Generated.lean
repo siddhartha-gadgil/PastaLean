@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -63,8 +63,8 @@ namespace PastaBench.leetcode.CountNumberOfDistinctIntegersAfterReverseOperation
 
 def countDistinctIntegers := fun (nums : List Int) ↦
   (do
-    let mut s : List Int := PastaLean.pySet nums
-    for x in (PastaLean.pyIter nums)do
+    let mut s : PastaLean.PySet Int := PastaLean.pySet nums
+    for x in (PastaLean.pyIter nums) do
       -- The size of the set s never drops below the initial number of unique elements.
       let _ := Libraries.passta.pyPassInvariant (decide (PastaLean.pyLen s ≥ PastaLean.pyLen (PastaLean.pySet nums)))
       -- The size of s cannot exceed the initial size plus one for each element in the input list.
@@ -74,8 +74,8 @@ def countDistinctIntegers := fun (nums : List Int) ↦
           (decide (PastaLean.pyLen s ≤ PastaLean.pyLen (PastaLean.pySet nums) +ₚ PastaLean.pyLen nums))
       let mut y : Int := PastaLean.pyInt (PastaLean.pySlice (PastaLean.pyStr x) none none (some (-(1 : Int))))
       s := PastaLean.pySetAdd s y
-    let __py_ret_1 := PastaLean.pyLen s
-    return __py_ret_1 : Id _)
+    let p'_ret_1 := PastaLean.pyLen s
+    return p'_ret_1 : Id _)
 
 @[spec]
 theorem countDistinctIntegers_spec :
@@ -88,7 +88,7 @@ theorem countDistinctIntegers_spec :
     · ⇓cur =>
       ⌜PastaLean.pyLen s ≥ PastaLean.pyLen (PastaLean.pySet nums) ∧
           PastaLean.pyLen s ≤ PastaLean.pyLen (PastaLean.pySet nums) +ₚ PastaLean.pyLen nums⌝
-  taste?
+  simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
   all_goals sorry
 
 theorem countDistinctIntegers_correct :
@@ -110,8 +110,8 @@ def countDistinctIntegers'rn := fun (nums : List Int) ↦
       -- The result is the number of unique integers after adding the reversed form of each number.
       -- This will be at least the number of unique integers in the original list.
       -- For each of the `len(nums)` numbers, we add at most one new (reversed) number.
-      let mut s : List Int := PastaLean.pySet nums
-      for x in (PastaLean.pyIter nums)do
+      let mut s : PastaLean.PySet Int := PastaLean.pySet nums
+      for x in (PastaLean.pyIter nums) do
         -- The size of the set s never drops below the initial number of unique elements.
         let _ := Libraries.passta.pyPassInvariant (decide (PastaLean.pyLen s ≥ PastaLean.pyLen (PastaLean.pySet nums)))
         -- The size of s cannot exceed the initial size plus one for each element in the input list.
@@ -121,7 +121,7 @@ def countDistinctIntegers'rn := fun (nums : List Int) ↦
             (decide (PastaLean.pyLen s ≤ PastaLean.pyLen (PastaLean.pySet nums) +ₚ PastaLean.pyLen nums))
         let mut y : Int := PastaLean.pyInt (PastaLean.pySlice (PastaLean.pyStr x) none none (some (-(1 : Int))))
         s := PastaLean.pySetAdd s y
-      let __py_ret_1 := PastaLean.pyLen s
-      return __py_ret_1)
+      let p'_ret_1 := PastaLean.pyLen s
+      return p'_ret_1)
 
 end PastaBench.leetcode.CountNumberOfDistinctIntegersAfterReverseOperations

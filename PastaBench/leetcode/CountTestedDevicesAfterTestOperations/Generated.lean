@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -50,7 +50,7 @@ namespace PastaBench.leetcode.CountTestedDevicesAfterTestOperations
 def countTestedDevices := fun (batteryPercentages : List Int) ↦
   (do
     let mut ans : Int := (0 : Int)
-    for x in (PastaLean.pyIter batteryPercentages)do
+    for x in (PastaLean.pyIter batteryPercentages) do
       ans := ans +ₚ decide (x > ans)
     return ans : Id _)
 
@@ -58,29 +58,34 @@ def countTestedDevices := fun (batteryPercentages : List Int) ↦
 theorem countTestedDevices_spec :
     ⦃⌜True⌝⦄ countTestedDevices batteryPercentages ⦃⇓ans =>
       ⌜PastaLean.pySum
-              ((List.filter (fun x => x ≥ ans) (PastaLean.pyIter batteryPercentages)).map fun x => (1 : Int)) ≥
+              ((List.filter (fun (x : Int) => x ≥ ans) (PastaLean.pyIter batteryPercentages)).map fun (x : Int) =>
+                (1 : Int)) ≥
             ans ∧
           ∀
             k ∈
               PastaLean.pyIter (PastaLean.pyRange (PastaLean.pyLen batteryPercentages +ₚ (1 : Int)) (ans +ₚ (1 : Int))),
             PastaLean.pySum
-                ((List.filter (fun x => x ≥ k) (PastaLean.pyIter batteryPercentages)).map fun x => (1 : Int)) <
+                ((List.filter (fun (x : Int) => x ≥ k) (PastaLean.pyIter batteryPercentages)).map fun (x : Int) =>
+                  (1 : Int)) <
               k⌝⦄ :=
   by
   try
     mvcgen [countTestedDevices, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
     · ⇓⟨cur, ans⟩ => ⌜ans = (cur.prefix.map (fun x => decide (x > ans))).sum⌝
-  taste?
+  sorry
   all_goals sorry
 
 theorem countTestedDevices_correct :
     ∀ (batteryPercentages : List Int),
       let ans := (countTestedDevices batteryPercentages).run;
-      PastaLean.pySum ((List.filter (fun x => x ≥ ans) (PastaLean.pyIter batteryPercentages)).map fun x => (1 : Int)) ≥
+      PastaLean.pySum
+            ((List.filter (fun (x : Int) => x ≥ ans) (PastaLean.pyIter batteryPercentages)).map fun (x : Int) =>
+              (1 : Int)) ≥
           ans ∧
         ∀ k ∈ PastaLean.pyIter (PastaLean.pyRange (PastaLean.pyLen batteryPercentages +ₚ (1 : Int)) (ans +ₚ (1 : Int))),
           PastaLean.pySum
-              ((List.filter (fun x => x ≥ k) (PastaLean.pyIter batteryPercentages)).map fun x => (1 : Int)) <
+              ((List.filter (fun (x : Int) => x ≥ k) (PastaLean.pyIter batteryPercentages)).map fun (x : Int) =>
+                (1 : Int)) <
             k :=
   by
   intro batteryPercentages
@@ -91,7 +96,7 @@ def countTestedDevices'rn := fun (batteryPercentages : List Int) ↦
     (do
       -- The result is the H-index: the largest k such that at least k entries are ≥ k.
       let mut ans : Int := (0 : Int)
-      for x in (PastaLean.pyIter batteryPercentages)do
+      for x in (PastaLean.pyIter batteryPercentages) do
         ans := ans +ₚ decide (x > ans)
       return ans)
 

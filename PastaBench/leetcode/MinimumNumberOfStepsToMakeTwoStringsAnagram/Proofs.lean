@@ -61,7 +61,7 @@ def minSteps := fun (s : String) ↦ fun (t : String) ↦
 theorem minSteps_spec : ⦃⌜True⌝⦄ minSteps s t ⦃⇓ans => ⌜ans ≥ (0 : Int)⌝⦄ :=
   by
   mvcgen [minSteps, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
-    · ⇓⟨cur, ans, cnt⟩ => ⌜ans ≥ (0 : Int)⌝
+    · ⇓⟨cur, cnt, ans⟩ => ⌜ans ≥ (0 : Int)⌝
   all_goals (simp_all (config := { zetaDelta := true }) [taste_ingr, pyTruthy, PyTruthy.truthy] <;> (first | omega | grind | (split_ifs <;> omega) | grind +locals))
 
 theorem minSteps_correct :

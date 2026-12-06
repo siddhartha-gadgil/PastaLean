@@ -68,7 +68,7 @@ theorem minElements_correct :
   set D := pyAbs (pySum nums - goal) with hDdef
   rw [Int.fdiv_eq_ediv_of_nonneg _ (le_of_lt h)]
   have hne : limit ≠ 0 := by omega
-  have h1 := Int.ediv_add_emod (D + limit - 1) limit
+  have h1 := Int.mul_ediv_add_emod (D + limit - 1) limit
   have h2 := Int.emod_nonneg (D + limit - 1) hne
   have h3 := Int.emod_lt_of_pos (D + limit - 1) h
   set Q := (D + limit - 1) / limit with hQ

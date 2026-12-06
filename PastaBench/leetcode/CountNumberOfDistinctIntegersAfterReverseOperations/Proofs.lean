@@ -63,7 +63,7 @@ namespace PastaBench.leetcode.CountNumberOfDistinctIntegersAfterReverseOperation
 
 def countDistinctIntegers := fun (nums : List Int) ↦
   (do
-    let mut s : List Int := PastaLean.pySet nums
+    let mut s : PastaLean.PySet Int := PastaLean.pySet nums
     for x in (PastaLean.pyIter nums)do
       -- The size of the set s never drops below the initial number of unique elements.
       let _ := Libraries.passta.pyPassInvariant (decide (PastaLean.pyLen s ≥ PastaLean.pyLen (PastaLean.pySet nums)))
@@ -77,15 +77,15 @@ def countDistinctIntegers := fun (nums : List Int) ↦
     let __py_ret_1 := PastaLean.pyLen s
     return __py_ret_1 : Id _)
 
-theorem length_pySetAdd_le' {α : Type} [BEq α] (s : List α) (x : α) :
-    (PastaLean.pySetAdd s x).length ≤ s.length + 1 := by
-  simp only [PastaLean.pySetAdd]
-  split <;> simp [List.length_append]
+theorem length_pySetAdd_le' {α : Type} [BEq α] [Hashable α] (s : PastaLean.PySet α) (x : α) :
+    (PastaLean.pySetAdd s x).toList.length ≤ s.toList.length + 1 := by
+  simp only [PastaLean.pySetAdd, PastaLean.PySet.insert, PastaLean.PySet.toList]
+  split <;> simp
 
-theorem length_le_pySetAdd' {α : Type} [BEq α] (s : List α) (x : α) :
-    s.length ≤ (PastaLean.pySetAdd s x).length := by
-  simp only [PastaLean.pySetAdd]
-  split <;> simp [List.length_append]
+theorem length_le_pySetAdd' {α : Type} [BEq α] [Hashable α] (s : PastaLean.PySet α) (x : α) :
+    s.toList.length ≤ (PastaLean.pySetAdd s x).toList.length := by
+  simp only [PastaLean.pySetAdd, PastaLean.PySet.insert, PastaLean.PySet.toList]
+  split <;> simp
 
 @[spec]
 theorem countDistinctIntegers_spec :
@@ -124,7 +124,7 @@ def countDistinctIntegers'rn := fun (nums : List Int) ↦
       -- The result is the number of unique integers after adding the reversed form of each number.
       -- This will be at least the number of unique integers in the original list.
       -- For each of the `len(nums)` numbers, we add at most one new (reversed) number.
-      let mut s : List Int := PastaLean.pySet nums
+      let mut s : PastaLean.PySet Int := PastaLean.pySet nums
       for x in (PastaLean.pyIter nums)do
         -- The size of the set s never drops below the initial number of unique elements.
         let _ := Libraries.passta.pyPassInvariant (decide (PastaLean.pyLen s ≥ PastaLean.pyLen (PastaLean.pySet nums)))

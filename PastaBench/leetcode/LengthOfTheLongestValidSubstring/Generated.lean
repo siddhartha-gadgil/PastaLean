@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -65,15 +65,15 @@ namespace PastaBench.leetcode.LengthOfTheLongestValidSubstring
 
 def longestValidSubstring := fun (word : String) ↦ fun (forbidden : List String) ↦
   (do
-    let mut s : List String := PastaLean.pySet forbidden
+    let mut s : PastaLean.PySet String := PastaLean.pySet forbidden
     let mut ans : Int := (0 : Int)
     let mut i : Int := (0 : Int)
-    for j in (PastaLean.pyRange (PastaLean.pyLen word))do
+    for j in (PastaLean.pyRange (PastaLean.pyLen word)) do
       let _ := Libraries.passta.pyPassInvariant (decide ((0 : Int) ≤ j) && decide (j ≤ PastaLean.pyLen word))
       let _ := Libraries.passta.pyPassInvariant (decide ((0 : Int) ≤ i) && decide (i ≤ j))
       let _ := Libraries.passta.pyPassInvariant (decide ((0 : Int) ≤ ans) && decide (ans ≤ j))
       let _ := Libraries.passta.pyPassInvariant (decide (ans ≤ PastaLean.pyLen word))
-      for k in (PastaLean.pyRange (PastaLean.pyMax [j -ₚ (10 : Int), i -ₚ (1 : Int)]) j (-(1 : Int)))do
+      for k in (PastaLean.pyRange (PastaLean.pyMax [j -ₚ (10 : Int), i -ₚ (1 : Int)]) j (-(1 : Int))) do
         -- Loop bounds imply max(j - 10, i - 1) < k <= j.
         -- With outer invariants 0 <= i and j < len(word),
         -- this implies 0 <= k < len(word), making the slice safe.
@@ -84,8 +84,6 @@ def longestValidSubstring := fun (word : String) ↦ fun (forbidden : List Strin
         if h_1 : PastaLean.pyContains s (PastaLean.pySlice word (some k) (some (j +ₚ (1 : Int))) none) then 
           i := k +ₚ (1 : Int)
           break
-        else
-          let _ := ()
       ans := PastaLean.pyMax [ans, j -ₚ i +ₚ (1 : Int)]
       let _ := Libraries.passta.pyPassAssert (decide ((0 : Int) ≤ ans) && decide (ans ≤ j +ₚ (1 : Int)))
     return ans : Id _)
@@ -100,7 +98,7 @@ theorem longestValidSubstring_spec :
       ⌜let j := (cur.prefix.length : Int);
         ((((0 : Int) ≤ j ∧ j ≤ PastaLean.pyLen word) ∧ (0 : Int) ≤ i ∧ i ≤ j) ∧ (0 : Int) ≤ ans ∧ ans ≤ j) ∧
           ans ≤ PastaLean.pyLen word⌝
-  taste?
+  sorry
   all_goals sorry
 
 theorem longestValidSubstring_correct :
@@ -115,15 +113,15 @@ theorem longestValidSubstring_correct :
 def longestValidSubstring'rn := fun (word : String) ↦ fun (forbidden : List String) ↦
   Id.run
     (do
-      let mut s : List String := PastaLean.pySet forbidden
+      let mut s : PastaLean.PySet String := PastaLean.pySet forbidden
       let mut ans : Int := (0 : Int)
       let mut i : Int := (0 : Int)
-      for j in (PastaLean.pyRange (PastaLean.pyLen word))do
+      for j in (PastaLean.pyRange (PastaLean.pyLen word)) do
         let _ := Libraries.passta.pyPassInvariant (decide ((0 : Int) ≤ j) && decide (j ≤ PastaLean.pyLen word))
         let _ := Libraries.passta.pyPassInvariant (decide ((0 : Int) ≤ i) && decide (i ≤ j))
         let _ := Libraries.passta.pyPassInvariant (decide ((0 : Int) ≤ ans) && decide (ans ≤ j))
         let _ := Libraries.passta.pyPassInvariant (decide (ans ≤ PastaLean.pyLen word))
-        for k in (PastaLean.pyRange (PastaLean.pyMax [j -ₚ (10 : Int), i -ₚ (1 : Int)]) j (-(1 : Int)))do
+        for k in (PastaLean.pyRange (PastaLean.pyMax [j -ₚ (10 : Int), i -ₚ (1 : Int)]) j (-(1 : Int))) do
           -- Loop bounds imply max(j - 10, i - 1) < k <= j.
           -- With outer invariants 0 <= i and j < len(word),
           -- this implies 0 <= k < len(word), making the slice safe.
@@ -134,8 +132,6 @@ def longestValidSubstring'rn := fun (word : String) ↦ fun (forbidden : List St
           if h_1 : PastaLean.pyContains s (PastaLean.pySlice word (some k) (some (j +ₚ (1 : Int))) none) then 
             i := k +ₚ (1 : Int)
             break
-          else
-            let _ := ()
         ans := PastaLean.pyMax [ans, j -ₚ i +ₚ (1 : Int)]
         let _ := Libraries.passta.pyPassAssert (decide ((0 : Int) ≤ ans) && decide (ans ≤ j +ₚ (1 : Int)))
       return ans)

@@ -49,9 +49,9 @@ namespace PastaBench.leetcode.MaximumProductAfterKIncrements
 def maximumProduct := fun (nums : List Int) ↦ fun (k : Int) ↦
   (do
     let mut nums := nums
-    nums := Libraries.heapq.pyHeapify nums
+    nums := Libraries.heapq.Converted.heapify nums
     for _ in (PastaLean.pyRange k)do
-      nums := Libraries.heapq.pyHeapreplaceRest nums (nums⦋(0 : Int)⦌ +ₚ (1 : Int))
+      nums := (Libraries.heapq.Converted.heapreplace nums (nums⦋(0 : Int)⦌ +ₚ (1 : Int))).2
     let mut mod : Int := (10 : Int) ^ₚ (9 : Int) +ₚ (7 : Int)
     let __py_ret_1 := Libraries.functools.pyReduce nums fun (x : _) ↦ fun (y : _) ↦ x *ₚ y %ₚ mod
     return __py_ret_1 : Id _)
@@ -66,9 +66,9 @@ def maximumProduct'rn := fun (nums : List Int) ↦ fun (k : Int) ↦
       let mut nums := nums
       let _ := Libraries.passta.pyPassRequires (decide (k ≥ (0 : Int)))
       let _ := Libraries.passta.pyPassRequires (decide (PastaLean.pyLen nums > (0 : Int)))
-      nums := Libraries.heapq.pyHeapify nums
+      nums := Libraries.heapq.Converted.heapify nums
       for _ in (PastaLean.pyRange k)do
-        nums := Libraries.heapq.pyHeapreplaceRest nums (nums⦋(0 : Int)⦌ +ₚ (1 : Int))
+        nums := (Libraries.heapq.Converted.heapreplace nums (nums⦋(0 : Int)⦌ +ₚ (1 : Int))).2
       let mut mod : Int := (10 : Int) ^ₚ (9 : Int) +ₚ (7 : Int)
       let __py_ret_1 := Libraries.functools.pyReduce nums fun (x : _) ↦ fun (y : _) ↦ x *ₚ y %ₚ mod
       return __py_ret_1)

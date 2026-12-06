@@ -53,7 +53,7 @@ namespace PastaBench.leetcode.LongestConsecutiveSequence
 
 def longestConsecutive := fun (nums : List Int) ↦
   (do
-    let mut s : List Int := PastaLean.pySet nums
+    let mut s : PastaLean.PySet Int := PastaLean.pySet nums
     let mut ans : Int := (0 : Int)
     let mut d : Libraries.collections.PyDefaultDict Int Int := Libraries.collections.pyDefaultDictInt
     for x in (PastaLean.pyIter nums)do
@@ -65,34 +65,36 @@ def longestConsecutive := fun (nums : List Int) ↦
       ans := PastaLean.pyMax [ans, d⦋x⦌]
     return ans : Id _)
 
-@[grind]
-private theorem pyLen_setRemove_lt (s : List Int) (x : Int) (h : PastaLean.pyContains s x = true) :
-    PastaLean.pyLen (PastaLean.pySetRemove s x) < PastaLean.pyLen s := by
-  have h' : s.contains x = true := h
-  have hmem : x ∈ s := by simpa using h'
-  have hlt : (s.filter (fun y => y != x)).length < s.length := by
-    rcases Nat.lt_or_ge (s.filter (fun y => y != x)).length s.length with h1 | h1
-    · exact h1
-    · exfalso
-      have heq : (s.filter (fun y => y != x)).length = s.length :=
-        Nat.le_antisymm (List.length_filter_le _ s) h1
-      rw [List.length_filter_eq_length_iff] at heq
-      have := heq x hmem
-      simp at this
-  show (↑(s.filter (fun y => y != x)).length : Int) < (↑s.length : Int)
-  exact_mod_cast hlt
+/-- Erasing a present key shrinks a `HashSet`. -/
+private theorem size_erase_lt {α : Type} [BEq α] [Hashable α] [EquivBEq α] [LawfulHashable α]
+    {m : Std.HashSet α} {x : α} (h : m.contains x = true) : (m.erase x).size < m.size := by
+  have hmem : x ∈ m := h
+  have hpos : 0 < m.size := by
+    have hne : m.isEmpty = false := by
+      simp [Std.HashSet.isEmpty_eq_false_iff_exists_mem]; exact ⟨x, hmem⟩
+    have hz := Std.HashSet.isEmpty_eq_size_eq_zero (m := m)
+    rw [hne] at hz; simp at hz; omega
+  rw [Std.HashSet.size_erase, if_pos hmem]
+  omega
+
+/-- The `while` loop's measure: `s.remove(y)` drops `y` from the membership index, so the index
+shrinks on every iteration the guard admits. -/
+private theorem memSize_setRemove_lt (s : PastaLean.PySet Int) (x : Int)
+    (h : PastaLean.pyContains s x = true) :
+    (PastaLean.pySetRemove s x).mem.size < s.mem.size :=
+  size_erase_lt (m := s.mem) h
 
 @[spec]
 theorem longestConsecutive_spec : ⦃⌜True⌝⦄ longestConsecutive nums ⦃⇓ans => ⌜ans ≥ (0 : Int)⌝⦄ :=
   by
   mvcgen [longestConsecutive, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
-    · ⇓ ⟨_, ans, _, _⟩ => ⌜ans ≥ (0 : Int)⌝
-    · fun w => (⟨(PastaLean.pyLen w.1).toNat⟩ : ULift Nat)
+    · ⇓ ⟨_, _, ans, _⟩ => ⌜ans ≥ (0 : Int)⌝
+    · fun w => (⟨w.1.mem.size⟩ : ULift Nat)
     · ⇓ _ => ⌜True⌝
   all_goals (try (simp_all (config:={zetaDelta:=true}) [taste_ingr, pyTruthy, PyTruthy.truthy]))
   all_goals (first
     | omega
-    | (exact pyLen_setRemove_lt _ _ (by assumption))
+    | (exact memSize_setRemove_lt _ _ (by assumption))
     | grind
     | (split_ifs <;> omega))
 
@@ -107,7 +109,7 @@ theorem longestConsecutive_correct :
 def longestConsecutive'rn := fun (nums : List Int) ↦
   Id.run
     (do
-      let mut s : List Int := PastaLean.pySet nums
+      let mut s : PastaLean.PySet Int := PastaLean.pySet nums
       let mut ans : Int := (0 : Int)
       let mut d : Libraries.collections.PyDefaultDict Int Int := Libraries.collections.pyDefaultDictInt
       for x in (PastaLean.pyIter nums)do

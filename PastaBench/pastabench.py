@@ -225,6 +225,14 @@ def _print_counts(counts: dict) -> None:
 #: `open`/`set_option` preamble applies to the whole file anyway.
 _HEADER_RE = re.compile(r"^\s*(import|open|set_option)\b")
 
+#: The driver's per-declaration elaboration budget (`src/transpile/driver.py`) is tuned for a
+#: single file; a handful of bench problems elaborate a `taste?`/`mvcgen` search that needs more.
+#: Raised here rather than in the emitted text so the setting survives `regen`.
+_HEARTBEATS_RE = re.compile(r"^(\s*set_option\s+maxHeartbeats\s+)(\d+)\s*$")
+BENCH_HEARTBEATS = 8000000
+#: Deeply nested generated terms (long `let` chains, big literals) overflow Lean's default 512.
+BENCH_REC_DEPTH = 8000
+
 
 def namespaced(lean_src: str, module: str, prefix: str = LEAN_NAMESPACE,
                py_source: str | None = None) -> str:
@@ -239,7 +247,13 @@ def namespaced(lean_src: str, module: str, prefix: str = LEAN_NAMESPACE,
         if line.strip() and not _HEADER_RE.match(line):
             break
         cut = i + 1
-    header = [l for l in lines[:cut]]
+    header = []
+    for l in lines[:cut]:
+        m = _HEARTBEATS_RE.match(l)
+        if m and int(m.group(2)) < BENCH_HEARTBEATS:
+            header += [f"{m.group(1)}{BENCH_HEARTBEATS}", f"set_option maxRecDepth {BENCH_REC_DEPTH}"]
+        else:
+            header.append(l)
     body = lines[cut:]
     ns = f"{prefix}.{module}"
     banner = [

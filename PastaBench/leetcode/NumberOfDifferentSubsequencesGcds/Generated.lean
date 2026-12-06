@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -84,9 +84,9 @@ def countDifferentSubsequenceGCDs := fun (nums : List Int) ↦
   (do
     let mut mx : Int := PastaLean.pyMax nums
     let _ := Libraries.passta.pyPassAssert (decide (mx > (0 : Int)))
-    let mut vis : List Int := PastaLean.pySet nums
+    let mut vis : PastaLean.PySet Int := PastaLean.pySet nums
     let mut ans : Int := (0 : Int)
-    for x in (PastaLean.pyRange (mx +ₚ (1 : Int)) (1 : Int))do
+    for x in (PastaLean.pyRange (mx +ₚ (1 : Int)) (1 : Int)) do
       let _ := Libraries.passta.pyPassInvariant (decide ((1 : Int) ≤ x) && decide (x ≤ mx +ₚ (1 : Int)))
       -- `ans` counts the number of valid GCDs found in the range `[1, x-1]`.
       -- So, `ans` is always less than the current candidate `x`.
@@ -94,7 +94,7 @@ def countDifferentSubsequenceGCDs := fun (nums : List Int) ↦
       let mut g : Int := (0 : Int)
       -- Inner loop calculates the GCD of all numbers in `nums` that are multiples of `x`.
       -- If this GCD equals `x`, then `x` is a possible subsequence GCD.
-      for y in (PastaLean.pyRange (mx +ₚ (1 : Int)) x x)do
+      for y in (PastaLean.pyRange (mx +ₚ (1 : Int)) x x) do
         let _ := Libraries.passta.pyPassInvariant (decide (x ≤ y) && decide (y ≤ mx))
         let _ := Libraries.passta.pyPassInvariant (y %ₚ x == (0 : Int))
         -- The running GCD `g` is either 0 (initially) or a multiple of `x`,
@@ -109,10 +109,6 @@ def countDifferentSubsequenceGCDs := fun (nums : List Int) ↦
             -- remaining a multiple of x, so gcd of all multiples of x must be x.
             ans := ans +ₚ (1 : Int)
             break
-          else
-            let _ := ()
-        else
-          let _ := ()
     let _ := Libraries.passta.pyPassAssert (decide ((0 : Int) ≤ ans) && decide (ans ≤ mx))
     return ans : Id _)
 
@@ -126,7 +122,7 @@ theorem countDifferentSubsequenceGCDs_spec :
     · ⇓⟨cur, ans⟩ =>
       ⌜let x := (cur.prefix.length : Int);
         ((1 : Int) ≤ x ∧ x ≤ mx +ₚ (1 : Int)) ∧ (0 : Int) ≤ ans ∧ ans < x⌝
-  taste?
+  simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
   all_goals sorry
 
 theorem countDifferentSubsequenceGCDs_correct :
@@ -143,16 +139,17 @@ def countDifferentSubsequenceGCDs'rn := fun (nums : List Int) ↦
     (do
       let _ := Libraries.passta.pyPassRequires (decide (PastaLean.pyLen nums > (0 : Int)))
       let _ :=
-        Libraries.passta.pyPassRequires (PastaLean.pyAll ((PastaLean.pyIter nums).map fun n => decide (n > (0 : Int))))
+        Libraries.passta.pyPassRequires
+          (PastaLean.pyAll ((PastaLean.pyIter nums).map fun (n : Int) => decide (n > (0 : Int))))
       -- The result is the number of distinct GCDs, which must be non-negative.
       -- Any possible GCD of a subsequence must be less than or equal to the maximum element in the list.
       -- Therefore, the count of such distinct GCDs cannot exceed this maximum value.
       let mut mx : Int := PastaLean.pyMax nums
       let _ := Libraries.passta.pyPassAssert (decide (mx > (0 : Int)))
-      let mut vis : List Int := PastaLean.pySet nums
+      let mut vis : PastaLean.PySet Int := PastaLean.pySet nums
       let mut ans : Int := (0 : Int)
       -- Outer loop iterates through all potential GCD values `x` from 1 up to `mx`.
-      for x in (PastaLean.pyRange (mx +ₚ (1 : Int)) (1 : Int))do
+      for x in (PastaLean.pyRange (mx +ₚ (1 : Int)) (1 : Int)) do
         let _ := Libraries.passta.pyPassInvariant (decide ((1 : Int) ≤ x) && decide (x ≤ mx +ₚ (1 : Int)))
         -- `ans` counts the number of valid GCDs found in the range `[1, x-1]`.
         -- So, `ans` is always less than the current candidate `x`.
@@ -160,7 +157,7 @@ def countDifferentSubsequenceGCDs'rn := fun (nums : List Int) ↦
         let mut g : Int := (0 : Int)
         -- Inner loop calculates the GCD of all numbers in `nums` that are multiples of `x`.
         -- If this GCD equals `x`, then `x` is a possible subsequence GCD.
-        for y in (PastaLean.pyRange (mx +ₚ (1 : Int)) x x)do
+        for y in (PastaLean.pyRange (mx +ₚ (1 : Int)) x x) do
           let _ := Libraries.passta.pyPassInvariant (decide (x ≤ y) && decide (y ≤ mx))
           let _ := Libraries.passta.pyPassInvariant (y %ₚ x == (0 : Int))
           -- The running GCD `g` is either 0 (initially) or a multiple of `x`,
@@ -175,10 +172,6 @@ def countDifferentSubsequenceGCDs'rn := fun (nums : List Int) ↦
               -- remaining a multiple of x, so gcd of all multiples of x must be x.
               ans := ans +ₚ (1 : Int)
               break
-            else
-              let _ := ()
-          else
-            let _ := ()
       let _ := Libraries.passta.pyPassAssert (decide ((0 : Int) ≤ ans) && decide (ans ≤ mx))
       return ans)
 

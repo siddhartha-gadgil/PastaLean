@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -62,17 +62,18 @@ namespace PastaBench.leetcode.FindAValueOfAMysteriousFunctionClosestToTarget
 def closestToTarget := fun (arr : List Int) ↦ fun (target : Int) ↦
   (do
     let mut ans : Int := PastaLean.pyAbs (arr⦋(0 : Int)⦌ -ₚ target)
-    let mut s : List Int := PastaLean.pySetFromList [arr⦋(0 : Int)⦌]
-    for x in (PastaLean.pyIter arr)do
+    let mut s : PastaLean.PySet Int := PastaLean.pySetFromList [arr⦋(0 : Int)⦌]
+    for x in (PastaLean.pyIter arr) do
       -- The running minimum difference `ans` is always non-negative.
       let _ := Libraries.passta.pyPassInvariant (decide (ans ≥ (0 : Int)))
       -- The set of candidate values `s` is kept non-empty throughout the loop,
       -- which ensures the inner `min()` call is always valid.
       let _ := Libraries.passta.pyPassInvariant s
       s :=
-        PastaLean.pyBitOr (PastaLean.pySetFromList ((PastaLean.pyIter s).map fun y => PastaLean.pyBitAnd x y))
+        PastaLean.pyBitOr (PastaLean.pySetFromList ((PastaLean.pyIter s).map fun (y : Int) => PastaLean.pyBitAnd x y))
           (PastaLean.pySetFromList [x])
-      ans := PastaLean.pyMin [ans, PastaLean.pyMin ((PastaLean.pyIter s).map fun y => PastaLean.pyAbs (y -ₚ target))]
+      ans :=
+        PastaLean.pyMin [ans, PastaLean.pyMin ((PastaLean.pyIter s).map fun (y : Int) => PastaLean.pyAbs (y -ₚ target))]
     return ans : Id _)
 
 @[spec]
@@ -83,7 +84,7 @@ theorem closestToTarget_spec :
   try
     mvcgen [closestToTarget, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
     · ⇓⟨cur, ans, s⟩ => ⌜ans ≥ (0 : Int) ∧ s⌝
-  taste?
+  sorry
   all_goals sorry
 
 theorem closestToTarget_correct :
@@ -104,17 +105,19 @@ def closestToTarget'rn := fun (arr : List Int) ↦ fun (target : Int) ↦
       -- Since any individual element `x` from `arr` is a valid subarray of length one,
       -- the final result must be at least as small as `abs(x - target)` for any `x`.
       let mut ans : Int := PastaLean.pyAbs (arr⦋(0 : Int)⦌ -ₚ target)
-      let mut s : List Int := PastaLean.pySetFromList [arr⦋(0 : Int)⦌]
-      for x in (PastaLean.pyIter arr)do
+      let mut s : PastaLean.PySet Int := PastaLean.pySetFromList [arr⦋(0 : Int)⦌]
+      for x in (PastaLean.pyIter arr) do
         -- The running minimum difference `ans` is always non-negative.
         let _ := Libraries.passta.pyPassInvariant (decide (ans ≥ (0 : Int)))
         -- The set of candidate values `s` is kept non-empty throughout the loop,
         -- which ensures the inner `min()` call is always valid.
         let _ := Libraries.passta.pyPassInvariant s
         s :=
-          PastaLean.pyBitOr (PastaLean.pySetFromList ((PastaLean.pyIter s).map fun y => PastaLean.pyBitAnd x y))
+          PastaLean.pyBitOr (PastaLean.pySetFromList ((PastaLean.pyIter s).map fun (y : Int) => PastaLean.pyBitAnd x y))
             (PastaLean.pySetFromList [x])
-        ans := PastaLean.pyMin [ans, PastaLean.pyMin ((PastaLean.pyIter s).map fun y => PastaLean.pyAbs (y -ₚ target))]
+        ans :=
+          PastaLean.pyMin
+            [ans, PastaLean.pyMin ((PastaLean.pyIter s).map fun (y : Int) => PastaLean.pyAbs (y -ₚ target))]
       return ans)
 
 end PastaBench.leetcode.FindAValueOfAMysteriousFunctionClosestToTarget

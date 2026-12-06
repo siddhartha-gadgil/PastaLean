@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -28,8 +27,8 @@ def doesAliceWin(s: str) -> bool:
 namespace PastaBench.leetcode.VowelsGameInAString
 
 def doesAliceWin := fun (s : String) ↦
-  let vowels := (PastaLean.pySet "aeiou" : List String)
-  PastaLean.pyStdAny ((PastaLean.pyIter s).map fun c => PastaLean.pyContains vowels c)
+  let vowels := (PastaLean.pySet "aeiou" : PastaLean.PySet String)
+  PastaLean.pyStdAny ((PastaLean.pyIter s).map fun (c : String) => PastaLean.pyContains vowels c)
 
 attribute [simp] doesAliceWin
 
@@ -38,10 +37,10 @@ theorem doesAliceWin_correct :
     ∀ (s : String),
       let vowels := PastaLean.pySet "aeiou"
       doesAliceWin s = ∃ c ∈ PastaLean.pyIter s, PastaLean.pyContains "aeiou" c :=
-  by taste?
+  by intros; simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
 
 def doesAliceWin'rn := fun (s : String) ↦
-  let vowels := (PastaLean.pySet "aeiou" : List String)
-  PastaLean.pyStdAny ((PastaLean.pyIter s).map fun c => PastaLean.pyContains vowels c)
+  let vowels := (PastaLean.pySet "aeiou" : PastaLean.PySet String)
+  PastaLean.pyStdAny ((PastaLean.pyIter s).map fun (c : String) => PastaLean.pyContains vowels c)
 
 end PastaBench.leetcode.VowelsGameInAString

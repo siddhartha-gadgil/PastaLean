@@ -51,14 +51,19 @@ def maximumSetSize(nums1: List[int], nums2: List[int]) -> int:
 namespace PastaBench.leetcode.MaximumSizeOfASetAfterRemovals
 
 def maximumSetSize := fun (nums1 : List Int) ↦ fun (nums2 : List Int) ↦
-  let s1 := (PastaLean.pySet nums1 : List Int)
-  let s2 := (PastaLean.pySet nums2 : List Int)
+  let s1 := (PastaLean.pySet nums1 : PastaLean.PySet Int)
+  let s2 := (PastaLean.pySet nums2 : PastaLean.PySet Int)
   let n := (PastaLean.pyLen nums1 : Int)
   let a := (PastaLean.pyMin [PastaLean.pyLen (s1 -ₚ s2), PastaLean.pyFloorDiv n (2 : Int)] : Int)
   let b := (PastaLean.pyMin [PastaLean.pyLen (s2 -ₚ s1), PastaLean.pyFloorDiv n (2 : Int)] : Int)
   PastaLean.pyMin [a +ₚ b +ₚ PastaLean.pyLen (PastaLean.pyBitAnd s1 s2), n]
 
 attribute [simp] maximumSetSize
+
+/-- `len` of a set is a `Nat` count, hence non-negative. -/
+private theorem pyLen_set_nonneg {α : Type} [BEq α] [Hashable α] (s : PastaLean.PySet α) :
+    (0 : Int) ≤ PastaLean.pyLen s := by
+  simp [PastaLean.pyLen, PastaLean.PyLen.pyLen]
 
 @[taste_ingr]
 theorem maximumSetSize_correct :
@@ -78,13 +83,13 @@ theorem maximumSetSize_correct :
     rw [Int.fdiv_eq_ediv_of_nonneg _ (by norm_num : (0:Int) ≤ 2)]
     exact Int.ediv_nonneg (pyLen_list_nonneg _) (by norm_num)
   refine ⟨le_min (add_nonneg (add_nonneg ?_ ?_) ?_) (pyLen_list_nonneg _), min_le_right _ _⟩
-  · exact le_min (pyLen_list_nonneg _) hF
-  · exact le_min (pyLen_list_nonneg _) hF
-  · exact pyLen_list_nonneg _
+  · exact le_min (pyLen_set_nonneg _) hF
+  · exact le_min (pyLen_set_nonneg _) hF
+  · exact pyLen_set_nonneg _
 
 def maximumSetSize'rn := fun (nums1 : List Int) ↦ fun (nums2 : List Int) ↦
-  let s1 := (PastaLean.pySet nums1 : List Int)
-  let s2 := (PastaLean.pySet nums2 : List Int)
+  let s1 := (PastaLean.pySet nums1 : PastaLean.PySet Int)
+  let s2 := (PastaLean.pySet nums2 : PastaLean.PySet Int)
   let n := (PastaLean.pyLen nums1 : Int)
   let a := (PastaLean.pyMin [PastaLean.pyLen (s1 -ₚ s2), PastaLean.pyFloorDiv n (2 : Int)] : Int)
   let b := (PastaLean.pyMin [PastaLean.pyLen (s2 -ₚ s1), PastaLean.pyFloorDiv n (2 : Int)] : Int)

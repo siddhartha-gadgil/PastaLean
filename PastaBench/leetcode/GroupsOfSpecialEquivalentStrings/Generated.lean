@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -50,11 +50,11 @@ namespace PastaBench.leetcode.GroupsOfSpecialEquivalentStrings
 def numSpecialEquivGroups := fun (words : List String) ↦
   let s :=
     (PastaLean.pySetFromList
-        ((PastaLean.pyIter words).map fun word =>
+        ((PastaLean.pyIter words).map fun (word : String) =>
           PastaLean.pyStringJoin ""
             (PastaLean.pySort (PastaLean.pySlice word none none (some (2 : Int))) +ₚ
               PastaLean.pySort (PastaLean.pySlice word (some (1 : Int)) none (some (2 : Int))))) :
-      List String)
+      PastaLean.PySet String)
   PastaLean.pyLen s
 
 attribute [simp] numSpecialEquivGroups
@@ -64,7 +64,7 @@ theorem numSpecialEquivGroups_correct :
     ∀ (words : List String),
       let s :=
         PastaLean.pySetFromList
-          ((PastaLean.pyIter words).map fun word =>
+          ((PastaLean.pyIter words).map fun (word : String) =>
             PastaLean.pyStringJoin ""
               (PastaLean.pySort (PastaLean.pySlice word none none (some (2 : Int))) +ₚ
                 PastaLean.pySort (PastaLean.pySlice word (some (1 : Int)) none (some (2 : Int)))))
@@ -72,16 +72,16 @@ theorem numSpecialEquivGroups_correct :
           ∀ w ∈ PastaLean.pyIter words, PastaLean.pyLen w = PastaLean.pyLen words⦋(0 : Int)⦌) →
         (numSpecialEquivGroups words ≥ (0 : Int) ∧ numSpecialEquivGroups words ≤ PastaLean.pyLen words) ∧
           (PastaLean.pyLen words = (0 : Int) ∨ numSpecialEquivGroups words ≥ (1 : Int)) :=
-  by taste?
+  by intros; simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
 
 def numSpecialEquivGroups'rn := fun (words : List String) ↦
   let s :=
     (PastaLean.pySetFromList
-        ((PastaLean.pyIter words).map fun word =>
+        ((PastaLean.pyIter words).map fun (word : String) =>
           PastaLean.pyStringJoin ""
             (PastaLean.pySort (PastaLean.pySlice word none none (some (2 : Int))) +ₚ
               PastaLean.pySort (PastaLean.pySlice word (some (1 : Int)) none (some (2 : Int))))) :
-      List String)
+      PastaLean.PySet String)
   PastaLean.pyLen s
 
 end PastaBench.leetcode.GroupsOfSpecialEquivalentStrings

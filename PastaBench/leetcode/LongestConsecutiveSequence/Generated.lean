@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -53,10 +53,10 @@ namespace PastaBench.leetcode.LongestConsecutiveSequence
 
 def longestConsecutive := fun (nums : List Int) ↦
   (do
-    let mut s : List Int := PastaLean.pySet nums
+    let mut s : PastaLean.PySet Int := PastaLean.pySet nums
     let mut ans : Int := (0 : Int)
     let mut d : Libraries.collections.PyDefaultDict Int Int := Libraries.collections.pyDefaultDictInt
-    for x in (PastaLean.pyIter nums)do
+    for x in (PastaLean.pyIter nums) do
       let mut y : Int := x
       while (PastaLean.pyContains s y) do
         s := PastaLean.pySetRemove s y
@@ -71,7 +71,7 @@ theorem longestConsecutive_spec : ⦃⌜True⌝⦄ longestConsecutive nums ⦃�
   try
     mvcgen [longestConsecutive, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
     · ⇓⟨cur, ans⟩ => ⌜True⌝
-  taste?
+  simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
   all_goals sorry
 
 theorem longestConsecutive_correct :
@@ -85,10 +85,10 @@ theorem longestConsecutive_correct :
 def longestConsecutive'rn := fun (nums : List Int) ↦
   Id.run
     (do
-      let mut s : List Int := PastaLean.pySet nums
+      let mut s : PastaLean.PySet Int := PastaLean.pySet nums
       let mut ans : Int := (0 : Int)
       let mut d : Libraries.collections.PyDefaultDict Int Int := Libraries.collections.pyDefaultDictInt
-      for x in (PastaLean.pyIter nums)do
+      for x in (PastaLean.pyIter nums) do
         let mut y : Int := x
         while (PastaLean.pyContains s y) do
           s := PastaLean.pySetRemove s y

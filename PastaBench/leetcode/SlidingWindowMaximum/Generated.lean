@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -80,13 +80,13 @@ def maxSlidingWindow := fun (nums : List Int) ↦ fun (k : Int) ↦
   (do
     let mut q : List (Int × Int) :=
       (PastaLean.pyIter (PastaLean.pyEnumerate (PastaLean.pySlice nums none (some (k -ₚ (1 : Int))) none))).map
-        fun (_pair_1 : Int × Int) =>
-        let i := Prod.fst _pair_1;
-        let v := Prod.snd _pair_1;
+        fun (p'_pair_1 : Int × Int) =>
+        let i := Prod.fst p'_pair_1;
+        let v := Prod.snd p'_pair_1;
         (-v, i)
-    q := Libraries.heapq.pyHeapify q
+    q := Libraries.heapq.Converted.heapify q
     let mut ans : List Int := []
-    for i in (PastaLean.pyRange (PastaLean.pyLen nums) (k -ₚ (1 : Int)))do
+    for i in (PastaLean.pyRange (PastaLean.pyLen nums) (k -ₚ (1 : Int))) do
       let _ := Libraries.passta.pyPassInvariant (decide (k -ₚ (1 : Int) ≤ i) && decide (i < PastaLean.pyLen nums))
       -- The length of `ans` tracks the number of windows processed.
       let _ := Libraries.passta.pyPassInvariant (PastaLean.pyLen ans == i -ₚ (k -ₚ (1 : Int)))
@@ -94,25 +94,26 @@ def maxSlidingWindow := fun (nums : List Int) ↦ fun (k : Int) ↦
       let _ :=
         Libraries.passta.pyPassInvariant
           (PastaLean.pyAll
-            ((PastaLean.pyIter q).map fun t => decide ((0 : Int) ≤ Prod.snd t) && decide (Prod.snd t < i)))
+            ((PastaLean.pyIter q).map fun (t : Int × Int) =>
+              decide ((0 : Int) ≤ Prod.snd t) && decide (Prod.snd t < i)))
       -- Heap values correspond to the original `nums` values.
       let _ :=
         Libraries.passta.pyPassInvariant
-          (PastaLean.pyAll ((PastaLean.pyIter q).map fun t => -Prod.fst t == nums⦋Prod.snd t⦌))
-      q := Libraries.heapq.pyHeappush q (-nums⦋i⦌, i)
+          (PastaLean.pyAll ((PastaLean.pyIter q).map fun (t : Int × Int) => -Prod.fst t == nums⦋Prod.snd t⦌))
+      q := Libraries.heapq.Converted.heappush q (-nums⦋i⦌, i)
       let _ := Libraries.passta.pyPassAssert (decide (PastaLean.pyLen q > (0 : Int)))
       -- Remove elements from the heap's top if they are outside the current window.
       -- The window is `nums[i-k+1 ... i]`, so indices `<= i-k` are stale.
-      while (q⦋(0 : Int)⦌⦋(1 : Int)⦌ ≤ i -ₚ k) do
+      while (Prod.snd q⦋(0 : Int)⦌ ≤ i -ₚ k) do
         let _ := Libraries.passta.pyPassInvariant (decide (PastaLean.pyLen q > (0 : Int)))
         let _ := Libraries.passta.pyPassDecreases (PastaLean.pyLen q)
-        q := Libraries.heapq.pyHeappopRest q
+        q := (Libraries.heapq.Converted.heappop q).2
       -- After cleaning, the max element (top of heap) is guaranteed to be in the current window.
       let _ := Libraries.passta.pyPassAssert (decide (PastaLean.pyLen q > (0 : Int)))
       let _ :=
         Libraries.passta.pyPassAssert
-          (decide (i -ₚ k < q⦋(0 : Int)⦌⦋(1 : Int)⦌) && decide (q⦋(0 : Int)⦌⦋(1 : Int)⦌ ≤ i))
-      ans := PastaLean.pyAppend ans (-q⦋(0 : Int)⦌⦋(0 : Int)⦌)
+          (decide (i -ₚ k < Prod.snd q⦋(0 : Int)⦌) && decide (Prod.snd q⦋(0 : Int)⦌ ≤ i))
+      ans := PastaLean.pyAppend ans (-Prod.fst q⦋(0 : Int)⦌)
     let _ :=
       Libraries.passta.pyPassAssert
         (PastaLean.pyLen ans == PastaLean.pyMax [(0 : Int), PastaLean.pyLen nums -ₚ k +ₚ (1 : Int)])
@@ -130,7 +131,7 @@ theorem maxSlidingWindow_spec :
         (((k -ₚ (1 : Int) ≤ i ∧ i < PastaLean.pyLen nums) ∧ PastaLean.pyLen ans = i -ₚ (k -ₚ (1 : Int))) ∧
             ∀ t ∈ PastaLean.pyIter q, (0 : Int) ≤ Prod.snd t ∧ Prod.snd t < i) ∧
           ∀ t ∈ PastaLean.pyIter q, -Prod.fst t = nums⦋Prod.snd t⦌⌝
-  taste?
+  simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
   all_goals sorry
 
 theorem maxSlidingWindow_correct :
@@ -151,14 +152,14 @@ def maxSlidingWindow'rn := fun (nums : List Int) ↦ fun (k : Int) ↦
       -- The heap stores pairs of (-value, index).
       let mut q : List (Int × Int) :=
         (PastaLean.pyIter (PastaLean.pyEnumerate (PastaLean.pySlice nums none (some (k -ₚ (1 : Int))) none))).map
-          fun (_pair_1 : Int × Int) =>
-          let i := Prod.fst _pair_1;
-          let v := Prod.snd _pair_1;
+          fun (p'_pair_1 : Int × Int) =>
+          let i := Prod.fst p'_pair_1;
+          let v := Prod.snd p'_pair_1;
           (-v, i)
-      q := Libraries.heapq.pyHeapify q
+      q := Libraries.heapq.Converted.heapify q
       let mut ans : List Int := []
       -- `i` is the index of the right edge of the sliding window.
-      for i in (PastaLean.pyRange (PastaLean.pyLen nums) (k -ₚ (1 : Int)))do
+      for i in (PastaLean.pyRange (PastaLean.pyLen nums) (k -ₚ (1 : Int))) do
         let _ := Libraries.passta.pyPassInvariant (decide (k -ₚ (1 : Int) ≤ i) && decide (i < PastaLean.pyLen nums))
         -- The length of `ans` tracks the number of windows processed.
         let _ := Libraries.passta.pyPassInvariant (PastaLean.pyLen ans == i -ₚ (k -ₚ (1 : Int)))
@@ -166,25 +167,26 @@ def maxSlidingWindow'rn := fun (nums : List Int) ↦ fun (k : Int) ↦
         let _ :=
           Libraries.passta.pyPassInvariant
             (PastaLean.pyAll
-              ((PastaLean.pyIter q).map fun t => decide ((0 : Int) ≤ Prod.snd t) && decide (Prod.snd t < i)))
+              ((PastaLean.pyIter q).map fun (t : Int × Int) =>
+                decide ((0 : Int) ≤ Prod.snd t) && decide (Prod.snd t < i)))
         -- Heap values correspond to the original `nums` values.
         let _ :=
           Libraries.passta.pyPassInvariant
-            (PastaLean.pyAll ((PastaLean.pyIter q).map fun t => -Prod.fst t == nums⦋Prod.snd t⦌))
-        q := Libraries.heapq.pyHeappush q (-nums⦋i⦌, i)
+            (PastaLean.pyAll ((PastaLean.pyIter q).map fun (t : Int × Int) => -Prod.fst t == nums⦋Prod.snd t⦌))
+        q := Libraries.heapq.Converted.heappush q (-nums⦋i⦌, i)
         let _ := Libraries.passta.pyPassAssert (decide (PastaLean.pyLen q > (0 : Int)))
         -- Remove elements from the heap's top if they are outside the current window.
         -- The window is `nums[i-k+1 ... i]`, so indices `<= i-k` are stale.
-        while (q⦋(0 : Int)⦌⦋(1 : Int)⦌ ≤ i -ₚ k) do
+        while (Prod.snd q⦋(0 : Int)⦌ ≤ i -ₚ k) do
           let _ := Libraries.passta.pyPassInvariant (decide (PastaLean.pyLen q > (0 : Int)))
           let _ := Libraries.passta.pyPassDecreases (PastaLean.pyLen q)
-          q := Libraries.heapq.pyHeappopRest q
+          q := (Libraries.heapq.Converted.heappop q).2
         -- After cleaning, the max element (top of heap) is guaranteed to be in the current window.
         let _ := Libraries.passta.pyPassAssert (decide (PastaLean.pyLen q > (0 : Int)))
         let _ :=
           Libraries.passta.pyPassAssert
-            (decide (i -ₚ k < q⦋(0 : Int)⦌⦋(1 : Int)⦌) && decide (q⦋(0 : Int)⦌⦋(1 : Int)⦌ ≤ i))
-        ans := PastaLean.pyAppend ans (-q⦋(0 : Int)⦌⦋(0 : Int)⦌)
+            (decide (i -ₚ k < Prod.snd q⦋(0 : Int)⦌) && decide (Prod.snd q⦋(0 : Int)⦌ ≤ i))
+        ans := PastaLean.pyAppend ans (-Prod.fst q⦋(0 : Int)⦌)
       let _ :=
         Libraries.passta.pyPassAssert
           (PastaLean.pyLen ans == PastaLean.pyMax [(0 : Int), PastaLean.pyLen nums -ₚ k +ₚ (1 : Int)])

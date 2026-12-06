@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -51,8 +51,8 @@ def maximumSetSize(nums1: List[int], nums2: List[int]) -> int:
 namespace PastaBench.leetcode.MaximumSizeOfASetAfterRemovals
 
 def maximumSetSize := fun (nums1 : List Int) ↦ fun (nums2 : List Int) ↦
-  let s1 := (PastaLean.pySet nums1 : List Int)
-  let s2 := (PastaLean.pySet nums2 : List Int)
+  let s1 := (PastaLean.pySet nums1 : PastaLean.PySet Int)
+  let s2 := (PastaLean.pySet nums2 : PastaLean.PySet Int)
   let n := (PastaLean.pyLen nums1 : Int)
   let a := (PastaLean.pyMin [PastaLean.pyLen (s1 -ₚ s2), PastaLean.pyFloorDiv n (2 : Int)] : Int)
   let b := (PastaLean.pyMin [PastaLean.pyLen (s2 -ₚ s1), PastaLean.pyFloorDiv n (2 : Int)] : Int)
@@ -70,11 +70,11 @@ theorem maximumSetSize_correct :
         let a := PastaLean.pyMin [PastaLean.pyLen (s1 -ₚ s2), PastaLean.pyFloorDiv n (2 : Int)]
         let b := PastaLean.pyMin [PastaLean.pyLen (s2 -ₚ s1), PastaLean.pyFloorDiv n (2 : Int)]
         (0 : Int) ≤ maximumSetSize nums1 nums2 ∧ maximumSetSize nums1 nums2 ≤ PastaLean.pyLen nums1 :=
-  by taste?
+  by intros; simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
 
 def maximumSetSize'rn := fun (nums1 : List Int) ↦ fun (nums2 : List Int) ↦
-  let s1 := (PastaLean.pySet nums1 : List Int)
-  let s2 := (PastaLean.pySet nums2 : List Int)
+  let s1 := (PastaLean.pySet nums1 : PastaLean.PySet Int)
+  let s2 := (PastaLean.pySet nums2 : PastaLean.PySet Int)
   let n := (PastaLean.pyLen nums1 : Int)
   let a := (PastaLean.pyMin [PastaLean.pyLen (s1 -ₚ s2), PastaLean.pyFloorDiv n (2 : Int)] : Int)
   let b := (PastaLean.pyMin [PastaLean.pyLen (s2 -ₚ s1), PastaLean.pyFloorDiv n (2 : Int)] : Int)

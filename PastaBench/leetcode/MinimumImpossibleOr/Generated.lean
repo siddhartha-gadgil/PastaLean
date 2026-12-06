@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -60,11 +60,11 @@ def minImpossibleOR(nums: List[int]) -> int:
 namespace PastaBench.leetcode.MinimumImpossibleOr
 
 def minImpossibleOR := fun (nums : List Int) ↦
-  let s := (PastaLean.pySet nums : List Int)
+  let s := (PastaLean.pySet nums : PastaLean.PySet Int)
   (PastaLean.pyIter
-        ((List.filter (fun i => !(PastaLean.pyContains s (PastaLean.pyShiftLeft (1 : Int) i)))
+        ((List.filter (fun (i : Int) => !(PastaLean.pyContains s (PastaLean.pyShiftLeft (1 : Int) i)))
               (PastaLean.pyRange (32 : Int))).map
-          fun i => PastaLean.pyShiftLeft (1 : Int) i)).headD
+          fun (i : Int) => PastaLean.pyShiftLeft (1 : Int) i)).headD
     default
 
 attribute [simp] minImpossibleOR
@@ -81,14 +81,14 @@ theorem minImpossibleOR_correct :
           ∀ i ∈ PastaLean.pyIter (PastaLean.pyRange (32 : Int)),
             PastaLean.pyShiftLeft (1 : Int) i < minImpossibleOR nums →
               PastaLean.pyContains (PastaLean.pySet nums) (PastaLean.pyShiftLeft (1 : Int) i) :=
-  by taste?
+  by intros; simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
 
 def minImpossibleOR'rn := fun (nums : List Int) ↦
-  let s := (PastaLean.pySet nums : List Int)
+  let s := (PastaLean.pySet nums : PastaLean.PySet Int)
   (PastaLean.pyIter
-        ((List.filter (fun i => !(PastaLean.pyContains s (PastaLean.pyShiftLeft (1 : Int) i)))
+        ((List.filter (fun (i : Int) => !(PastaLean.pyContains s (PastaLean.pyShiftLeft (1 : Int) i)))
               (PastaLean.pyRange (32 : Int))).map
-          fun i => PastaLean.pyShiftLeft (1 : Int) i)).headD
+          fun (i : Int) => PastaLean.pyShiftLeft (1 : Int) i)).headD
     default
 
 end PastaBench.leetcode.MinimumImpossibleOr

@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -50,12 +50,12 @@ namespace PastaBench.leetcode.RemoveStonesToMinimizeTheTotal
 
 def minStoneSum := fun (piles : List Int) ↦ fun (k : Int) ↦
   (do
-    let mut pq : List Int := (PastaLean.pyIter piles).map fun x => -x
-    pq := Libraries.heapq.pyHeapify pq
-    for _ in (PastaLean.pyRange k)do
-      pq := Libraries.heapq.pyHeapreplaceRest pq (PastaLean.pyFloorDiv pq⦋(0 : Int)⦌ (2 : Int))
-    let __py_ret_1 := -PastaLean.pySum pq
-    return __py_ret_1 : Id _)
+    let mut pq : List Int := (PastaLean.pyIter piles).map fun (x : Int) => -x
+    pq := Libraries.heapq.Converted.heapify pq
+    for _ in (PastaLean.pyRange k) do
+      pq := (Libraries.heapq.Converted.heapreplace pq (PastaLean.pyFloorDiv pq⦋(0 : Int)⦌ (2 : Int))).2
+    let p'_ret_1 := -PastaLean.pySum pq
+    return p'_ret_1 : Id _)
 
 @[spec]
 theorem minStoneSum_spec :
@@ -65,7 +65,7 @@ theorem minStoneSum_spec :
   try
     mvcgen [minStoneSum, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
     · ⇓cur => ⌜True⌝
-  taste?
+  simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
   all_goals sorry
 
 theorem minStoneSum_correct :
@@ -84,12 +84,12 @@ def minStoneSum'rn := fun (piles : List Int) ↦ fun (k : Int) ↦
       let _ := Libraries.passta.pyPassRequires (decide (k ≥ (0 : Int)))
       let _ :=
         Libraries.passta.pyPassRequires
-          (PastaLean.pyAll ((PastaLean.pyIter piles).map fun x => decide (x ≥ (0 : Int))))
-      let mut pq : List Int := (PastaLean.pyIter piles).map fun x => -x
-      pq := Libraries.heapq.pyHeapify pq
-      for _ in (PastaLean.pyRange k)do
-        pq := Libraries.heapq.pyHeapreplaceRest pq (PastaLean.pyFloorDiv pq⦋(0 : Int)⦌ (2 : Int))
-      let __py_ret_1 := -PastaLean.pySum pq
-      return __py_ret_1)
+          (PastaLean.pyAll ((PastaLean.pyIter piles).map fun (x : Int) => decide (x ≥ (0 : Int))))
+      let mut pq : List Int := (PastaLean.pyIter piles).map fun (x : Int) => -x
+      pq := Libraries.heapq.Converted.heapify pq
+      for _ in (PastaLean.pyRange k) do
+        pq := (Libraries.heapq.Converted.heapreplace pq (PastaLean.pyFloorDiv pq⦋(0 : Int)⦌ (2 : Int))).2
+      let p'_ret_1 := -PastaLean.pySum pq
+      return p'_ret_1)
 
 end PastaBench.leetcode.RemoveStonesToMinimizeTheTotal

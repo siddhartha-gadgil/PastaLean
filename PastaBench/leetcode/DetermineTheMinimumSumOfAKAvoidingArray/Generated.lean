@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -74,8 +74,8 @@ def minimumSum := fun (n : Int) ↦ fun (k : Int) ↦
   (do
     let mut s : Int := (0 : Int)
     let mut i : Int := (1 : Int)
-    let mut vis : List Int := PastaLean.pySetFromList []
-    for _ in (PastaLean.pyRange n)do
+    let mut vis : PastaLean.PySet Int := PastaLean.pySetFromList []
+    for _ in (PastaLean.pyRange n) do
       -- We use len(vis) as a proxy for the loop iteration counter, c, which goes from 0 to n-1.
       let _ :=
         Libraries.passta.pyPassInvariant
@@ -129,7 +129,7 @@ theorem minimumSum_spec :
                 PastaLean.pyFloorDiv k (2 : Int) *ₚ (PastaLean.pyFloorDiv k (2 : Int) +ₚ (1 : Int)) +ₚ
                   (PastaLean.pyLen vis -ₚ PastaLean.pyFloorDiv k (2 : Int)) *ₚ
                     ((2 : Int) *ₚ k +ₚ PastaLean.pyLen vis -ₚ PastaLean.pyFloorDiv k (2 : Int) -ₚ (1 : Int)))⌝
-  taste?
+  simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
   all_goals sorry
 
 theorem minimumSum_correct :
@@ -159,8 +159,8 @@ def minimumSum'rn := fun (n : Int) ↦ fun (k : Int) ↦
       -- If n > m, the sum is (1 + ... + m) + (k + ... + k + (n-m-1)).
       let mut s : Int := (0 : Int)
       let mut i : Int := (1 : Int)
-      let mut vis : List Int := PastaLean.pySetFromList []
-      for _ in (PastaLean.pyRange n)do
+      let mut vis : PastaLean.PySet Int := PastaLean.pySetFromList []
+      for _ in (PastaLean.pyRange n) do
         -- We use len(vis) as a proxy for the loop iteration counter, c, which goes from 0 to n-1.
         let _ :=
           Libraries.passta.pyPassInvariant

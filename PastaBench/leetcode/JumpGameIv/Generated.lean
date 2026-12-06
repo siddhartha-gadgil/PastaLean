@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -73,12 +73,12 @@ namespace PastaBench.leetcode.JumpGameIv
 def minJumps := fun (arr : List Int) ↦
   (do
     let mut g : Libraries.collections.PyDefaultDict Int (List Int) := Libraries.collections.pyDefaultDictList
-    for _pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate arr))do
-      let i := Prod.fst _pair_1
-      let x := Prod.snd _pair_1
+    for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate arr)) do
+      let i := Prod.fst p'_pair_1
+      let x := Prod.snd p'_pair_1
       g := PastaLean.pySetItem g x (PastaLean.pyAppend g⦋x⦌ i)
     let mut q : List Int := Libraries.collections.pyDeque [(0 : Int)]
-    let mut vis : List Int := PastaLean.pySetFromList [(0 : Int)]
+    let mut vis : PastaLean.PySet Int := PastaLean.pySetFromList [(0 : Int)]
     let mut ans : Int := (0 : Int)
     while (PastaLean.pyTruthy (1 : Int)) do
       let _ := Libraries.passta.pyPassInvariant (decide (ans ≥ (0 : Int)))
@@ -87,18 +87,16 @@ def minJumps := fun (arr : List Int) ↦
       let _ := Libraries.passta.pyPassInvariant (decide (PastaLean.pyLen vis ≤ PastaLean.pyLen arr))
       let _ := Libraries.passta.pyPassInvariant (decide (PastaLean.pyLen q > (0 : Int)))
       let _ := Libraries.passta.pyPassDecreases (PastaLean.pyLen arr -ₚ PastaLean.pyLen vis)
-      for _ in (PastaLean.pyRange (PastaLean.pyLen q))do
+      for _ in (PastaLean.pyRange (PastaLean.pyLen q)) do
         let mut i := PastaLean.pyPopLeftValue q
         q := PastaLean.pyPopLeftRest q
         let _ := Libraries.passta.pyPassAssert (decide ((0 : Int) ≤ i) && decide (i < PastaLean.pyLen arr))
         let _ := Libraries.passta.pyPassAssert (PastaLean.pyContains vis i)
         if h_1 : i = PastaLean.pyLen arr -ₚ (1 : Int) then 
           return ans
-        else
-          let _ := ()
-        let mut __popv_1 := PastaLean.pyDictPopValue g arr⦋i⦌ []
+        let mut p'_popv_1 := PastaLean.pyDictPopValue g arr⦋i⦌ []
         g := PastaLean.pyDictPopRest g arr⦋i⦌
-        for j in (PastaLean.pyIter (i +ₚ (1 : Int), (i -ₚ (1 : Int), __popv_1)))do
+        for j in (PastaLean.pyIter (i +ₚ (1 : Int), (i -ₚ (1 : Int), p'_popv_1))) do
           if h_2 : ((0 : Int) ≤ j ∧ j < PastaLean.pyLen arr) ∧ !(PastaLean.pyContains vis j) then 
             let _ := Libraries.passta.pyPassAssert (decide ((0 : Int) ≤ j) && decide (j < PastaLean.pyLen arr))
             let _ := Libraries.passta.pyPassAssert !(PastaLean.pyContains vis j)
@@ -106,8 +104,6 @@ def minJumps := fun (arr : List Int) ↦
             vis := PastaLean.pySetAdd vis j
             let _ := Libraries.passta.pyPassAssert (PastaLean.pyContains q j)
             let _ := Libraries.passta.pyPassAssert (PastaLean.pyContains vis j)
-          else
-            let _ := ()
       ans := ans +ₚ (1 : Int)
     return default : Id _)
 
@@ -129,7 +125,7 @@ theorem minJumps_spec :
                 PastaLean.pyLen vis ≤ PastaLean.pyLen arr) ∧
               PastaLean.pyLen q > (0 : Int))
           (fun _ => True) s⌝
-  taste?
+  simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
   all_goals sorry
 
 theorem minJumps_correct :
@@ -146,12 +142,12 @@ def minJumps'rn := fun (arr : List Int) ↦
     (do
       let _ := Libraries.passta.pyPassRequires (decide (PastaLean.pyLen arr > (0 : Int)))
       let mut g : Libraries.collections.PyDefaultDict Int (List Int) := Libraries.collections.pyDefaultDictList
-      for _pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate arr))do
-        let i := Prod.fst _pair_1
-        let x := Prod.snd _pair_1
+      for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate arr)) do
+        let i := Prod.fst p'_pair_1
+        let x := Prod.snd p'_pair_1
         g := PastaLean.pySetItem g x (PastaLean.pyAppend g⦋x⦌ i)
       let mut q : List Int := Libraries.collections.pyDeque [(0 : Int)]
-      let mut vis : List Int := PastaLean.pySetFromList [(0 : Int)]
+      let mut vis : PastaLean.PySet Int := PastaLean.pySetFromList [(0 : Int)]
       let mut ans : Int := (0 : Int)
       while (PastaLean.pyTruthy (1 : Int)) do
         let _ := Libraries.passta.pyPassInvariant (decide (ans ≥ (0 : Int)))
@@ -160,18 +156,16 @@ def minJumps'rn := fun (arr : List Int) ↦
         let _ := Libraries.passta.pyPassInvariant (decide (PastaLean.pyLen vis ≤ PastaLean.pyLen arr))
         let _ := Libraries.passta.pyPassInvariant (decide (PastaLean.pyLen q > (0 : Int)))
         let _ := Libraries.passta.pyPassDecreases (PastaLean.pyLen arr -ₚ PastaLean.pyLen vis)
-        for _ in (PastaLean.pyRange (PastaLean.pyLen q))do
+        for _ in (PastaLean.pyRange (PastaLean.pyLen q)) do
           let mut i := PastaLean.pyPopLeftValue q
           q := PastaLean.pyPopLeftRest q
           let _ := Libraries.passta.pyPassAssert (decide ((0 : Int) ≤ i) && decide (i < PastaLean.pyLen arr))
           let _ := Libraries.passta.pyPassAssert (PastaLean.pyContains vis i)
           if h_1 : i == PastaLean.pyLen arr -ₚ (1 : Int) then 
             return ans
-          else
-            let _ := ()
-          let mut __popv_1 := PastaLean.pyDictPopValue g arr⦋i⦌ []
+          let mut p'_popv_1 := PastaLean.pyDictPopValue g arr⦋i⦌ []
           g := PastaLean.pyDictPopRest g arr⦋i⦌
-          for j in (PastaLean.pyIter (i +ₚ (1 : Int), (i -ₚ (1 : Int), __popv_1)))do
+          for j in (PastaLean.pyIter (i +ₚ (1 : Int), (i -ₚ (1 : Int), p'_popv_1))) do
             if h_2 : decide ((0 : Int) ≤ j) && decide (j < PastaLean.pyLen arr) && !(PastaLean.pyContains vis j) then 
               let _ := Libraries.passta.pyPassAssert (decide ((0 : Int) ≤ j) && decide (j < PastaLean.pyLen arr))
               let _ := Libraries.passta.pyPassAssert !(PastaLean.pyContains vis j)
@@ -179,8 +173,6 @@ def minJumps'rn := fun (arr : List Int) ↦
               vis := PastaLean.pySetAdd vis j
               let _ := Libraries.passta.pyPassAssert (PastaLean.pyContains q j)
               let _ := Libraries.passta.pyPassAssert (PastaLean.pyContains vis j)
-            else
-              let _ := ()
         ans := ans +ₚ (1 : Int)
       return default)
 

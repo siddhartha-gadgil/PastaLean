@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -69,38 +69,38 @@ namespace PastaBench.leetcode.NumberOfExcellentPairs
 
 def countExcellentPairs := fun (nums : List Int) ↦ fun (k : Int) ↦
   (do
-    let mut s : List Int := PastaLean.pySet nums
+    let mut s : PastaLean.PySet Int := PastaLean.pySet nums
     let mut ans : Int := (0 : Int)
     let mut cnt := Libraries.collections.pyCounterEmpty
-    for v in (PastaLean.pyIter s)do
+    for v in (PastaLean.pyIter s) do
       cnt := PastaLean.pySetItem cnt (PastaLean.pyBitCount v) (cnt⦋PastaLean.pyBitCount v⦌ +ₚ (1 : Int))
     let _ :=
       Libraries.passta.pyPassAssert
         (PastaLean.pySetEq (PastaLean.pySet (PastaLean.pyKeys cnt))
-          (PastaLean.pySetFromList ((PastaLean.pyIter s).map fun v => PastaLean.pyBitCount v)))
+          (PastaLean.pySetFromList ((PastaLean.pyIter s).map fun (v : Int) => PastaLean.pyBitCount v)))
     let _ :=
       Libraries.passta.pyPassAssert
         (PastaLean.pyAll
           ((PastaLean.pyIter (PastaLean.pyKeys cnt)).map fun bc =>
             cnt⦋bc⦌ ==
               PastaLean.pySum
-                ((List.filter (fun v => PastaLean.pyBitCount v = bc) (PastaLean.pyIter s)).map fun v => (1 : Int))))
-    for v in (PastaLean.pyIter s)do
+                ((List.filter (fun (v : Int) => PastaLean.pyBitCount v = bc) (PastaLean.pyIter s)).map fun (v : Int) =>
+                  (1 : Int))))
+    for v in (PastaLean.pyIter s) do
       let mut t := PastaLean.pyBitCount v
-      for _pair_1 in (PastaLean.pyIter (PastaLean.pyItems cnt))do
-        let i := Prod.fst _pair_1
-        let x := Prod.snd _pair_1
+      for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyItems cnt)) do
+        let i := Prod.fst p'_pair_1
+        let x := Prod.snd p'_pair_1
         if h_1 : t +ₚ i ≥ k then 
           ans := ans +ₚ x
-        else
-          let _ := ()
     let _ :=
       Libraries.passta.pyPassAssert
         (ans ==
           PastaLean.pySum
-            ((PastaLean.pyIter s).flatMap fun v1 =>
-              (List.filter (fun v2 => PastaLean.pyBitCount v1 +ₚ PastaLean.pyBitCount v2 ≥ k) (PastaLean.pyIter s)).map
-                fun v2 => (1 : Int)))
+            ((PastaLean.pyIter s).flatMap fun (v1 : Int) =>
+              (List.filter (fun (v2 : Int) => PastaLean.pyBitCount v1 +ₚ PastaLean.pyBitCount v2 ≥ k)
+                    (PastaLean.pyIter s)).map
+                fun (v2 : Int) => (1 : Int)))
     return ans : Id _)
 
 @[spec]
@@ -108,16 +108,16 @@ theorem countExcellentPairs_spec :
     ⦃⌜(∀ x ∈ PastaLean.pyIter nums, x ≥ (0 : Int)) ∧ k ≥ (0 : Int)⌝⦄ countExcellentPairs nums k ⦃⇓ans =>
       ⌜ans =
           PastaLean.pySum
-            ((PastaLean.pyIter (PastaLean.pySet nums)).flatMap fun v1 =>
-              (List.filter (fun v2 => PastaLean.pyBitCount v1 +ₚ PastaLean.pyBitCount v2 ≥ k)
+            ((PastaLean.pyIter (PastaLean.pySet nums)).flatMap fun (v1 : Int) =>
+              (List.filter (fun (v2 : Int) => PastaLean.pyBitCount v1 +ₚ PastaLean.pyBitCount v2 ≥ k)
                     (PastaLean.pyIter (PastaLean.pySet nums))).map
-                fun v2 => (1 : Int))⌝⦄ :=
+                fun (v2 : Int) => (1 : Int))⌝⦄ :=
   by
   try
     mvcgen [countExcellentPairs, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
     · ⇓cur => ⌜True⌝
     · ⇓⟨cur, ans⟩ => ⌜True⌝
-  taste?
+  simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
   all_goals sorry
 
 theorem countExcellentPairs_correct :
@@ -127,10 +127,10 @@ theorem countExcellentPairs_correct :
           let ans := (countExcellentPairs nums k).run;
           ans =
             PastaLean.pySum
-              ((PastaLean.pyIter (PastaLean.pySet nums)).flatMap fun v1 =>
-                (List.filter (fun v2 => PastaLean.pyBitCount v1 +ₚ PastaLean.pyBitCount v2 ≥ k)
+              ((PastaLean.pyIter (PastaLean.pySet nums)).flatMap fun (v1 : Int) =>
+                (List.filter (fun (v2 : Int) => PastaLean.pyBitCount v1 +ₚ PastaLean.pyBitCount v2 ≥ k)
                       (PastaLean.pyIter (PastaLean.pySet nums))).map
-                  fun v2 => (1 : Int)) :=
+                  fun (v2 : Int) => (1 : Int)) :=
   by
   intro nums k hpre
   exact countExcellentPairs_spec hpre
@@ -139,45 +139,45 @@ def countExcellentPairs'rn := fun (nums : List Int) ↦ fun (k : Int) ↦
   Id.run
     (do
       let _ :=
-        Libraries.passta.pyPassRequires (PastaLean.pyAll ((PastaLean.pyIter nums).map fun x => decide (x ≥ (0 : Int))))
+        Libraries.passta.pyPassRequires
+          (PastaLean.pyAll ((PastaLean.pyIter nums).map fun (x : Int) => decide (x ≥ (0 : Int))))
       let _ := Libraries.passta.pyPassRequires (decide (k ≥ (0 : Int)))
-      let mut s : List Int := PastaLean.pySet nums
+      let mut s : PastaLean.PySet Int := PastaLean.pySet nums
       let mut ans : Int := (0 : Int)
       let mut cnt := Libraries.collections.pyCounterEmpty
-      for v in (PastaLean.pyIter s)do
+      for v in (PastaLean.pyIter s) do
         cnt := PastaLean.pySetItem cnt (PastaLean.pyBitCount v) (cnt⦋PastaLean.pyBitCount v⦌ +ₚ (1 : Int))
       -- Assert that 'cnt' correctly represents the histogram of bit counts over the unique numbers.
       -- This property is essential for the correctness of the second loop.
       let _ :=
         Libraries.passta.pyPassAssert
           (PastaLean.pySetEq (PastaLean.pySet (PastaLean.pyKeys cnt))
-            (PastaLean.pySetFromList ((PastaLean.pyIter s).map fun v => PastaLean.pyBitCount v)))
+            (PastaLean.pySetFromList ((PastaLean.pyIter s).map fun (v : Int) => PastaLean.pyBitCount v)))
       let _ :=
         Libraries.passta.pyPassAssert
           (PastaLean.pyAll
             ((PastaLean.pyIter (PastaLean.pyKeys cnt)).map fun bc =>
               cnt⦋bc⦌ ==
                 PastaLean.pySum
-                  ((List.filter (fun v => PastaLean.pyBitCount v == bc) (PastaLean.pyIter s)).map fun v => (1 : Int))))
-      for v in (PastaLean.pyIter s)do
+                  ((List.filter (fun (v : Int) => PastaLean.pyBitCount v == bc) (PastaLean.pyIter s)).map
+                    fun (v : Int) => (1 : Int))))
+      for v in (PastaLean.pyIter s) do
         let mut t := PastaLean.pyBitCount v
-        for _pair_1 in (PastaLean.pyIter (PastaLean.pyItems cnt))do
-          let i := Prod.fst _pair_1
-          let x := Prod.snd _pair_1
+        for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyItems cnt)) do
+          let i := Prod.fst p'_pair_1
+          let x := Prod.snd p'_pair_1
           if h_1 : t +ₚ i ≥ k then 
             ans := ans +ₚ x
-          else
-            let _ := ()
       -- Assert that the final accumulated value of 'ans' is the total count of excellent pairs,
       -- which directly leads to the postcondition.
       let _ :=
         Libraries.passta.pyPassAssert
           (ans ==
             PastaLean.pySum
-              ((PastaLean.pyIter s).flatMap fun v1 =>
-                (List.filter (fun v2 => PastaLean.pyBitCount v1 +ₚ PastaLean.pyBitCount v2 ≥ k)
+              ((PastaLean.pyIter s).flatMap fun (v1 : Int) =>
+                (List.filter (fun (v2 : Int) => PastaLean.pyBitCount v1 +ₚ PastaLean.pyBitCount v2 ≥ k)
                       (PastaLean.pyIter s)).map
-                  fun v2 => (1 : Int)))
+                  fun (v2 : Int) => (1 : Int)))
       return ans)
 
 end PastaBench.leetcode.NumberOfExcellentPairs

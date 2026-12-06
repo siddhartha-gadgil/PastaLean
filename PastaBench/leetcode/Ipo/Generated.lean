@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -73,11 +73,11 @@ def findMaximizedCapital := fun (k : Int) ↦ fun (w : Int) ↦ fun (profits : L
     let mut k := k
     let mut w := w
     let mut h1 : List (Int × Int) :=
-      (PastaLean.pyIter (PastaLean.pyZip capital profits)).map fun (_pair_1 : Int × Int) =>
-        let c := Prod.fst _pair_1;
-        let p := Prod.snd _pair_1;
+      (PastaLean.pyIter (PastaLean.pyZip capital profits)).map fun (p'_pair_1 : Int × Int) =>
+        let c := Prod.fst p'_pair_1;
+        let p := Prod.snd p'_pair_1;
         (c, p)
-    h1 := Libraries.heapq.pyHeapify h1
+    h1 := Libraries.heapq.Converted.heapify h1
     let mut h2 : List Int := []
     while (PastaLean.pyTruthy k) do
       let _ := Libraries.passta.pyPassInvariant (decide (k ≥ (0 : Int)))
@@ -85,25 +85,23 @@ def findMaximizedCapital := fun (k : Int) ↦ fun (w : Int) ↦ fun (profits : L
       let _ :=
         Libraries.passta.pyPassInvariant
           (PastaLean.pyAll
-            ((PastaLean.pyIter h1).map fun item =>
+            ((PastaLean.pyIter h1).map fun (item : Int × Int) =>
               decide (Prod.fst item ≥ (0 : Int)) && decide (Prod.snd item ≥ (0 : Int))))
       let _ :=
         Libraries.passta.pyPassInvariant
-          (PastaLean.pyAll ((PastaLean.pyIter h2).map fun p_neg => decide (p_neg ≤ (0 : Int))))
+          (PastaLean.pyAll ((PastaLean.pyIter h2).map fun (p_neg : Int) => decide (p_neg ≤ (0 : Int))))
       let _ := Libraries.passta.pyPassDecreases k
-      while (PastaLean.pyTruthy h1 = true ∧ h1⦋(0 : Int)⦌⦋(0 : Int)⦌ ≤ w) do
+      while (PastaLean.pyTruthy h1 = true ∧ Prod.fst h1⦋(0 : Int)⦌ ≤ w) do
         let _ := Libraries.passta.pyPassDecreases (PastaLean.pyLen h1)
-        let mut __popv_1 := Libraries.heapq.pyHeappopVal h1
-        h1 := Libraries.heapq.pyHeappopRest h1
-        h2 := Libraries.heapq.pyHeappush h2 (-Prod.snd __popv_1)
-      let _ := Libraries.passta.pyPassAssert (!PastaLean.pyTruthy h1 || decide (h1⦋(0 : Int)⦌⦋(0 : Int)⦌ > w))
+        let mut p'_popv_1 := (Libraries.heapq.Converted.heappop h1).1
+        h1 := (Libraries.heapq.Converted.heappop h1).2
+        h2 := Libraries.heapq.Converted.heappush h2 (-Prod.snd p'_popv_1)
+      let _ := Libraries.passta.pyPassAssert (!PastaLean.pyTruthy h1 || decide (Prod.fst h1⦋(0 : Int)⦌ > w))
       if h_1 : ¬PastaLean.pyTruthy h2 = true then 
         break
-      else
-        let _ := ()
-      let mut __popv_2 := Libraries.heapq.pyHeappopVal h2
-      h2 := Libraries.heapq.pyHeappopRest h2
-      w := w -ₚ __popv_2
+      let mut p'_popv_2 := (Libraries.heapq.Converted.heappop h2).1
+      h2 := (Libraries.heapq.Converted.heappop h2).2
+      w := w -ₚ p'_popv_2
       k := k -ₚ (1 : Int)
     return w : Id _)
 
@@ -115,7 +113,7 @@ theorem findMaximizedCapital_spec :
       findMaximizedCapital k w profits capital ⦃⇓w => ⌜w ≥ w⌝⦄ :=
   by
   mvcgen [findMaximizedCapital, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start]
-  taste?
+  simp_all (config := { zetaDelta := true }) [taste_ingr]; all_goals sorry
   all_goals sorry
 
 theorem findMaximizedCapital_correct :
@@ -142,16 +140,16 @@ def findMaximizedCapital'rn := fun (k : Int) ↦ fun (w : Int) ↦ fun (profits 
       let _ := Libraries.passta.pyPassRequires (PastaLean.pyLen profits == PastaLean.pyLen capital)
       let _ :=
         Libraries.passta.pyPassRequires
-          (PastaLean.pyAll ((PastaLean.pyIter profits).map fun p => decide (p ≥ (0 : Int))))
+          (PastaLean.pyAll ((PastaLean.pyIter profits).map fun (p : Int) => decide (p ≥ (0 : Int))))
       let _ :=
         Libraries.passta.pyPassRequires
-          (PastaLean.pyAll ((PastaLean.pyIter capital).map fun c => decide (c ≥ (0 : Int))))
+          (PastaLean.pyAll ((PastaLean.pyIter capital).map fun (c : Int) => decide (c ≥ (0 : Int))))
       let mut h1 : List (Int × Int) :=
-        (PastaLean.pyIter (PastaLean.pyZip capital profits)).map fun (_pair_1 : Int × Int) =>
-          let c := Prod.fst _pair_1;
-          let p := Prod.snd _pair_1;
+        (PastaLean.pyIter (PastaLean.pyZip capital profits)).map fun (p'_pair_1 : Int × Int) =>
+          let c := Prod.fst p'_pair_1;
+          let p := Prod.snd p'_pair_1;
           (c, p)
-      h1 := Libraries.heapq.pyHeapify h1
+      h1 := Libraries.heapq.Converted.heapify h1
       let mut h2 : List Int := []
       while (PastaLean.pyTruthy k) do
         let _ := Libraries.passta.pyPassInvariant (decide (k ≥ (0 : Int)))
@@ -159,25 +157,23 @@ def findMaximizedCapital'rn := fun (k : Int) ↦ fun (w : Int) ↦ fun (profits 
         let _ :=
           Libraries.passta.pyPassInvariant
             (PastaLean.pyAll
-              ((PastaLean.pyIter h1).map fun item =>
+              ((PastaLean.pyIter h1).map fun (item : Int × Int) =>
                 decide (Prod.fst item ≥ (0 : Int)) && decide (Prod.snd item ≥ (0 : Int))))
         let _ :=
           Libraries.passta.pyPassInvariant
-            (PastaLean.pyAll ((PastaLean.pyIter h2).map fun p_neg => decide (p_neg ≤ (0 : Int))))
+            (PastaLean.pyAll ((PastaLean.pyIter h2).map fun (p_neg : Int) => decide (p_neg ≤ (0 : Int))))
         let _ := Libraries.passta.pyPassDecreases k
-        while (PastaLean.pyTruthy h1 && decide (h1⦋(0 : Int)⦌⦋(0 : Int)⦌ ≤ w)) do
+        while (PastaLean.pyTruthy h1 && decide (Prod.fst h1⦋(0 : Int)⦌ ≤ w)) do
           let _ := Libraries.passta.pyPassDecreases (PastaLean.pyLen h1)
-          let mut __popv_1 := Libraries.heapq.pyHeappopVal h1
-          h1 := Libraries.heapq.pyHeappopRest h1
-          h2 := Libraries.heapq.pyHeappush h2 (-Prod.snd __popv_1)
-        let _ := Libraries.passta.pyPassAssert (!PastaLean.pyTruthy h1 || decide (h1⦋(0 : Int)⦌⦋(0 : Int)⦌ > w))
+          let mut p'_popv_1 := (Libraries.heapq.Converted.heappop h1).1
+          h1 := (Libraries.heapq.Converted.heappop h1).2
+          h2 := Libraries.heapq.Converted.heappush h2 (-Prod.snd p'_popv_1)
+        let _ := Libraries.passta.pyPassAssert (!PastaLean.pyTruthy h1 || decide (Prod.fst h1⦋(0 : Int)⦌ > w))
         if h_1 : !PastaLean.pyTruthy h2 then 
           break
-        else
-          let _ := ()
-        let mut __popv_2 := Libraries.heapq.pyHeappopVal h2
-        h2 := Libraries.heapq.pyHeappopRest h2
-        w := w -ₚ __popv_2
+        let mut p'_popv_2 := (Libraries.heapq.Converted.heappop h2).1
+        h2 := (Libraries.heapq.Converted.heappop h2).2
+        w := w -ₚ p'_popv_2
         k := k -ₚ (1 : Int)
       return w)
 

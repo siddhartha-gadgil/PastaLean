@@ -49,7 +49,7 @@ namespace PastaBench.leetcode.FindAValueOfAMysteriousFunctionClosestToTarget
 def closestToTarget := fun (arr : List Int) ↦ fun (target : Int) ↦
   (do
     let mut ans : Int := PastaLean.pyAbs (arr⦋(0 : Int)⦌ -ₚ target)
-    let mut s : List Int := PastaLean.pySetFromList [arr⦋(0 : Int)⦌]
+    let mut s : PastaLean.PySet Int := PastaLean.pySetFromList [arr⦋(0 : Int)⦌]
     for x in (PastaLean.pyIter arr)do
       s :=
         PastaLean.pyBitOr (PastaLean.pySetFromList ((PastaLean.pyIter s).map fun y => PastaLean.pyBitAnd x y))
@@ -65,7 +65,7 @@ def closestToTarget'rn := fun (arr : List Int) ↦ fun (target : Int) ↦
     (do
       let _ := Libraries.passta.pyPassRequires (decide (PastaLean.pyLen arr > (0 : Int)))
       let mut ans : Int := PastaLean.pyAbs (arr⦋(0 : Int)⦌ -ₚ target)
-      let mut s : List Int := PastaLean.pySetFromList [arr⦋(0 : Int)⦌]
+      let mut s : PastaLean.PySet Int := PastaLean.pySetFromList [arr⦋(0 : Int)⦌]
       for x in (PastaLean.pyIter arr)do
         s :=
           PastaLean.pyBitOr (PastaLean.pySetFromList ((PastaLean.pyIter s).map fun y => PastaLean.pyBitAnd x y))

@@ -4,10 +4,10 @@ import Std.Tactic.Do
 
 open PastaLean
 open Libraries
+open Libraries.datetime
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -51,7 +51,7 @@ def minSteps := fun (s : String) ↦ fun (t : String) ↦
   (do
     let mut cnt : Libraries.collections.PyDefaultDict String Int := Libraries.collections.pyCounter s
     let mut ans : Int := (0 : Int)
-    for c in (PastaLean.pyIter t)do
+    for c in (PastaLean.pyIter t) do
       let _ := Libraries.passta.pyPassInvariant (decide (ans ≥ (0 : Int)))
       cnt := PastaLean.pySetItem cnt c (cnt⦋c⦌ -ₚ (1 : Int))
       ans := ans +ₚ decide (cnt⦋c⦌ < (0 : Int))
@@ -63,7 +63,7 @@ theorem minSteps_spec : ⦃⌜True⌝⦄ minSteps s t ⦃⇓ans => ⌜ans ≥ (0
   try
     mvcgen [minSteps, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
     · ⇓⟨cur, ans⟩ => ⌜ans ≥ (0 : Int)⌝
-  taste?
+  simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
   all_goals sorry
 
 theorem minSteps_correct :
@@ -80,7 +80,7 @@ def minSteps'rn := fun (s : String) ↦ fun (t : String) ↦
     (do
       let mut cnt : Libraries.collections.PyDefaultDict String Int := Libraries.collections.pyCounter s
       let mut ans : Int := (0 : Int)
-      for c in (PastaLean.pyIter t)do
+      for c in (PastaLean.pyIter t) do
         let _ := Libraries.passta.pyPassInvariant (decide (ans ≥ (0 : Int)))
         cnt := PastaLean.pySetItem cnt c (cnt⦋c⦌ -ₚ (1 : Int))
         ans := ans +ₚ decide (cnt⦋c⦌ < (0 : Int))
