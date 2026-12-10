@@ -3,6 +3,7 @@ import PastaLean.PyAPI.FloatOps
 import PastaLean.PyAPI.Operators
 import PastaLean.PyAPI.CommonProtocols.Iterable
 import PastaLean.PyAPI.PyPrint
+import PastaLean.PyAPI.UnicodeProps
 
 namespace PastaLean
 
@@ -40,18 +41,35 @@ instance : PyIntCast Bool where
     | true => 1
     | false => 0
 
+/-- Whether `int(...)` ignores `c` at either end of its text: ASCII whitespace, and beyond ASCII every
+character Python counts as a space, such as the no-break space and the ideographic space. -/
+private def isIntSpace (c : Char) : Bool :=
+  if c.val < 0x80 then c.isWhitespace else pyCharIsSpace c
+
+/-- Drop the leading characters that `int(...)` ignores. -/
+private def dropIntSpace : List Char → List Char
+  | c :: cs => if isIntSpace c then dropIntSpace cs else c :: cs
+  | [] => []
+
+/-- The text of an `int(...)` call without the whitespace around it. -/
+private def trimIntSpace (s : String) : String :=
+  String.ofList (dropIntSpace (dropIntSpace s.toList).reverse).reverse
+
 /-- Python's `int(s)` literal: surrounding whitespace, an optional sign, decimal digits with single `_`
-separators between them. -/
+separators between them. The digits can be from any script (U+0663, an Arabic-Indic three, reads as 3), and each
+one is read as its own value. -/
 def pyParseIntLiteral? (s : String) : Option Int :=
-  let t := s.trimAscii.toString
+  let t := trimIntSpace s
   let (neg, body) := match t.front with
     | '-' => (true, (t.drop 1).toString)
     | '+' => (false, (t.drop 1).toString)
     | _ => (false, t)
   let groups := body.splitOn "_"
-  if body.isEmpty || groups.any (fun g => g.isEmpty || !g.all Char.isDigit) then none
+  if body.isEmpty || groups.any (fun g => g.isEmpty || !g.all pyCharIsDecimal) then none
   else
-    let n : Int := (String.join groups).toNat!
+    let digits : Nat :=
+      (String.join groups).toList.foldl (fun (acc : Nat) c => acc * 10 + (pyCharDecimalVal? c).getD 0) 0
+    let n : Int := digits
     some (if neg then -n else n)
 
 instance : PyIntCast String where
@@ -68,7 +86,7 @@ sign and the usual `0x`/`0b`/`0o` prefix for base 16/2/8. Malformed input yields
 def pyIntBase (s : String) (base : Int) : Int := Id.run do
   let b := base.toNat
   if b < 2 then return 0
-  let mut chars := s.trimAscii.toString.toList
+  let mut chars := (trimIntSpace s).toList
   let mut neg := false
   match chars with
   | '-' :: rest => neg := true; chars := rest
@@ -81,9 +99,9 @@ def pyIntBase (s : String) (base : Int) : Int := Id.run do
   | _, _ => pure ()
   if chars.isEmpty then return 0
   let digit? (c : Char) : Option Nat :=
-    if c.isDigit then some (c.toNat - '0'.toNat)
-    else if c.isAlpha then some (c.toLower.toNat - 'a'.toNat + 10)
-    else none
+    match pyCharDecimalVal? c with
+    | some d => some d
+    | none => if c.isAlpha then some (c.toLower.toNat - 'a'.toNat + 10) else none
   let mut acc : Nat := 0
   for c in chars do
     match digit? c with
