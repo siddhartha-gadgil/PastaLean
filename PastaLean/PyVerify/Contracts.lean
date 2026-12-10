@@ -94,6 +94,15 @@ partial def substNameWith (name : String) (repl : Json) (j : Json) : Json :=
     | .obj kvs => Json.mkObj (kvs.toList.map (fun (k, v) => (k, substNameWith name repl v)))
     | other => other
 
+/-- Rename every `Name` node `old` in `j` to `new`, keeping the node's other fields (its type stamps). -/
+partial def renameNameId (old new : String) (j : Json) : Json :=
+  if j.getObjValAs? String "node_type" == .ok "Name" && j.getObjValAs? String "id" == .ok old then
+    j.setObjVal! "id" (Json.str new)
+  else match j with
+    | .arr a => Json.arr (a.map (renameNameId old new))
+    | .obj kvs => Json.mkObj (kvs.toList.map (fun (k, v) => (k, renameNameId old new v)))
+    | other => other
+
 /-- Drop the verification-only postcondition markers from a body: every `Ensures` (all are postcondition
 conjuncts now) and any `Result()`-bearing `Assert`. A non-`Result` `Assert` stays — it's an in-body
 checkpoint, a runtime no-op. (A `Result()`-bearing marker would crash the runnable twin on
@@ -389,9 +398,12 @@ def loopInvOfWhile (declaredOrder : Array String) (whileNode : Json) : Option Lo
 /-- A *monadic* contracted function (has a `for` loop with `Invariant(...)`, or effects).
 Strips `Requires`/`Assume` (→ precondition), keeps everything else (so `Ensures` stay as in-body
 checkpoints and `Invariant` markers stay as provable checkpoints), and records per-loop invariant
-data. `none` when there is no contract marker. -/
-def monadicContractInfo? (body : Array Json) : Option MonadicContract := Id.run do
+data. `none` when there is no contract marker. `postParams` are the parameters the function hands back
+(threaded): a postcondition reads them after the call, as `<p>'post`. -/
+def monadicContractInfo? (body : Array Json) (postParams : Array String := #[]) :
+    Option MonadicContract := Id.run do
   let declared := declaredMutOrder body
+  let afterCall (e : Json) : Json := postParams.foldl (fun acc p => renameNameId p (p ++ "'post") acc) e
   let mut requires : Array Json := #[]
   let mut ensures : Array Json := #[]
   let mut clean : Array Json := #[]
@@ -408,12 +420,12 @@ def monadicContractInfo? (body : Array Json) : Option MonadicContract := Id.run 
       -- conjunct, not just the `Result()`-bearing ones — so the proof is meaningful. A non-`Result`
       -- `Ensures` is a claim about the returned value / params (references the result binder — named
       -- after the returned variable — or params).
-      | "Ensures" => ensures := ensures.push arg
+      | "Ensures" => ensures := ensures.push (afterCall arg)
       -- `Assert` is a program-point CHECKPOINT. Only a `Result()`-bearing one is a postcondition; a
       -- non-`Result` `Assert` asserts intermediate local state (`a is not None`) that the Hoare post
       -- can't express, so it stays an in-body no-op checkpoint (unchanged behavior).
       | "Assert" =>
-        if jsonMentionsResult arg then ensures := ensures.push arg
+        if jsonMentionsResult arg then ensures := ensures.push (afterCall arg)
         else clean := clean.push s
       | _ => clean := clean.push s
     | none =>
@@ -651,10 +663,13 @@ def buildBullets (li : LoopInv) : PygenM (Array (TSyntax `term)) := do
 
 /-- Build the monadic spec theorem `⦃⌜Requires⌝⦄ fn params ⦃⇓ _ => ⌜True⌝⦄` proven by
 `mvcgen [fn] invariants …` + a trailing `taste?`. Only the precondition is lifted from `Requires`/
-`Assume`; the postcondition stays `True` (`Ensures`/`Assert` are proved as in-body checkpoints). -/
+`Assume`; the postcondition stays `True` (`Ensures`/`Assert` are proved as in-body checkpoints).
+`threaded` are the parameters the function hands back: it then returns `(value, threaded…)` (without
+the value when `threadedHasValue` is false) and the postcondition reads the parts of that tuple. -/
 def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable : Bool)
     (argInfos : Array (TSyntax `ident × Option (TSyntax `term)))
-    (info : MonadicContract) : PygenM (TSyntax `command) := withFreshVariables do
+    (info : MonadicContract) (threaded : Array String := #[]) (threadedHasValue : Bool := true) :
+    PygenM (TSyntax `command) := withFreshVariables do
   let paramIdents : Array (TSyntax `ident) := argInfos.map (·.1)
   for p in paramIdents do addVar p.getId
   let preProps ← info.requires.mapM (fun r => withPropCondition true (getCode r `term))
@@ -703,14 +718,35 @@ def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable
           all_goals sorry)
     return ⟨mkNullNode #[specOnly.raw]⟩
   else
-    let retId := info.retName.getD "result"
+    let threadedCase := !threaded.isEmpty
+    let retId := if threadedCase then "result" else info.retName.getD "result"
     let retBinder := mkIdent retId.toName
     addVar retId.toName  -- so `Result()` (rewritten to the `retId` `Name`) lowers to the binder
-    let postProps ← info.ensures.mapM
-      (fun e => withPropCondition true (getCode (substResult retId e) `term))
+    let postNames := threaded.map (· ++ "'post")
+    for n in postNames do addVar n.toName
+    let ensLowered := info.ensures.map (substResult retId)
+    let postProps ← ensLowered.mapM (fun e => withPropCondition true (getCode e `term))
     let post ← conjoin postProps
+    -- A function that hands back its mutated parameters has the result `(value, threaded…)`. The
+    -- postcondition binds all of it as `p'_post` and lets-binds the value and each parameter's state
+    -- after the call (`<p>'post`), but only those an `Ensures` reads.
+    let pPost := mkIdent `p'_post
+    let off := if threadedHasValue then 1 else 0
+    let k := threaded.size + off
+    let mut binds : Array (TSyntax `ident × TSyntax `term) := #[]
+    if threadedCase then
+      if threadedHasValue && ensLowered.any (jsonRefsName · retId) then
+        binds := binds.push (retBinder, ← mprodProj pPost 0 k)
+      for j in [0:threaded.size] do
+        if ensLowered.any (jsonRefsName · postNames[j]!) then
+          binds := binds.push (mkIdent postNames[j]!.toName, ← mprodProj pPost (j + off) k)
+    let mut postBody := post
+    for (v, e) in binds.reverse do
+      postBody ← `(let $v := $e; $postBody)
+    let (postBinder, postTerm) : TSyntax `ident × TSyntax `term :=
+      if threadedCase then (pPost, postBody) else (retBinder, post)
     let specCmd ← `(command| @[spec] theorem $thmName :
-        ⦃⌜$pre⌝⦄ $fnName $paramIdents* ⦃⇓ $retBinder => ⌜$post⌝⦄ := by
+        ⦃⌜$pre⌝⦄ $fnName $paramIdents* ⦃⇓ $postBinder => ⌜$postTerm⌝⦄ := by
           $mv:tactic
           taste?
           all_goals sorry)
@@ -726,13 +762,14 @@ def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable
     -- `∀ params, Requires → (let result := (fn params).run; Ensures)` — proved straight from the
     -- triple (for `Id`, `⦃⌜P⌝⦄ x ⦃⇓r => ⌜Q r⌝⦄` is defeq to `P → Q x.run`, so `exact <spec> h` closes it).
     let runResult ← `(($fnName $paramIdents*).run)
-    let readableConcl ← `(let $retBinder := $runResult; $post)
+    let readableConcl ← `(let $postBinder := $runResult; $postTerm)
     let hpre := mkIdent `hpre
     let mut body : TSyntax `term := readableConcl
     let hArg : TSyntax `term ← if info.requires.isEmpty then `(True.intro) else pure (⟨hpre.raw⟩ : TSyntax `term)
     -- A parameter that neither `Requires` nor `Ensures` mentions is not fixed by unification (nor by
     -- the result, when `Ensures` ignores it), so the spec's auto-bound implicit for it is passed by name.
-    let usesResult := info.ensures.any fun e => jsonMentionsResult e || jsonRefsName e retId
+    let usesResult := if threadedCase then !binds.isEmpty
+      else info.ensures.any fun e => jsonMentionsResult e || jsonRefsName e retId
     let free : Array (TSyntax `ident) := if usesResult then #[] else paramIdents.filter fun p =>
       !(info.requires.any (jsonRefsName · p.getId.toString)) && !(info.ensures.any (jsonRefsName · p.getId.toString))
     let proof ← if free.isEmpty then `(tactic| exact $thmName $hArg) else do

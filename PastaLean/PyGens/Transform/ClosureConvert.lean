@@ -1297,6 +1297,9 @@ def threadTopLevelParams (json : Json) : PygenM Json := do
     body := body.push (returnNode (tupleNode (threaded.map nameNode)))
   -- The return is now a tuple, so a boxed scalar codomain (`_box_return` → `PyAny`) would reject it.
   let json := json.setObjVal! "_box_return" (Json.bool false)
+  -- What the result tuple holds, for contract codegen: the value (when there is one), then these names.
+  let json := (json.setObjVal! "_threaded_return" (Json.arr (threaded.map Json.str))).setObjVal!
+    "_threaded_return_has_value" (Json.bool hasValue)
   return json.setObjVal! "body" (Json.arr body)
 
 end PastaLean

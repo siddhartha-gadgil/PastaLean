@@ -1329,7 +1329,10 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
         -- sequence. Skip the strict spec for it and fall through to the generic emitter, which emits a
         -- compiling monadic `def` (contracts kept as runtime checkpoints) for hand-written proofs.
         if (← getNumericMode) == .exact && !(bodyNeedsIOMonad substantive) then
-          if let some info := monadicContractInfo? substantive then
+          -- the parameters this function hands back (`threadTopLevelParams`): its result is `(value, them…)`
+          let threadedRet := (json.getObjValAs? (Array String) "_threaded_return").toOption.getD #[]
+          let threadedHasValue := (json.getObjValAs? Bool "_threaded_return_has_value").toOption.getD true
+          if let some info := monadicContractInfo? substantive (postParams := threadedRet) then
             let argInfos ← functionArgInfos json
             -- Pick the monad mvcgen sees. A `try`/`raise` body needs a *pure* exception monad with
             -- mvcgen `throw`/`try` specs: `ExceptT PyException Id`. `Id` has no `MonadExcept`, so
@@ -1379,6 +1382,7 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
             let finalDef ← applyPrivacy name defCmd
             let thmCmd ← buildMonadicSpec (mkIdent (name ++ "_spec").toName)
               (mkIdent (name ++ "_correct").toName) nameIdent (!pythonNameIsPrivate name) argInfos info
+              (threaded := threadedRet) (threadedHasValue := threadedHasValue)
             -- `thmCmd` is a null node of one-or-two commands (spec + optional readable corollary);
             -- splice its children flat so each elaborates as a command.
             return ⟨mkNullNode (#[finalDef.raw] ++ thmCmd.raw.getArgs)⟩
