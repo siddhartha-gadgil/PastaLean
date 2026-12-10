@@ -144,6 +144,21 @@ open PastaLean
 #guard pyIsWhitespace (String.ofList [Char.ofNat 0x200b]) == false
 #guard pyStringSplit (String.ofList ['a', Char.ofNat 0x2000, 'b']) == ["a", "b"]
 
+-- splitlines: the ten boundary code points, `\r\n` as one boundary, keepends, U+001F excluded.
+#guard pyStringSplitlines "a\r\nb" == ["a", "b"]
+#guard pyStringSplitlines "a\n\rb" == ["a", "", "b"]
+#guard pyStringSplitlines (String.ofList ['a', Char.ofNat 0x0b, 'b']) == ["a", "b"]
+#guard pyStringSplitlines (String.ofList ['a', Char.ofNat 0x85, 'b', Char.ofNat 0x2028, 'c', Char.ofNat 0x2029, 'd'])
+  == ["a", "b", "c", "d"]
+#guard pyStringSplitlines (String.ofList ['a', Char.ofNat 0x1f, 'b'])
+  == [String.ofList ['a', Char.ofNat 0x1f, 'b']]
+#guard pyStringSplitlines "a\nb\n" == ["a", "b"]
+#guard pyStringSplitlines "" == ([] : List String)
+#guard pyStringSplitlines "\n" == [""]
+#guard pyStringSplitlines "a\r\nb" (keepends := true) == ["a\r\n", "b"]
+#guard pyStringSplitlines "a\nb" true == ["a\n", "b"]
+#guard pyStringSplitlines "a\n\rb" true == ["a\n", "\r", "b"]
+
 -- `{:02x}` / `{:X}` / `{:o}` / `{:b}` format specs convert an integer to that radix (shared by
 -- `str.format` and f-strings via `pyFmtApply`).
 #guard pyFmtApply "02x" "153" == "99"
