@@ -2,6 +2,7 @@ import copy
 import json
 import ast
 import atexit
+import builtins
 import functools
 import importlib
 import re
@@ -1428,6 +1429,14 @@ def annotate_library_imports(module_json):
 # references) to a name containing `'` (invalid in Python, so it can never collide with a user name).
 _RESERVED_LEAN_GLOBALS = frozenset({"max", "min", "insert", "id", "pred", "succ"})
 
+# Builtins that a same-named user `def`/`class` must not be lowered as. Dunders are skipped, and so are
+# exception classes, whose names raise/except matching compares as strings.
+_PY_BUILTIN_SHADOW_RENAMES = frozenset(
+    n for n in vars(builtins)
+    if not n.startswith("__")
+    and not (isinstance(getattr(builtins, n), type) and issubclass(getattr(builtins, n), BaseException))
+)
+
 
 def _scope_binds_name(funcdef, name):
     """Does this function scope bind `name` locally (a param, or an assignment/for-target anywhere in
@@ -1456,7 +1465,7 @@ def _rename_name_refs(node, old, new):
         return
     if not isinstance(node, dict):
         return
-    if node.get("node_type") in ("FunctionDef", "AsyncFunctionDef") and _scope_binds_name(node, old):
+    if node.get("node_type") in ("FunctionDef", "AsyncFunctionDef", "Lambda") and _scope_binds_name(node, old):
         return
     if node.get("node_type") == "Name" and node.get("id") == old:
         node["id"] = new
@@ -1465,16 +1474,17 @@ def _rename_name_refs(node, old, new):
 
 
 def rename_reserved_shadows(module_json):
-    """Rename top-level user functions whose name shadows a Lean/Mathlib global (`max`, `min`, …) so
-    calls to them are unambiguous. Only fires when the module actually defines such a function."""
+    """Rename top-level user functions and classes whose name shadows a Lean/Mathlib global (`max`,
+    `min`, …) or a Python builtin (`sum`, `filter`, …) so every reference is unambiguous and never
+    lowered as the builtin. Only fires when the module actually defines such a function or class."""
     if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
         return
     body = module_json.get("body", [])
     targets = {
         stmt["name"]: stmt for stmt in body
         if isinstance(stmt, dict)
-        and stmt.get("node_type") in ("FunctionDef", "AsyncFunctionDef")
-        and stmt.get("name") in _RESERVED_LEAN_GLOBALS
+        and stmt.get("node_type") in ("FunctionDef", "AsyncFunctionDef", "ClassDef")
+        and (stmt.get("name") in _RESERVED_LEAN_GLOBALS or stmt.get("name") in _PY_BUILTIN_SHADOW_RENAMES)
     }
     for old in targets:
         new = f"{old}'usr"

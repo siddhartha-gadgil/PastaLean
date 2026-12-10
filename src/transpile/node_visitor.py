@@ -122,7 +122,7 @@ class ASTToJsonLeanVisitorBase:
         self.unsupported_log = []       # original source of every dropped/degraded statement
         self._next_unsup_id = 0         # for naming top-level placeholder defs
         self._hoisted_classes = []      # nested classes lifted to module level with dotted names
-        self.shadowed_builtins = set()  # builtins a top-level user `def` overrides (`def max(...)`)
+        self.shadowed_builtins = set()  # names a top-level user `def`/`class` defines; they shadow same-named builtins
 
     def _is_foreign_module(self, module_name):
         """A module is foreign if it is neither a supported library, a type-only module, nor a
@@ -626,7 +626,11 @@ class ASTToJsonLeanVisitorBase:
             and not recv.get("args")
         ):
             func_json = {"node_type": "Name", "id": func_json["attr"]}
-        if func_json.get("node_type") == "Name" and func_json.get("id") == "range":
+        if (
+            func_json.get("node_type") == "Name"
+            and func_json.get("id") == "range"
+            and func_json.get("id") not in self.shadowed_builtins
+        ):
             return {
                 "node_type": "Range",
                 "func": func_json,
@@ -649,6 +653,7 @@ class ASTToJsonLeanVisitorBase:
         if (
             func_json.get("node_type") == "Name"
             and func_json.get("id") == "set"
+            and func_json.get("id") not in self.shadowed_builtins
             and not args_json
             and not keywords_json
         ):
@@ -658,6 +663,7 @@ class ASTToJsonLeanVisitorBase:
         if (
             func_json.get("node_type") == "Name"
             and func_json.get("id") in {"list", "tuple"}
+            and func_json.get("id") not in self.shadowed_builtins
             and not args_json
             and not keywords_json
         ):
@@ -666,6 +672,7 @@ class ASTToJsonLeanVisitorBase:
         if (
             func_json.get("node_type") == "Name"
             and func_json.get("id") == "dict"
+            and func_json.get("id") not in self.shadowed_builtins
             and not args_json
             and not keywords_json
         ):
@@ -808,11 +815,12 @@ class ASTToJsonLeanVisitorBase:
         if self.best_effort:
             self.foreign_names = self._compute_foreign_names(node)
         self._hoisted_classes = []
-        # A top-level `def max(...)` shadows the builtin, so `max(a, b)` must NOT be normalized to the
-        # iterable form `max([a, b])` — it is an ordinary 2-arg call to the user's function.
+        # A top-level `def`/`class` named like a builtin shadows it, so `max(a, b)` must NOT be normalized
+        # to `max([a, b])`, and `range(...)`/`set()`/`list()`/`dict()` are not rewritten to their literal
+        # forms — they are ordinary calls to the user's definition.
         self.shadowed_builtins = {
             s.name for s in node.body
-            if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)) and s.name in {"min", "max"}
+            if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
         }
         body = self.visit_body_statements(
             node.body,
