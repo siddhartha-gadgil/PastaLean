@@ -101,9 +101,6 @@ length, the string analogue of `pyLen_pyAppend`. -/
   simp [pyLen, PyLen.pyLen, String.length]
 @[taste_ingr] theorem pyLen_string_hAdd_char (a : String) (c : Char) : pyLen (a +ₚ c) = pyLen a + 1 := by
   simp [pyLen, PyLen.pyLen, PyHAdd.hAdd, String.length]
-/-- `swapcase` maps each character to one character, so it preserves length. -/
-@[taste_ingr] theorem pyLen_pyStringSwapcase (s : String) : pyLen (pyStringSwapcase s) = pyLen s := by
-  simp [pyLen, PyLen.pyLen, pyStringSwapcase, String.length, String.toList_ofList]
 
 /-- Indexing a returned 2-tuple: `(a,b)[0] = a`, `(a,b)[1] = b`. Reduces the postcondition of any
 function returning a pair (Python `return x, y`), which lowers to `result⦋0⦌`/`result⦋1⦌`. -/

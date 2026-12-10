@@ -32,10 +32,9 @@ def pythonMethodMap? (attr : String) : Option Lean.Name :=
   | "islower"    => some ``pyIsLower
   | "isupper"    => some ``pyIsUpper
   | "isalpha"    => some ``pyIsAlpha
-  -- `isdigit`/`isnumeric`/`isdecimal` coincide on ASCII digits.
   | "isdecimal"  => some ``pyIsDecimal
-  | "isdigit"    => some ``pyIsDecimal
-  | "isnumeric"  => some ``pyIsDecimal
+  | "isdigit"    => some ``pyIsDigit
+  | "isnumeric"  => some ``pyIsNumeric
   | "isalphanum" => some ``pyIsAlphanum
   | "isalnum"    => some ``pyIsAlphanum
   | "isspace"    => some ``pyIsWhitespace

@@ -2,6 +2,7 @@ import PastaLean.PyAPI.PyPanic
 import PastaLean.Imports
 import PastaLean.PyAPI.Core
 import PastaLean.PyAPI.CommonProtocols.Iterable
+import PastaLean.PyAPI.UnicodeProps
 
 namespace PastaLean
 
@@ -214,34 +215,80 @@ def pyStringEndswith (s : String) (sfx : String)
   | none, none => s.endsWith sfx
   | _, _ => (pyStringSlice s start stop).endsWith sfx
 
+/-- Whether the nearest character of `cs` that is not case-ignorable is cased. The final-sigma rule asks this
+of the characters on each side of a capital sigma. -/
+private def pyCasedBeyondIgnorable (cs : List Char) : Bool :=
+  match cs.dropWhile pyCharIsCaseIgnorable with
+  | [] => false
+  | d :: _ => pyCharIsCased d
+
+/-- The characters Python's `lower` gives for `c`, one character of a string. `before` is the characters that
+precede `c`, nearest first, and `rest` those that follow it. Only a capital sigma depends on its neighbors: it
+becomes a final sigma (U+03C2) when a cased character precedes it and none follows, skipping case-ignorable
+characters on both sides, and an ordinary sigma otherwise. -/
+private def pyLowerCharIn (before rest : List Char) (c : Char) : List Char :=
+  if c.val == 0x3A3 && pyCasedBeyondIgnorable before && !(pyCasedBeyondIgnorable rest) then
+    [Char.ofNat 0x3C2]
+  else pyCharLowerChars c
+
+/-- Lowercase a list of characters in order, given what precedes it (`before`, nearest first). `acc` is the
+result so far, reversed, so that the walk is a loop. -/
+private def pyLowerFrom (before acc : List Char) : List Char → List Char
+  | [] => acc.reverse
+  | c :: rest => pyLowerFrom (c :: before) ((pyLowerCharIn before rest c).reverse ++ acc) rest
+
+/-- The characters `f` gives for each character of `s`, in order. -/
+private def pyMapChars (f : Char → List Char) (s : String) : String :=
+  String.ofList (s.toList.foldl (fun acc c => (f c).reverse ++ acc) []).reverse
+
 /-- Concrete string implementation for Python `lower`. -/
 def pyStringLower : String → String
-  | s => s.toList.map Char.toLower |> String.ofList
+  | s => String.ofList (pyLowerFrom [] [] s.toList)
 
 /-- Concrete string implementation for Python `upper`. -/
 def pyStringUpper : String → String
-  | s => s.toList.map Char.toUpper |> String.ofList
+  | s => pyMapChars pyCharUpperChars s
 
+/-- Python `capitalize`: the first character titlecased and the rest lowercased. -/
 def pyStringCapitalize : String → String
   | s => match s.toList with
     | [] => ""
     -- Python lowercases the tail, unlike Lean's `String.capitalize` which leaves it unchanged.
-    | c :: rest => String.ofList (c.toUpper :: rest.map Char.toLower)
+    | c :: rest => String.ofList (pyLowerFrom [c] (pyCharTitleChars c).reverse rest)
+
+/-- Walk a string for Python `title`: a character that follows a cased character is lowercased, any other is
+titlecased. `prevCased` is whether the previous character is cased, which a letter is and an apostrophe or a
+digit is not. `acc` is the result so far, reversed. -/
+private def pyTitleFrom (before : List Char) (prevCased : Bool) (acc : List Char) :
+    List Char → List Char
+  | [] => acc.reverse
+  | c :: rest =>
+    let mapped := if prevCased then pyLowerCharIn before rest c else pyCharTitleChars c
+    pyTitleFrom (c :: before) (pyCharIsCased c) (mapped.reverse ++ acc) rest
 
 /-- Python `title`: uppercase the first letter of each word, lowercase the rest. A "word" starts
-after any non-alphabetic character (`"ab c'd" → "Ab C'D"`). -/
+after any character that is not cased (`"ab c'd" → "Ab C'D"`). -/
 def pyStringTitle (s : String) : String :=
-  let step : (List Char × Bool) → Char → (List Char × Bool) := fun (acc, prevAlpha) c =>
-    let c' := if prevAlpha then c.toLower else c.toUpper
-    (c' :: acc, c.isAlpha)
-  String.ofList (s.toList.foldl step ([], false) |>.1).reverse
+  String.ofList (pyTitleFrom [] false [] s.toList)
+
+/-- Walk a string for Python `swapcase`: an uppercase character is lowercased and a lowercase one uppercased.
+Any other, such as a titlecase letter, stays as it is. `acc` is the result so far, reversed. -/
+private def pySwapFrom (before acc : List Char) : List Char → List Char
+  | [] => acc.reverse
+  | c :: rest =>
+    let mapped :=
+      if pyCharIsUpper c then pyLowerCharIn before rest c
+      else if pyCharIsLower c then pyCharUpperChars c
+      else [c]
+    pySwapFrom (c :: before) (mapped.reverse ++ acc) rest
 
 /-- Python `swapcase`: lowercase becomes uppercase and vice versa. -/
 def pyStringSwapcase (s : String) : String :=
-  String.ofList (s.toList.map fun c => if c.isUpper then c.toLower else c.toUpper)
+  String.ofList (pySwapFrom [] [] s.toList)
 
-/-- Python `casefold`: like `lower` for the ASCII range. -/
-def pyStringCasefold : String → String := pyStringLower
+/-- Python `casefold`: a lowercase fit for caseless comparison, which maps more characters than `lower` does. -/
+def pyStringCasefold : String → String
+  | s => pyMapChars pyCharFoldChars s
 
 /-- Python `removeprefix`: drop `pfx` from the front if present, else return `s` unchanged. -/
 def pyStringRemovePrefix (s pfx : String) : String :=
@@ -325,28 +372,35 @@ def pyStringCount : String → (sub : String) → Int
    | s, sub => (s.splitOn sub |>.length) - 1
 
 -- #check String.count
-/-- Python `islower`: every cased character is lowercase AND there is at least one of them, so
-`"".islower()` and `"123".islower()` are both `False`. Cased = alphabetic in the ASCII range. -/
+/-- Python `islower`: no character is uppercase or titlecase AND there is at least one lowercase character, so
+`"".islower()` and `"123".islower()` are both `False`. -/
 def pyIsLower : String → Bool
   | s =>
-      let cased := s.toList.filter Char.isAlpha
-      !cased.isEmpty && cased.all Char.isLower
+      !(s.toList.any fun c => pyCharIsUpper c || pyCharIsTitle c) && s.toList.any pyCharIsLower
 
-/-- Python `isupper`: the `pyIsLower` rule with `isUpper`. -/
+/-- Python `isupper`: the `pyIsLower` rule with the two cases swapped. -/
 def pyIsUpper : String → Bool
   | s =>
-      let cased := s.toList.filter Char.isAlpha
-      !cased.isEmpty && cased.all Char.isUpper
+      !(s.toList.any fun c => pyCharIsLower c || pyCharIsTitle c) && s.toList.any pyCharIsUpper
 
 -- Python's `str.isX()` predicates are all `False` on the empty string.
 def pyIsAlpha : String → Bool
-  | s => !s.isEmpty && s.toList.all Char.isAlpha
+  | s => !s.isEmpty && s.toList.all pyCharIsAlpha
 
+/-- Python `isdecimal`: every character is a decimal digit, such as the Arabic-Indic digits. -/
 def pyIsDecimal : String → Bool
-  | s => !s.isEmpty && s.toList.all Char.isDigit
+  | s => !s.isEmpty && s.toList.all pyCharIsDecimal
+
+/-- Python `isdigit`: every character is a decimal digit or another digit, such as a superscript. -/
+def pyIsDigit : String → Bool
+  | s => !s.isEmpty && s.toList.all pyCharIsDigit
+
+/-- Python `isnumeric`: every character is a digit or another numeral, such as a fraction. -/
+def pyIsNumeric : String → Bool
+  | s => !s.isEmpty && s.toList.all pyCharIsNumeric
 
 def pyIsAlphanum : String → Bool
-  | s => !s.isEmpty && s.toList.all Char.isAlphanum
+  | s => !s.isEmpty && s.toList.all pyCharIsAlnum
 
 def pyIsWhitespace : String → Bool
   | s => !s.isEmpty && s.toList.all isPyWhitespace
@@ -365,56 +419,6 @@ def pyPartition : String → (sep : String) → (String × String × String)
           let suffix := String.ofList (chars.drop (idx.offset.byteIdx + sep.length))
           (pfx, sep, suffix)
       | none => (s, "", "")
-
-theorem pyLower_is_lower (s : String) : pyIsLower s = true → pyStringLower s = s := by
-  intro h
-  unfold pyIsLower at h
-  unfold pyStringLower
-  simp_all only [List.all_filter]
-  have eq : List.map Char.toLower s.toList = s.toList := by
-    have h'' : (List.map Char.toLower s.toList).length = s.toList.length := by grind
-    apply List.ext_getElem!
-    · exact h''
-    · intro n
-      by_cases h' : n < s.toList.length
-      · simp_all only [List.length_map, String.length_toList, getElem!_pos, List.getElem_map]
-        have g : s.toList[n] ∈ s.toList := List.getElem_mem _
-        have g' : s.toList[n].isAlpha = false ∨ s.toList[n].isLower = true := by grind only [=
-            List.all_eq]
-        by_cases sc : s.toList[n].isLower
-        · grind only [Char.not_isLower_of_isUpper, Char.toLower_eq_of_not_isUpper]
-        · grind only [Char.isAlpha, Char.toLower_eq_of_not_isUpper]
-      · grind only [= getElem!_neg]
-  simp [eq]
-
-
-theorem pyUpper_is_upper (s : String) : pyIsUpper s = true → pyStringUpper s = s := by
-  intro h
-  unfold pyIsUpper at h
-  unfold pyStringUpper
-  simp_all only [List.all_filter]
-  have eq : List.map Char.toUpper s.toList = s.toList := by
-    have h'' : (List.map Char.toUpper s.toList).length = s.toList.length := by grind
-    apply List.ext_getElem!
-    · exact h''
-    · intro n
-      by_cases h' : n < s.toList.length
-      · simp_all only [List.length_map, String.length_toList, getElem!_pos, List.getElem_map]
-        have g : s.toList[n] ∈ s.toList := List.getElem_mem _
-        have g' : s.toList[n].isAlpha = false ∨ s.toList[n].isUpper = true := by grind only [= List.all_eq]
-        by_cases sc : s.toList[n].isUpper
-        · grind only [Char.toUpper_eq_of_not_isLower, Char.not_isLower_of_isUpper]
-        · grind only [Char.isAlpha, Char.toUpper_eq_of_not_isLower]
-      · grind only [= getElem!_neg]
-  simp [eq]
-
-theorem pyLower_length_invariant (s : String) : (pyStringLower s).length = s.length := by
-  unfold pyStringLower
-  grind only [String.length_eq_list_length, = List.length_map, String.length_toList]
-
-theorem pyUpper_length_invariant (s : String) : (pyStringUpper s).length = s.length := by
-  unfold pyStringUpper
-  grind only [String.length_eq_list_length, = List.length_map, String.length_toList]
 
 theorem pyFind_eq_pyIndex (s sub : String) : pyStringFind s sub ≠ -1 → pyStringFind s sub = pyStringIndex s sub := by
   intro h

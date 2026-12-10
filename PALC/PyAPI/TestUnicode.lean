@@ -4,6 +4,9 @@ open PastaLean
 
 private def ch (n : Nat) : Char := Char.ofNat n
 
+/-- The string of the given code points. -/
+private def ustr (ns : List Nat) : String := String.ofList (ns.map Char.ofNat)
+
 private def asciiChars : List Char := (List.range 128).map Char.ofNat
 
 /-- Every range is well formed, and each starts after the previous one ends. -/
@@ -184,3 +187,86 @@ private def smallTable : Array (UInt32 × UInt32) :=
 #guard pyCharTitle 'q' == "Q"
 #guard pyCharFold 'Q' == "q"
 #guard pyCharLower '7' == "7"
+
+-- `lower`, `upper` and `casefold` of whole strings: non-ASCII letters map, and one character can become several.
+#guard pyStringLower "MiXeD" == "mixed"
+#guard pyStringLower (ustr [0xC9, 0x391]) == ustr [0xE9, 0x3B1]
+#guard pyStringLower (ustr [0x130]) == ustr [0x69, 0x307]
+#guard pyStringUpper "MiXeD" == "MIXED"
+#guard pyStringUpper (ustr [0xE9, 0x3B1]) == ustr [0xC9, 0x391]
+#guard pyStringUpper (ustr [0xDF]) == "SS"
+#guard pyStringUpper (ustr [0xFB03]) == "FFI"
+#guard pyStringUpper (ustr [0x3C2]) == ustr [0x3A3]
+#guard pyStringUpper "" == ""
+#guard pyStringCasefold "MiXeD" == "mixed"
+#guard pyStringCasefold (ustr [0xDF]) == "ss"
+#guard pyStringCasefold (ustr [0x3A3, 0x3C2]) == ustr [0x3C3, 0x3C3]
+
+-- A capital sigma lowercases to a final sigma after a cased letter when no cased letter follows, skipping
+-- case-ignorable characters (U+0301 is one) on both sides, and to an ordinary sigma otherwise.
+#guard pyStringLower (ustr [0x3A3]) == ustr [0x3C3]
+#guard pyStringLower (ustr [0x391, 0x3A3]) == ustr [0x3B1, 0x3C2]
+#guard pyStringLower (ustr [0x391, 0x3A3, 0x391]) == ustr [0x3B1, 0x3C3, 0x3B1]
+#guard pyStringLower (ustr [0x391, 0x3A3, 0x301]) == ustr [0x3B1, 0x3C2, 0x301]
+#guard pyStringLower (ustr [0x391, 0x301, 0x3A3]) == ustr [0x3B1, 0x301, 0x3C2]
+#guard pyStringLower (ustr [0x3A3, 0x3A3]) == ustr [0x3C3, 0x3C2]
+#guard pyStringLower (ustr [0x20, 0x3A3]) == ustr [0x20, 0x3C3]
+
+-- `capitalize` titlecases the first character and lowercases the rest, and `title` capitalizes each word.
+#guard pyStringCapitalize "hELLO" == "Hello"
+#guard pyStringCapitalize "" == ""
+#guard pyStringCapitalize (ustr [0x1C6]) == ustr [0x1C5]
+#guard pyStringCapitalize (ustr [0xDF]) == "Ss"
+#guard pyStringCapitalize (ustr [0x3B1, 0x3A3]) == ustr [0x391, 0x3C2]
+#guard pyStringTitle "o'neil" == "O'Neil"
+#guard pyStringTitle "" == ""
+#guard pyStringTitle (ustr [0x1C6, 0x1C6]) == ustr [0x1C5, 0x1C6]
+#guard pyStringTitle (ustr [0x391, 0x3A3]) == ustr [0x391, 0x3C2]
+
+-- `swapcase` leaves titlecase letters alone and maps through the same final-sigma rule as `lower`.
+#guard pyStringSwapcase "Hello World" == "hELLO wORLD"
+#guard pyStringSwapcase (ustr [0xDF]) == "SS"
+#guard pyStringSwapcase (ustr [0x1C5]) == ustr [0x1C5]
+#guard pyStringSwapcase (ustr [0x391, 0x3A3]) == ustr [0x3B1, 0x3C2]
+
+-- Character classes of whole strings; each is false on the empty string.
+#guard pyIsAlpha (ustr [0xE9, 0x4E2D])
+#guard !(pyIsAlpha (ustr [0xE9, 0x31]))
+#guard !(pyIsAlpha "")
+#guard pyIsDecimal (ustr [0x663, 0x664])
+#guard !(pyIsDecimal (ustr [0xB2]))
+#guard !(pyIsDecimal "")
+#guard pyIsDigit (ustr [0xB2])
+#guard pyIsDigit (ustr [0x663])
+#guard !(pyIsDigit (ustr [0xBD]))
+#guard pyIsNumeric (ustr [0xBD])
+#guard pyIsNumeric (ustr [0x2160])
+#guard !(pyIsNumeric "")
+#guard pyIsAlphanum (ustr [0xE9, 0x663])
+#guard !(pyIsAlphanum (ustr [0xE9, 0x20]))
+#guard pyIsLower (ustr [0xDF, 0xE9])
+#guard pyIsLower (ustr [0xE9, 0x31])
+#guard !(pyIsLower (ustr [0xDF, 0xC9]))
+#guard !(pyIsLower (ustr [0x1C5]))
+#guard !(pyIsLower (ustr [0x61, 0x1C5]))
+#guard pyIsUpper (ustr [0xC9, 0x31])
+#guard !(pyIsUpper (ustr [0xC9, 0xE9]))
+#guard !(pyIsUpper (ustr [0x1C5]))
+#guard !(pyIsUpper (ustr [0x41, 0x1C5]))
+
+-- ASCII answers are the ones the runtime always gave.
+#guard pyIsLower "abc"
+#guard pyIsLower "abc 123"
+#guard !(pyIsLower "")
+#guard !(pyIsLower "123")
+#guard !(pyIsLower "aBc")
+#guard pyIsUpper "ABC1"
+#guard !(pyIsUpper "")
+#guard !(pyIsUpper "aBC")
+#guard pyIsAlpha "abcXYZ"
+#guard !(pyIsAlpha "ab1")
+#guard pyIsDecimal "0123456789"
+#guard pyIsDigit "42"
+#guard pyIsNumeric "42"
+#guard pyIsAlphanum "ab12"
+#guard !(pyIsAlphanum "ab 12")
