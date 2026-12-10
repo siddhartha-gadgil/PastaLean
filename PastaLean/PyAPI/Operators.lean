@@ -211,7 +211,9 @@ instance (priority := high) : PyModulo Int Nat Int where hMod a b := pyMod a (b 
 
 /-- Python `%` on rationals: the result takes the *divisor's* sign (`a - b·⌊a/b⌋`), unlike Lean's
 truncating `%`. So `(-5.5 : ℚ) % 2 = 0.5`. -/
-def pyRatMod (a b : Rat) : Rat := if b == 0 then a else a - b * ((⌊a / b⌋ : Int) : Rat)
+def pyRatMod (a b : Rat) : Rat :=
+  if b == 0 then pyRaiseOr "ZeroDivisionError: integer modulo by zero" a
+  else a - b * ((⌊a / b⌋ : Int) : Rat)
 
 /-- Python `%` on floats (floored, divisor-signed) — see `pyRatMod`. -/
 def pyFloatMod (a b : Float) : Float := pyFloatModPy a b
@@ -467,7 +469,10 @@ instance : PyFloorDiv Int Int Int where
 only auto-derives `+ - * /`, so each `//` pair is spelled out. Result type follows Python: a float
 operand keeps the result float, otherwise it stays in the integer/rational domain. -/
 instance : PyFloorDiv Float Float Float where floorDiv := pyFloatFloorDivPy
-instance : PyFloorDiv Rat Rat Rat where floorDiv a b := if b == 0 then a else ((⌊a / b⌋ : Int) : Rat)
+instance : PyFloorDiv Rat Rat Rat where
+  floorDiv a b :=
+    if b == 0 then pyRaiseOr "ZeroDivisionError: integer division or modulo by zero" a
+    else ((⌊a / b⌋ : Int) : Rat)
 instance : PyFloorDiv Nat Nat Nat where floorDiv a b := a / b
 -- Float with an integer operand → Float (Python promotes).
 instance : PyFloorDiv Float Int Float where floorDiv a b := pyFloatFloorDivPy a (pyIntToFloat b)
@@ -475,10 +480,22 @@ instance : PyFloorDiv Int Float Float where floorDiv a b := pyFloatFloorDivPy (p
 instance : PyFloorDiv Float Nat Float where floorDiv a b := pyFloatFloorDivPy a (pyIntToFloat (b : Int))
 instance : PyFloorDiv Nat Float Float where floorDiv a b := pyFloatFloorDivPy (pyIntToFloat (a : Int)) b
 -- Rat with an integer operand → Rat (exact mode).
-instance : PyFloorDiv Rat Int Rat where floorDiv a b := if b == 0 then a else ((⌊a / (b : Rat)⌋ : Int) : Rat)
-instance : PyFloorDiv Int Rat Rat where floorDiv a b := if b == 0 then (a : Rat) else ((⌊(a : Rat) / b⌋ : Int) : Rat)
-instance : PyFloorDiv Rat Nat Rat where floorDiv a b := if b == 0 then a else ((⌊a / (b : Rat)⌋ : Int) : Rat)
-instance : PyFloorDiv Nat Rat Rat where floorDiv a b := if b == 0 then (a : Rat) else ((⌊(a : Rat) / b⌋ : Int) : Rat)
+instance : PyFloorDiv Rat Int Rat where
+  floorDiv a b :=
+    if b == 0 then pyRaiseOr "ZeroDivisionError: integer division or modulo by zero" a
+    else ((⌊a / (b : Rat)⌋ : Int) : Rat)
+instance : PyFloorDiv Int Rat Rat where
+  floorDiv a b :=
+    if b == 0 then pyRaiseOr "ZeroDivisionError: integer division or modulo by zero" (a : Rat)
+    else ((⌊(a : Rat) / b⌋ : Int) : Rat)
+instance : PyFloorDiv Rat Nat Rat where
+  floorDiv a b :=
+    if b == 0 then pyRaiseOr "ZeroDivisionError: integer division or modulo by zero" a
+    else ((⌊a / (b : Rat)⌋ : Int) : Rat)
+instance : PyFloorDiv Nat Rat Rat where
+  floorDiv a b :=
+    if b == 0 then pyRaiseOr "ZeroDivisionError: integer division or modulo by zero" (a : Rat)
+    else ((⌊(a : Rat) / b⌋ : Int) : Rat)
 -- Nat/Int mixes → Int (floored).
 instance : PyFloorDiv Nat Int Int where floorDiv a b := if b == 0 then (a : Int) else Int.fdiv (a : Int) b
 instance : PyFloorDiv Int Nat Int where floorDiv a b := if b == 0 then a else Int.fdiv a (b : Int)
