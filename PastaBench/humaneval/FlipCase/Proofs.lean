@@ -52,18 +52,18 @@ private theorem interc_len (l : List String) :
   | nil => simp
   | cons a rest ih => rw [interc_cons, String.length_append, ih]; simp
 
-private theorem swap_len_one (c : Char) : (PastaLean.pyStringSwapcase c.toString).length = 1 := by
-  simp only [pyStringSwapcase, String.length_ofList, List.length_map, String.length_toList,
-    Char.length_toString]
-
+/-- The text keeps its length when every character swaps case to exactly one character. That is not true of
+every character: Python's `swapcase` turns U+00DF into two, so `len(flip_case(s))` can exceed `len(s)`. -/
 @[taste_ingr]
-theorem flip_case_correct : ∀ (string : String), PastaLean.pyLen (flip_case string) = PastaLean.pyLen string := by
-  intro s
+theorem flip_case_correct : ∀ (string : String),
+    (∀ c ∈ string.toList, (PastaLean.pyStringSwapcase c.toString).length = 1) →
+      PastaLean.pyLen (flip_case string) = PastaLean.pyLen string := by
+  intro s h
   simp only [flip_case, pyStringJoin, pyMap, pyIter, PyIterable.toPyList,
     PyStringJoin.toJoinString, id_eq, pyLen, PyLen.pyLen]
   rw [interc_len]
   simp only [List.map_map, Function.comp_def, id_eq]
-  rw [List.map_congr_left (fun c _ => swap_len_one c)]
+  rw [List.map_congr_left h]
   simp [String.length_toList]
 
 def flip_case'rn := fun (string : String) ↦

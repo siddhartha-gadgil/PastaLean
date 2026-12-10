@@ -53,17 +53,21 @@ private theorem pySetFromList_len_le {α} [BEq α] (xs : List α) : (PastaLean.p
       · rw [if_neg h]; have := ih (acc ++ [y]); simp only [List.length_append, List.length_cons, List.length_nil] at this; omega
   have := gen xs []; simpa [PastaLean.pySetFromList] using this
 
+/-- The number of distinct characters is at most the length of the lowercased text. It is not bounded by the
+length of `string` itself: lowercasing can turn one character into several (U+0130 gives two), in Python as
+here. -/
 @[taste_ingr]
 theorem count_distinct_characters_correct :
     ∀ (string : String),
-      (0 : Int) ≤ count_distinct_characters string ∧ count_distinct_characters string ≤ PastaLean.pyLen string := by
+      (0 : Int) ≤ count_distinct_characters string ∧
+        count_distinct_characters string ≤ PastaLean.pyLen (PastaLean.pyStringLower string) := by
   intro string
   refine ⟨pyLen_list_nonneg _, ?_⟩
   simp only [count_distinct_characters, pyLen, PyLen.pyLen, pySet]
   have h1 := pySetFromList_len_le (pyIter (pyStringLower string))
-  have h2 : (pyIter (pyStringLower string)).length = string.length := by
-    simp only [pyIter, PyIterable.toPyList, List.length_map, String.length_toList, pyLower_length_invariant]
-  have : (pySetFromList (pyIter (pyStringLower string))).length ≤ string.length := by omega
+  have h2 : (pyIter (pyStringLower string)).length = (pyStringLower string).length := by
+    simp only [pyIter, PyIterable.toPyList, List.length_map, String.length_toList]
+  have : (pySetFromList (pyIter (pyStringLower string))).length ≤ (pyStringLower string).length := by omega
   exact_mod_cast this
 
 def count_distinct_characters'rn := fun (string : String) ↦
