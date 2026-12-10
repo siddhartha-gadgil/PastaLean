@@ -2464,9 +2464,9 @@ def _has_valued_return(fn):
 # Aliasing under value semantics
 # --------------------------------------------------------------------------------------------
 # The default translation gives every binding its own copy, so a write through one name is not seen
-# through another name for the same Python object. `check_value_semantics_aliasing` finds the programs
-# whose output that changes and rejects them rather than translate them wrongly; `--heap` is the
-# reference-semantics mode for such programs.
+# through another name for the same Python object, and `is` and `id()` have no object to compare.
+# `check_value_semantics_aliasing` finds the programs whose output that changes and rejects them rather
+# than translate them wrongly; `--heap` is the reference-semantics mode for the aliasing cases.
 
 
 class _AliasError(Exception):
@@ -2624,6 +2624,50 @@ def _alias_is_new(node):
         index = node.get("slice")
         return isinstance(index, dict) and index.get("node_type") == "Slice"
     return node_type in ("List", "ListComp", "Dict", "DictComp", "Set", "SetComp", "Call", "BinOp")
+
+
+def _alias_is_singleton(node):
+    """Whether an expression is the literal None, True or False, which `is` compares exactly."""
+    return (
+        isinstance(node, dict) and node.get("node_type") == "Constant"
+        and (node.get("value") is None or node.get("value") is True or node.get("value") is False)
+        and node.get("python_literal_kind") != "ellipsis"
+    )
+
+
+def _alias_is_type_call(node):
+    """Whether an expression is `type(...)`: type objects are unique, so `is` on them is `==`."""
+    func = node.get("func") if isinstance(node, dict) and node.get("node_type") == "Call" else None
+    return isinstance(func, dict) and func.get("node_type") == "Name" and func.get("id") == "type"
+
+
+def _alias_id_call(stmts):
+    """The first call of the builtin `id` in the program's statements, or None. A program that binds the
+    name `id` itself is left alone."""
+    first = None
+    for stmt in stmts:
+        if not isinstance(stmt, dict) or stmt.get("_library") or stmt.get("_foreign"):
+            continue
+        for node in _walk_json_nodes(stmt):
+            if not isinstance(node, dict):
+                continue
+            node_type = node.get("node_type")
+            if node_type == "Call":
+                func = node.get("func")
+                is_id = isinstance(func, dict) and func.get("node_type") == "Name" and func.get("id") == "id"
+                if is_id and first is None:
+                    first = node
+            elif node_type == "arg" and node.get("arg") == "id":
+                return None
+            elif node_type in ("FunctionDef", "AsyncFunctionDef", "ClassDef") and node.get("name") == "id":
+                return None
+            elif node_type in ("Assign", "AnnAssign", "AugAssign", "For") and "id" in _stmt_bound_names(node):
+                return None
+            elif node_type in ("Import", "ImportFrom"):
+                for alias in node.get("names") or []:
+                    if isinstance(alias, dict) and _imported_alias_name(alias) == "id":
+                        return None
+    return first
 
 
 def _alias_name_reads(node, out):
@@ -2829,11 +2873,13 @@ class _AliasScope:
         self.state = _AliasState()
         self.flavor = {}    # base -> "list", "dict", "set", "tuple", "obj", "scalar" or None
         self.esc = {}       # base -> the name through which code outside this scope sees the container
+        self.born = set()   # bases built here as new objects, so no two of them are one object
         self.cls = {}       # base -> its element-sharing class; one entry per base made
         self.copy_of = {}   # base -> the base it is a shallow copy of
         self.versions = {}  # name -> how often it was bound, so `grid[i]` and `grid[i - 1]` can be told apart
         self.jumps = []     # per enclosing loop: the states its `break` and `continue` statements leave in
         self.free = {}      # name from outside the scope -> its base
+        self.is_seen = {}   # id of an `is` comparison -> (node, the answers reached for it)
         self.depth = 0      # how deeply loops nest here
 
     # ---- locations
@@ -2844,6 +2890,8 @@ class _AliasScope:
         self.flavor[base] = flavor
         if esc is not None:
             self.esc[base] = esc
+        elif flavor in ("list", "dict", "set", "obj"):
+            self.born.add(base)
         return base
 
     def fresh(self, flavor):
@@ -3111,6 +3159,62 @@ class _AliasScope:
                 if chain:
                     self.write(chain[0], chain[1], f"{callee}(...)", line)
 
+    def identity(self, a, b):
+        """Whether the names `a` and `b` are certainly one object ("same") or certainly two ("distinct").
+        Only whole containers are compared: a slot such as `grid[0]` can be replaced between two reads."""
+        if a == b:
+            return "same"
+        env = self.state.env
+        left, right = env.get(a), env.get(b)
+        if left is None or right is None or left[1] or right[1]:
+            return None
+        if left == right:
+            return "same"
+        if {left[0], right[0]} <= self.born:
+            return "distinct"
+        return None
+
+    def compare_event(self, node, shadow):
+        """Note the answer to an `is` / `is not` between two names; `finish_is` settles it."""
+        if node.get("op") not in ("is", "isnot"):
+            return
+        left, right = node.get("left"), node.get("right")
+        if any(_alias_is_singleton(n) or _alias_is_type_call(n) for n in (left, right)):
+            return
+        verdict = None
+        if (
+            isinstance(left, dict) and left.get("node_type") == "Name"
+            and isinstance(right, dict) and right.get("node_type") == "Name"
+            and left.get("id") not in shadow and right.get("id") not in shadow
+        ):
+            verdict = self.identity(left["id"], right["id"])
+        self.is_seen.setdefault(id(node), (node, set()))[1].add(verdict)
+
+    def reject_lambda_is(self, lam):
+        """A lambda runs at some later point, when the names it compares may have moved, so an `is` in
+        its body cannot be answered."""
+        for node in _walk_json_nodes(lam):
+            if not (isinstance(node, dict) and node.get("node_type") == "Compare"):
+                continue
+            operands = (node.get("left"), node.get("right"))
+            if node.get("op") in ("is", "isnot") and not any(
+                _alias_is_singleton(n) or _alias_is_type_call(n) for n in operands
+            ):
+                self.is_seen.setdefault(id(node), (node, set()))[1].add(None)
+
+    def finish_is(self):
+        """Stamp each `is` comparison that has one answer wherever it is reached, and reject the others."""
+        for node, verdicts in self.is_seen.values():
+            if len(verdicts) == 1 and None not in verdicts:
+                node["_is_verdict"] = next(iter(verdicts))
+            else:
+                raise _AliasError(
+                    f"{_alias_head(node.get('_line'))}'is' compares object identity, which the default "
+                    "translation does not model, and these operands cannot be traced to one binding. "
+                    "Compare values with ==, test against None, True or False, or bind both names from "
+                    "one assignment in the same function."
+                )
+
     def scan(self, node, line, comp=False, shadow=frozenset()):
         """Visit the expressions in `node` in evaluation order. Calls inside a comprehension or a lambda
         run in another scope, so they write nothing here."""
@@ -3121,7 +3225,10 @@ class _AliasScope:
         if not isinstance(node, dict):
             return
         node_type = node.get("node_type")
-        if node_type in ("Lambda", "FunctionDef", "AsyncFunctionDef", "ClassDef"):
+        if node_type == "Lambda":
+            self.reject_lambda_is(node)
+            return
+        if node_type in ("FunctionDef", "AsyncFunctionDef", "ClassDef"):
             return
         if node_type in _ALIAS_COMPS:
             inner = set(shadow)
@@ -3135,6 +3242,8 @@ class _AliasScope:
             self.scan(value, line, comp, shadow)
         if node_type == "Call" and not comp:
             self.call_event(node, line)
+        elif node_type == "Compare":
+            self.compare_event(node, shadow)
         elif node_type == "NamedExpr" and not comp:
             self.unbind_targets(node.get("target"))
 
@@ -3142,6 +3251,7 @@ class _AliasScope:
 
     def run(self, stmts):
         self.block(stmts)
+        self.finish_is()
 
     def block(self, stmts):
         for stmt in stmts or []:
@@ -3394,7 +3504,11 @@ def check_value_semantics_aliasing(module_json, heap=False):
     name also holds (`b = a; b.append(1)`, `run = d["runs"][0]; run["x"] = 1`), or to an element that a
     shallow copy shares with its original (`work = xs[:]; work[0].append(1)`), is invisible through the
     other name. Reading the other name afterward is what fails. Two parameters of one call that are the
-    same name fail the same way. Under `heap` the references are real and none of this applies."""
+    same name fail the same way. Under `heap` the references are real and none of this applies.
+
+    Object identity has no value to compare either way. Each `is` between two names is answered from where
+    the names were bound (one assignment makes one object, two new containers make two) and stamped as
+    `_is_verdict`; an `is` that cannot be answered, and every call of the builtin `id`, is rejected."""
     if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
         return None
     body = module_json.get("body") or []
@@ -3417,6 +3531,13 @@ def check_value_semantics_aliasing(module_json, heap=False):
         for fn in _iter_function_defs(cls)
     }
     try:
+        id_call = _alias_id_call(body)
+        if id_call is not None:
+            raise _AliasError(
+                f"{_alias_head(id_call.get('_line'))}id() exposes object identity, which the default "
+                "translation does not model. Compare the values themselves, or key items by a value "
+                "they already carry."
+            )
         bound, declared = _alias_scope_names(body)
         _AliasScope(heap, class_names, module_names, _alias_captured(body), bound, declared).run(body)
         for fn in _iter_function_defs(module_json):
