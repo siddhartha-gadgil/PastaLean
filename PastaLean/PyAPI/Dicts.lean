@@ -1,5 +1,6 @@
 import PastaLean.Imports
 import PastaLean.PyAPI.CommonProtocols.Iterable
+import PastaLean.PyAPI.CommonProtocols.SetItem
 
 namespace PastaLean
 
@@ -37,16 +38,29 @@ def pyDictPop [BEq α] [Hashable α] (m : Std.HashMap α β) (key : α) (default
 def pyDictUpdate [BEq α] [Hashable α] (m : Std.HashMap α β) (updates : List (α × β)) : Std.HashMap α β :=
   updates.foldl (fun acc (k, v) => acc.insert k v) m
 
-/-- The map after `d.setdefault(key, default)`: inserts `default` only when `key` is absent. The
-value it returns (`d[key]` or `default`) is `pyGetD`, so codegen pairs this rest with that value. -/
-def pyDictSetdefaultRest [BEq α] [Hashable α] (m : Std.HashMap α β) (key : α) (default : β) : Std.HashMap α β :=
-  match m.get? key with
-  | some _ => m
-  | none => m.insert key default
+/-- Read-only key lookup, the primitive behind `d.get(key)` and `d.setdefault(key, default)`, over any
+dict-like container. The key and value types are `outParam`s of the container, as for `PySetItem`, so
+`pyGetD d k v` fixes `k` and `v` from `d` alone. `Std.HashMap` is covered here; `PyDict` and
+`PyDefaultDict` add their instances beside their definitions. -/
+class PyMapGet (δ : Type) (κ ν : outParam Type) where
+  get? : δ → κ → Option ν
 
-/-- Public runtime surface for Python `update()`. -/
-def pyUpdate [BEq α] [Hashable α] (m : Std.HashMap α β) (updates : List (α × β)) : Std.HashMap α β :=
-  pyDictUpdate m updates
+instance [BEq κ] [Hashable κ] : PyMapGet (Std.HashMap κ ν) κ ν where
+  get? m k := m.get? k
+
+/-- The dict after `d.setdefault(key, default)`: inserts `default` only when `key` is absent. The
+value it returns (`d[key]` or `default`) is `pyGetD`, so codegen pairs this rest with that value. Works
+on any dict-like container with a lookup and an item store (`Std.HashMap`, `PyDict`, `PyDefaultDict`). -/
+def pyDictSetdefaultRest {δ κ ν : Type} [PyMapGet δ κ ν] [PySetItem δ κ ν]
+    (m : δ) (key : κ) (default : ν) : δ :=
+  match PyMapGet.get? m key with
+  | some _ => m
+  | none => pySetItem m key default
+
+/-- Public runtime surface for Python `update()`: the pairs are stored in order, so a new key goes at
+the end of an insertion-ordered dict and an existing key keeps its position. -/
+def pyUpdate {δ κ ν : Type} [PySetItem δ κ ν] (m : δ) (updates : List (κ × ν)) : δ :=
+  updates.foldl (fun acc (k, v) => pySetItem acc k v) m
 
 
 /--
@@ -70,13 +84,15 @@ def pyDictGetD [BEq α] [Hashable α] (m : Std.HashMap α β) (key : α) (defaul
   | some value => value
   | none => default
 
-/-- Public runtime surface for Python `get(key)`. -/
-def pyGetOpt? [BEq α] [Hashable α] (m : Std.HashMap α β) (key : α) : Option β :=
-  pyDictGetOpt? m key
+/-- Public runtime surface for Python `get(key)`, over any dict-like container (`PyMapGet`). -/
+def pyGetOpt? {δ κ ν : Type} [PyMapGet δ κ ν] (m : δ) (key : κ) : Option ν :=
+  PyMapGet.get? m key
 
-/-- Public runtime surface for Python `get(key, default)`. -/
-def pyGetD [BEq α] [Hashable α] (m : Std.HashMap α β) (key : α) (default : β) : β :=
-  pyDictGetD m key default
+/-- Public runtime surface for Python `get(key, default)`, over any dict-like container (`PyMapGet`). -/
+def pyGetD {δ κ ν : Type} [PyMapGet δ κ ν] (m : δ) (key : κ) (default : ν) : ν :=
+  match PyMapGet.get? m key with
+  | some value => value
+  | none => default
 
 
 theorem pyDict_length_eq_items_length [BEq α] [EquivBEq α] [Hashable α] [LawfulHashable α](m : Std.HashMap α β) :

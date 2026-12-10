@@ -101,6 +101,11 @@ instance : PyGetItem (PyDefaultDict κ ν) κ ν where
 instance : PySetItem (PyDefaultDict κ ν) κ ν where
   setItem d k v := d.insert k v
 
+/-- `d.get(k)` / `d.get(k, default)` read the stored value only: unlike `d[k]`, a missing key yields
+`none` (or the caller's default), never `dflt`, as in Python. -/
+instance : PyMapGet (PyDefaultDict κ ν) κ ν where
+  get? d k := d.map.get? k
+
 instance : PyLen (PyDefaultDict κ ν) where
   pyLen d := d.map.size
 
