@@ -45,6 +45,18 @@ open PastaLean
 #guard_msgs in
 #eval pySum ([1, 2, 3, 4] : List Int) (10 : Int)
 
+/-- info: [1, 2, 3] -/
+#guard_msgs in
+#eval pySumFrom ([[1, 2], [3]] : List (List Int)) ([] : List Int)
+
+/-- info: 16 -/
+#guard_msgs in
+#eval pySumFrom ([1, 2, 3, 4] : List Int) (10 : Int)
+
+/-- info: 7 -/
+#guard_msgs in
+#eval pySumFrom ([true, false, true] : List Bool) (5 : Int)
+
 /-- info: 1 -/
 #guard_msgs in
 #eval pyMin ([3, 1, 4, 2])

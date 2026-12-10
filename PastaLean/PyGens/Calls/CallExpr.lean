@@ -854,6 +854,25 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
                 supported; pass a mapping or an iterable of pairs."
             if funcName == "dict" && argsArray.size > 1 then
               throwError "dict() expects at most one positional argument."
+            -- `sum(xs, start)`: `pySum`'s defaulted start still demands `OfNat γ 0`, which a list start
+            -- (`sum(rows, [])`) cannot satisfy, so an explicit start goes to `pySumFrom`. The start may
+            -- also be the keyword `start`. A bare `sum(xs)` falls through to the builtin mapping.
+            if funcName == "sum" then
+              for (kwName, _) in keyWordsMap.toList do
+                unless kwName == "start" do
+                  throwError s!"sum() got an unexpected keyword argument '{kwName}'"
+              if argsArray.size == 0 || argsArray.size > 2 then
+                throwError "sum() expects one or two arguments."
+              if argsArray.size == 2 && (keyWordsMap.get? "start").isSome then
+                throwError "sum() got both a positional and a keyword start value."
+              let startJson? : Option Json :=
+                if argsArray.size == 2 then some argsArray[1]! else keyWordsMap.get? "start"
+              if let some startJson := startJson? then
+                let startCode ← if argsArray.size == 2 then pure argsCodes[1]! else codeOf startJson
+                let sumArgs := #[argsArray[0]!, startJson]
+                let sumCodes ← derefBuiltinArgCodes sumArgs #[argsCodes[0]!, startCode]
+                return ← buildIOPureApplicationFromArgs sumArgs sumCodes fun r => do
+                  `($(mkIdent ``PastaLean.pySumFrom) $(r[0]!) $(r[1]!))
             -- Variadic builtins that fold a binary runtime function over their args (e.g. `zip`)
             -- are handled generically from the `variadicFoldBuiltin?` registry — one handler for
             -- all of them, so a new such builtin is a registry row, not a branch here.

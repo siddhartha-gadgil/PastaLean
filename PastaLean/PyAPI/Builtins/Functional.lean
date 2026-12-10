@@ -53,9 +53,17 @@ instance : PySummand Nat Nat   := ⟨id⟩
 instance : PySummand Rat Rat   := ⟨id⟩
 instance : PySummand Float Float := ⟨id⟩
 noncomputable instance : PySummand Real Real := ⟨id⟩
+/-- Lists sum by concatenation, so `sum(rows, [])` flattens `rows`. -/
+instance {α : Type} : PySummand (List α) (List α) := ⟨id⟩
 
 def pySum {α β γ : Type} [inst : PyIterable α β] [PySummand β γ] [OfNat γ 0]
     [PyHAdd γ γ γ] (xs : α) (start : γ := 0) : γ :=
+  (pyIter xs).foldl (fun acc x => acc +ₚ PySummand.toSummand x) start
+
+/-- `sum(xs, start)` with an explicit start value. Unlike `pySum`, no `OfNat γ 0` is demanded, so a
+non-numeric start (`sum(rows, [])` concatenating lists) elaborates. -/
+def pySumFrom {α β γ : Type} [inst : PyIterable α β] [PySummand β γ] [PyHAdd γ γ γ]
+    (xs : α) (start : γ) : γ :=
   (pyIter xs).foldl (fun acc x => acc +ₚ PySummand.toSummand x) start
 
 
