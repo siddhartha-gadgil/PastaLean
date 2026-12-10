@@ -92,12 +92,12 @@ def mangleContainerCtor (s : String) : String :=
 
 /-- If `t` is a mutable container, the heap CELL type (what its `Ref` points to) rendered as a Lean
 type string; else `none`. Element types are heap-typed, so objects/inner-containers become `Ref`s.
-`list[int]` → "List Int"; `list[Point]` → "List (Ref Point)"; `dict[str,int]` → "Std.HashMap String Int". -/
+`list[int]` → "List Int"; `list[Point]` → "List (Ref Point)"; `dict[str,int]` → "PastaLean.PyDict String Int". -/
 partial def containerCellType? (t : TypeInfer.PyType) : PygenM (Option String) := do
   match t with
   | .list e | .set e => return some ("List " ++ parenIfSpaced (← renderHeapType (← heapElemTypeSyntax e)))
   | .dict k v =>
-      return some ("Std.HashMap " ++ parenIfSpaced (← renderHeapType (← heapTypeSyntax k))
+      return some ("PastaLean.PyDict " ++ parenIfSpaced (← renderHeapType (← heapTypeSyntax k))
                      ++ " " ++ parenIfSpaced (← renderHeapType (← heapElemTypeSyntax v)))
   | .opt inner => containerCellType? inner
   | _ => return none

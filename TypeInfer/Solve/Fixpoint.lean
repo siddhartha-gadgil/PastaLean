@@ -360,7 +360,7 @@ partial def collectDictKV (sigs : Sigs) (env : Env) (json : Json) : Array (Strin
 
 /-- Refine a dict's key/value from `d.pop`/`.get`/`.setdefault` calls (see `collectDictKV`). Only
 touches names ALREADY dict-typed — a bare `dict` param seeds as `dict[⊥,⊥]`, so a `counts.pop(k, -1)`
-fills its key/value in and it materialises as a concrete `Std.HashMap`, not a stuck metavariable. -/
+fills its key/value in and it materialises as a concrete `PyDict`, not a stuck metavariable. -/
 def learnFromDictMethods (sigs : Sigs) (env : Env) (json : Json) : Env :=
   (collectDictKV sigs env json).foldl (fun e (cname, kt, vt) =>
     match e.get? cname |>.getD .unknown with

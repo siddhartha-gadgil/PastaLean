@@ -406,14 +406,15 @@ def dictSyntax : (kind : SyntaxNodeKind) → Json →
   | `term, json => do
     let .ok entries := json.getObjValAs? (Array Json) "entries" | throwError
       s!"Dict node does not have an 'entries' field or it is not a JSON array: {json}"
-    let ofListIdent := mkIdent ``Std.HashMap.ofList
+    let ofListIdent := mkIdent ``PastaLean.PyDict.ofList
     -- `{**d1, 'k': v, **d2}`: each entry contributes a `List (κ × ν)` chunk — a singleton for a
-    -- `key: value` pair, the merged dict's `.toList` for a `**spread`. Concatenating in source
-    -- order and feeding `ofList` gives Python's "later wins" (ofList keeps the last dup key).
+    -- `key: value` pair, the merged dict's `.toPairs` for a `**spread`. Concatenating in source
+    -- order and feeding `ofList` gives Python's rule for a repeated key: the first occurrence fixes
+    -- the position and the last value wins (`ofList` inserts the pairs one by one).
     if entries.any (·.getObjVal? "spread" |>.toOption.isSome) then
       let chunks ← entries.mapM fun entryJson => do
         match entryJson.getObjVal? "spread" with
-        | .ok spreadJson => `($(mkIdent ``Std.HashMap.toList) $(← getCode spreadJson `term))
+        | .ok spreadJson => `($(mkIdent ``PastaLean.PyDict.toPairs) $(← getCode spreadJson `term))
         | _ =>
           let .ok keyJson := entryJson.getObjValAs? Json "key" | throwError
             s!"Dict entry is missing a 'key' field: {entryJson}"
@@ -677,7 +678,7 @@ def compareApplyTerm (op : String) (leftJson : Json) (leftCode rightCode : TSynt
       | "le" => if prop then `($l <= $r) else `(decide ($l <= $r))
       | _    => if prop then `($l >= $r) else `(decide ($l >= $r))
   -- `x in c` is `pyContains c x` for EVERY container: the `PyContains` instance resolves by the
-  -- container's type — `String` does substring (`"AB" in s`, `c in "AEIOU"`), `List`/`PySet`/`HashMap`
+  -- container's type — `String` does substring (`"AB" in s`, `c in "AEIOU"`), `List`/`PySet`/`PyDict`
   -- do membership. This is type-driven, so it needs no fragile "is the container a set?" guess (which
   -- mis-fired for `"0" in set(s)` when the set-var registry didn't reach across statements).
   | "in" => `($(mkIdent ``pyContains) $rightCode $leftCode)

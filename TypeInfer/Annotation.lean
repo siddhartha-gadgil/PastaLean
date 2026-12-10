@@ -31,7 +31,7 @@ private def baseTypes : List (String × PyType) :=
   -- the element is the dynamic top (`.any`→`PyAny`), NOT `.unknown` (⊥) — ⊥ is right for an inferable
   -- *value* (an RHS literal can fill it) but a *parameter* has no RHS, so ⊥ leaves `List ?m` stuck.
   -- A boxed list is indexed/iterated by a concrete `Int`, which the `List PyAny` instances handle.
-  -- NOTE `dict`/`tuple` stay `.unknown`: a boxed `Std.HashMap PyAny PyAny` cannot be keyed by a
+  -- NOTE `dict`/`tuple` stay `.unknown`: a boxed `PyDict PyAny PyAny` cannot be keyed by a
   -- concrete `Int` (`PyDictKeyPop`'s `outParam` key resolves to `PyAny`, and an `Int` key pins it to
   -- `ℤ` with no coercion) — a bare `dict` param needs key/value back-inference from usage instead.
   [ ("int", .int), ("bool", .bool), ("str", .str), ("float", .float),
@@ -50,7 +50,7 @@ private def containerOf (name : String) (args : List PyType) : Option PyType :=
   | "set", [e] | "frozenset", [e] => some (.set (unkToAny e))
   | "dict", [k, v] => some (.dict k v)
   -- A `defaultdict`/`Counter` behaves as a dict for inference; only its EMITTED Lean type
-  -- differs (`PyDefaultDict`, not `Std.HashMap`), which the codegen annotation reader handles.
+  -- differs (`PyDefaultDict`, not `PyDict`), which the codegen annotation reader handles.
   | "defaultdict", [k, v] => some (.dict k v)
   | "tuple", es => some (.tuple es)
   | "Optional", [e] => some (.opt e)

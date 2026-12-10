@@ -68,7 +68,7 @@ def stampedTypeSyntax? (node : Json) : PygenM (Option (TSyntax `term)) := do
   match jsonFieldOption node "_ty" with
   | some ann =>
       -- `defaultdict[k, v]` is backed by `PyDefaultDict`; `PyType` models it as a plain dict, so
-      -- round-tripping it through the emitter would wrongly yield `Std.HashMap`.
+      -- round-tripping it through the emitter would wrongly yield `PyDict`.
       match defaultDictAnnParts? ann with
       | some (k, v) =>
           match ← pyTypeSyntax? (TypeInfer.ofAnnotation k), ← pyTypeSyntax? (TypeInfer.ofAnnotation v) with

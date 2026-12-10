@@ -77,7 +77,7 @@ def pyDefaultDictInt : PyDefaultDict κ Int := PyDefaultDict.empty 0
 def pyCounterEmpty : PyDefaultDict κ Int := PyDefaultDict.empty 0
 
 /-- `collections.defaultdict(dict)` — each missing key defaults to an empty mapping. -/
-def pyDefaultDictDict [BEq α] [Hashable α] : PyDefaultDict κ (Std.HashMap α ν) :=
+def pyDefaultDictDict [BEq α] [Hashable α] : PyDefaultDict κ (PyDict α ν) :=
   PyDefaultDict.empty ∅
 
 /-- `collections.defaultdict(Counter)` — each missing key defaults to an empty counter. -/
@@ -127,7 +127,7 @@ instance : PyKeys (PyDefaultDict κ ν) κ where
 instance : PyAnys (PyDefaultDict κ ν) ν where
   pyAnys d := d.toPairs.map Prod.snd
 
--- `sorted(d)` sorts a dict's KEYS (matching `Std.HashMap`), so a `defaultdict`/`Counter` iterated as
+-- `sorted(d)` sorts a dict's KEYS (matching `PyDict`), so a `defaultdict`/`Counter` iterated as
 -- `for x in sorted(d)` resolves.
 instance [Ord κ] : PySort (PyDefaultDict κ ν) κ where
   pySort d := d.order.mergeSort pyOrdLe

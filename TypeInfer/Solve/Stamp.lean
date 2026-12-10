@@ -33,7 +33,7 @@ partial def stampTarget (env : Env) (target : Json) (allowDict : Bool := true) :
             target.setObjVal! "_ty" (Json.mkObj [("node_type", .str "Name"), ("id", .str "PyAny")])
         | some t =>
             -- A dict from a `defaultdict`/`Counter` call is backed by `PyDefaultDict`, not the
-            -- `Std.HashMap` a plain `dict[_, _]` annotation emits, so it is stamped as
+            -- `PyDict` a plain `dict[_, _]` annotation emits, so it is stamped as
             -- `defaultdict[k, v]` — which the codegen annotation reader maps to the library type.
             let ann? := match t, allowDict with
               | .dict k v, false => defaultDictAnnotation? k v
@@ -167,7 +167,7 @@ def stampParams (env : Env) (fn : Json) : Json :=
                   -- An IMPRECISE bare container annotation (`dict`/`list`/`set` whose element(s) are
                   -- still `.unknown`) is refined by USAGE: prefer the env-inferred type when it fills
                   -- the unknown in, via a `_ty` override — `counts: dict` used as `counts.pop(k, -1)`
-                  -- becomes `Std.HashMap Int Int`, not a stuck bare `dict` → `HashMap ?m ?m`.
+                  -- becomes `PyDict Int Int`, not a stuck bare `dict` → `PyDict ?m ?m`.
                   let refined? : Option PyType :=
                     match (getField arg "annotation").map ofAnnotation, env.get? name with
                     | some (.dict ak av), some (.dict ek ev) =>
@@ -225,7 +225,7 @@ def stampParams (env : Env) (fn : Json) : Json :=
                            | none => boxIfStuck ())
                       arg.setObjVal! "_bench_ty" (Json.mkObj [("node_type", Json.str "Name"), ("id", Json.str "Callable")])
                   -- A dict with a KNOWN key but a dynamic value (`dict[str, Any]`, inferred from
-                  -- `for k in list(p.keys()): k.islower()`) is a genuine `Std.HashMap K PyAny` — stamp
+                  -- `for k in list(p.keys()): k.islower()`) is a genuine `PyDict K PyAny` — stamp
                   -- it even though `.any` makes `isKnown` false (which would otherwise drop it).
                   | some (.dict k v) =>
                       if k.isKnown then
@@ -661,7 +661,7 @@ partial def markOptAttrs (sigs : Sigs) (env : Env) (noneTested : Std.HashSet Str
         | _ => json
       -- `root1 == root2` between two user-class (node) values, OR `cnt1 != cnt2` between two dicts
       -- (`Counter`/`defaultdict`/`dict`): mark `_class_cmp` so codegen compares through `BEq` (`==`)
-      -- even in the exact twin — neither nodes nor `Std.HashMap` have a `DecidableEq` for propositional `=`.
+      -- even in the exact twin — neither nodes nor `PyDict` have a `DecidableEq` for propositional `=`.
       else if nodeTypeOf json == some "Compare" then
         let isBEqOnly := fun (side : String) => match (getField json side).map (typeOfExpr sigs env) with
           | some (.cls _) | some (.opt (.cls _)) | some (.dict _ _) => true
@@ -1507,9 +1507,9 @@ partial def stampUnpackShape (target : Json) (ty : PyType) : Json :=
   else target
 
 /-- Is `name` assigned from a `Counter(...)`/`defaultdict(...)` call anywhere in `json` (bare or
-module-qualified)? Such a var is backed by `PyDefaultDict`, not the `Std.HashMap` a plain `.dict`
+module-qualified)? Such a var is backed by `PyDefaultDict`, not the `PyDict` a plain `.dict`
 annotation emits, so its hoisted binder must use the defaultdict annotation — otherwise the
-`pyCounter` reassignment clashes with the `Std.HashMap` declaration. Skips nested defs. -/
+`pyCounter` reassignment clashes with the `PyDict` declaration. Skips nested defs. -/
 partial def assignedFromDefaultDict (name : String) (json : Json) : Bool :=
   if nodeTypeOf json == some "FunctionDef" then false
   else
@@ -1544,7 +1544,7 @@ partial def stampHoistTypes (env : Env) (namesKey typesKey : String) (s : Json) 
         match env.get? nm with
         | some t =>
             if t.needsAscription then
-              -- A dict var fed by `Counter`/`defaultdict` is `PyDefaultDict`-backed, not `Std.HashMap`.
+              -- A dict var fed by `Counter`/`defaultdict` is `PyDefaultDict`-backed, not `PyDict`.
               let ann? := match t with
                 | .dict k v => if assignedFromDefaultDict nm s then defaultDictAnnotation? k v else toAnnotation? t
                 | _ => toAnnotation? t
