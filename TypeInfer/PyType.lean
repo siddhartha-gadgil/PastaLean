@@ -139,12 +139,12 @@ decreasing_by
 
 /-- Does a tuple or list type have a dynamic (`any`) part, which values flowing into it must box? Sets,
 dict values and `Optional` payloads count too; an `Optional[Any]` is just `Any` (see `join`), and a dict
-KEY of `Any` is not boxed. -/
+with an `Any` KEY is not boxed (a `dict[Any, Any]` is read as written). -/
 def boxesAny : PyType → Bool
   | .any => true
   | .list e | .set e => boxesAny e
   | .opt e => e != .any && boxesAny e
-  | .dict _ v => boxesAny v
+  | .dict k v => k != .any && boxesAny v
   | .tuple es => es.attach.any fun ⟨e, _⟩ => boxesAny e
   | _ => false
 termination_by t => sizeOf t

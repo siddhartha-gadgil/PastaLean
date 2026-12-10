@@ -90,7 +90,7 @@ def paramSeed (fn : Json) : Env := Id.run do
           -- an explicit `x: Any` is a dynamic value (`PyAny`), not "no information"
           let t := match ofAnnotation ann (anyDynamic := true) with
             | .cls c => if nameIsNoneTested name body then .opt (.cls c) else .cls c
-            | other => other
+            | other => liftBareDicts other
           env := env.insert name t
       | none => pure ()
   return env

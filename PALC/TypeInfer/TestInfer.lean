@@ -179,6 +179,33 @@ private def boxEnv : Env := envOf [("p", .dict .str .any), ("m", .dict .str (.di
 #guard ((markBoxDefault {} boxEnv (call (attr (name "p") "get") [const (.str "k"), const .null])).getObjValAs? Bool "_box_default").toOption == some true
 #guard ((markBoxDefault {} boxEnv (call (attr (name "m") "get") [const (.str "k"), const .null])).getObjValAs? Bool "_box_default").toOption != some true
 
+/-! ### A bare `dict` element of a list or set parameter is `dict[Any, Any]` -/
+
+private def listOfBare : Json := subscript (name "List") (name "dict")
+
+-- The annotation itself still reads as unknown; only a parameter lifts it.
+#guard ofAnnotation listOfBare == PyType.list (.dict .unknown .unknown)
+#guard liftBareDicts (ofAnnotation listOfBare) == PyType.list (.dict .any .any)
+#guard liftBareDicts (PyType.set (.dict .unknown .unknown)) == PyType.set (.dict .any .any)
+#guard liftBareDicts (PyType.list (.list (.dict .unknown .unknown))) == PyType.list (.list (.dict .any .any))
+-- An `Optional` parameter, a bare `dict` parameter and a typed dict element keep their reading.
+#guard liftBareDicts (PyType.opt (.list (.dict .unknown .unknown))) == PyType.opt (.list (.dict .unknown .unknown))
+#guard liftBareDicts (ofAnnotation (name "dict")) == PyType.dict .unknown .unknown
+#guard liftBareDicts (PyType.list (.dict .str .int)) == PyType.list (.dict .str .int)
+#guard liftBareDicts (PyType.dict .str (.dict .unknown .unknown)) == PyType.dict .str (.dict .unknown .unknown)
+-- A dict with an `Any` key is read as written by a return or a local.
+#guard (PyType.dict .any .any).boxesAny == false
+
+private def bareEnv : Env := envOf [("e", .dict .any .any), ("k", .str)]
+private def compareOf (op : String) (left right : Json) : Json :=
+  Json.mkObj [("node_type", .str "Compare"), ("op", .str op), ("left", left), ("right", right)]
+
+-- The key of such a dict is boxed on every read, store and membership test.
+#guard sliceFlag (markBoxIndex {} bareEnv (subscript (name "e") (name "k"))) "_box_index"
+#guard ((markBoxNeedle {} bareEnv (compareOf "in" (name "k") (name "e"))).getObjValAs? Bool "_box_needle").toOption == some true
+#guard ((markBoxNeedle {} bareEnv (compareOf "notin" (name "k") (name "e"))).getObjValAs? Bool "_box_needle").toOption == some true
+#guard ((markBoxNeedle {} boxEnv (compareOf "in" (name "k") (name "m"))).getObjValAs? Bool "_box_needle").toOption != some true
+
 /-! ### `_unbox` — a concrete annotation on a read of a boxed value -/
 
 private def declAssign (target value ann : Json) : Json :=

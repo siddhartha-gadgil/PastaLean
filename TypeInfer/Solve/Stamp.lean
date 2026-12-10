@@ -471,11 +471,20 @@ partial def boxedContainer (sigs : Sigs) (env : Env) (e : Json) : Bool :=
     (getField e "value").any fun c => boxedContainer sigs env c || anyValuedContainer sigs env c
   else typeOfExpr sigs env e == .any
 
+/-- A bare `dict` element of a container parameter is `dict[Any, Any]`, a `Std.HashMap PyAny PyAny`: its index is
+boxed too. -/
+def anyKeyedContainer (sigs : Sigs) (env : Env) (c : Json) : Bool :=
+  match typeOfExpr sigs env c with
+  | .dict .any .any => true
+  | _ => false
+
 /-- `x[k]` on a dynamic (`PyAny`) container: mark the index `_box_index` so codegen boxes it (the
 container's `PyGetItem`/`PySetItem` index is the `outParam` `PyAny`). A typed container of dynamic values
-(`dict[k, Any]`, `list[Any]`) keeps its own index, but a value stored into it is boxed: `_box_value`. -/
+(`dict[k, Any]`, `list[Any]`) keeps its own index, but a value stored into it is boxed: `_box_value`. A
+`dict[Any, Any]` boxes its index too. -/
 def markBoxIndex (sigs : Sigs) (env : Env) (json : Json) : Json :=
   let boxIndex := (getField json "value").any (boxedContainer sigs env)
+    || (getField json "value").any (anyKeyedContainer sigs env)
   let boxValue := (getField json "value").any (anyValuedContainer sigs env)
   if boxIndex || boxValue then
     match getField json "slice" with
@@ -499,6 +508,14 @@ def markBoxDefault (sigs : Sigs) (env : Env) (json : Json) : Json :=
         | _ => json
       else json
   | none => json
+
+/-- `x in d` on a `dict[Any, Any]`: mark the compare `_box_needle` so codegen boxes `x`, since the container's
+`PyContains` element is the `outParam` `PyAny`. -/
+def markBoxNeedle (sigs : Sigs) (env : Env) (json : Json) : Json :=
+  match (json.getObjValAs? String "op").toOption, (getField json "right").map (typeOfExpr sigs env) with
+  | some "in", some (.dict .any .any) | some "notin", some (.dict .any .any) =>
+      json.setObjVal! "_box_needle" (Json.bool true)
+  | _, _ => json
 
 /-- `x: T = <a read of a boxed value>` with a concrete declared `T` (`tags: List[str] = p["tags"]`,
 `v: Optional[str] = p.get("name")`): nothing converts out of `PyAny`, so mark the value `_unbox` and
@@ -694,7 +711,7 @@ partial def markBoxIndices (sigs : Sigs) (env : Env) (json : Json) : Json :=
       else if nodeTypeOf json == some "Call" then markBoxDefault sigs env (markReceiverClass sigs env json)
       else if nodeTypeOf json == some "UnaryOp" then markEffectfulUnary sigs env json
       else if nodeTypeOf json == some "BoolOp" then markOrElse sigs env json
-      else if nodeTypeOf json == some "Compare" then markEffectfulCompare sigs env json else json
+      else if nodeTypeOf json == some "Compare" then markEffectfulCompare sigs env (markBoxNeedle sigs env json) else json
     let json := if nodeTypeOf json == some "Assign" then markUnbox sigs env json else json
     match json with
     | .arr xs => Json.arr (xs.map (markBoxIndices sigs env))
@@ -721,7 +738,7 @@ partial def markOptAttrs (sigs : Sigs) (env : Env) (noneTested : Std.HashSet Str
           | some (.cls _) | some (.opt (.cls _)) | some (.dict _ _) => true
           | _ => false
         let json := if isBEqOnly "left" || isBEqOnly "right" then json.setObjVal! "_class_cmp" (Json.bool true) else json
-        markEffectfulCompare sigs env json
+        markEffectfulCompare sigs env (markBoxNeedle sigs env json)
       -- `X if c else None` (or `None if c else X`) whose value branch is ALREADY `Option`-typed
       -- (`l1 = l1.next if l1 else None`, `.next` an `Option` field): mark `_branch_opt` so codegen
       -- does not re-wrap it in `some`, which would nest to `Option (Option _)`.

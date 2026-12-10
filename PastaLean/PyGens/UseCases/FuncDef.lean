@@ -26,8 +26,17 @@ open Std.Do  -- the `⦃⌜…⌝⦄ … ⦃⇓ … => …⦄` Hoare-triple nota
   Feature-specific statement lowering lives in the smaller files under `PyGens/`.
 -/
 
-/-- Map a simple Python annotation JSON node to a Lean type term when we know a direct runtime type. -/
-partial def functionArgTypeSyntax? (annotationJson : Json) : PygenM (Option (TSyntax `term)) := do
+/-- Does this `list[…]`/`set[…]` annotation read, for a parameter, as a container of `dict[Any, Any]`? Decided by
+`TypeInfer.liftBareDicts`, so the type emitted for the parameter is the type TypeInfer assumes for it. -/
+def hasBareDictElem (annotationJson : Json) : Bool :=
+  match TypeInfer.liftBareDicts (TypeInfer.ofAnnotation annotationJson) with
+  | .list (.dict .any .any) | .set (.dict .any .any) => true
+  | _ => false
+
+/-- Map a simple Python annotation JSON node to a Lean type term when we know a direct runtime type.
+`bareDict` (a parameter) reads a bare `dict` element of a list or set as `dict[Any, Any]`. -/
+partial def functionArgTypeSyntax? (annotationJson : Json) (bareDict : Bool := false) :
+    PygenM (Option (TSyntax `term)) := do
   let .ok nodeType := annotationJson.getObjValAs? String "node_type" | throwError
     s!"Function argument annotation is missing a 'node_type' field: {annotationJson}"
   match nodeType with
@@ -74,11 +83,16 @@ partial def functionArgTypeSyntax? (annotationJson : Json) : PygenM (Option (TSy
           -- An explicit `List[Any]`/`Set[Any]` element has no runtime type of its own → `PyAny` (a
           -- boxed `List PyAny`), matching the bare-`list` param. Without this the whole ascription is
           -- dropped and the param stays a stuck metavariable.
-          let elemTy? : Option (TSyntax `term) ← match ← functionArgTypeSyntax? sliceJson with
+          let elemTy? : Option (TSyntax `term) ← match ← functionArgTypeSyntax? sliceJson bareDict with
             | some e => pure (some e)
             | none =>
-                if [some "Any", some "object"].contains (sliceJson.getObjValAs? String "id").toOption
-                then pure (some (← `($(mkIdent ``PastaLean.PyAny)))) else pure none
+                let elemId := (sliceJson.getObjValAs? String "id").toOption
+                if [some "Any", some "object"].contains elemId
+                then pure (some (← `($(mkIdent ``PastaLean.PyAny))))
+                -- A bare `dict` element of a parameter is `dict[Any, Any]`.
+                else if bareDict && hasBareDictElem annotationJson
+                then pure (some (← `(Std.HashMap $(mkIdent ``PastaLean.PyAny) $(mkIdent ``PastaLean.PyAny))))
+                else pure none
           match elemTy? with
           -- The runnable (`approx`) twin backs an `array_ok`-marked `list` with `Array` for O(1)
           -- append/index (Perceus in-place reuse); the provable twin, sets, and un-marked lists stay
@@ -164,13 +178,14 @@ def functionArgInfos (json : Json) (heapRefTypes : Bool := false) :
       continue
     -- A container/object parameter (`--heap`, free-function path): passed by reference, so its type is
     -- its HEAP type (`Ref (List Int)` / `Ref C`). `.unknown` (object/Any) stays untyped (Lean infers);
-    -- scalars fall through to the value logic below.
+    -- scalars fall through to the value logic below. A bare `dict` element of a list or set is read as
+    -- `dict[Any, Any]`, as TypeInfer reads a parameter.
     if heapRefTypes && (← getHeapMode) then
       let annJson? : Option Json :=
         match jsonFieldOption arg "annotation" with
         | some a => if a.isNull then jsonFieldOption arg "_ty" else some a
         | none => jsonFieldOption arg "_ty"
-      match annJson?.map TypeInfer.ofAnnotation with
+      match annJson?.map (fun a => TypeInfer.liftBareDicts (TypeInfer.ofAnnotation a)) with
       | some pty =>
           match pty with
           | .list _ | .set _ | .dict _ _ | .cls _ =>
@@ -195,7 +210,7 @@ def functionArgInfos (json : Json) (heapRefTypes : Bool := false) :
             -- An explicit `Any`/`object` that inference did not refine (no `_ty`) is dynamic: `PyAny`.
             if [some "Any", some "object"].contains (annotationJson.getObjValAs? String "id").toOption then
               pure (some (mkIdent ``PastaLean.PyAny))
-            else functionArgTypeSyntax? annotationJson
+            else functionArgTypeSyntax? annotationJson (bareDict := true)
         -- No annotation and no `_ty`: a bare `ℝ` if real, else untyped.
         | none => if isRealParam then pure (some (← `(Real))) else pure none
     argInfos := argInfos.push (mkIdent argName.toName, ty?)

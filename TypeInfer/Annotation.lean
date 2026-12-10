@@ -135,6 +135,18 @@ partial def ofAnnotation (json : Json) (anyDynamic : Bool := false) : PyType :=
         | none => .unknown
   | _ => .unknown
 
+/-- A bare `dict` is `dict[Any, Any]` where nothing can refine it. -/
+private def bareDictToAny (e : PyType) : PyType :=
+  if e == .dict .unknown .unknown then .dict .any .any else e
+
+/-- A list or set PARAMETER's type with its bare `dict` elements read as `dict[Any, Any]` (`xs: List[dict]`): a
+parameter has no value to fill them from, and no usage refines them inside a container. A bare `dict` parameter
+itself, a dict value, an `Optional`, a local and a return keep reading as unknown. -/
+partial def liftBareDicts : PyType → PyType
+  | .list e => .list (bareDictToAny (liftBareDicts e))
+  | .set e => .set (bareDictToAny (liftBareDicts e))
+  | t => t
+
 private def nameAnn (id : String) : Json :=
   Json.mkObj [("node_type", .str "Name"), ("id", .str id)]
 

@@ -308,6 +308,7 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
       let rightCode ← inlineEffectfulTerm rightJson
       if let some t ← raisingCompareTerm? json leftCode rightCode then return ← `((← $t:term))
       compareApplyTerm op leftJson leftCode rightCode (rightJson := some rightJson)
+        (boxNeedle := json.getObjValAs? Bool "_box_needle" == .ok true)
   | "BoolOp" => do
       let .ok op := json.getObjValAs? String "op" | throwError s!"BoolOp node missing 'op': {json}"
       let .ok valuesJson := json.getObjValAs? Json "values" | throwError s!"BoolOp node missing 'values': {json}"

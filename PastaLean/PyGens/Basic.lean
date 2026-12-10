@@ -618,7 +618,8 @@ membership lowering: a string literal on the left of `in`/`not in` means substri
 (`pyStrContainsSubstr`) — unless the container is a set — otherwise membership uses `pyContains`,
 whose `outParam` element type pins the element from the container. -/
 def compareApplyTerm (op : String) (leftJson : Json) (leftCode rightCode : TSyntax `term)
-    (rightJson : Option Json := none) (classCmp : Bool := false) : PygenM (TSyntax `term) := do
+    (rightJson : Option Json := none) (classCmp : Bool := false) (boxNeedle : Bool := false) :
+    PygenM (TSyntax `term) := do
   -- Set comparisons are order-independent (subset / set-equality), unlike the list-backed `==`/`≤`
   -- the same `List` value would otherwise select. Fires when either operand is statically a set.
   if (← jsonIsSetExpr leftJson) || (← (rightJson.mapM jsonIsSetExpr).map (·.getD false)) then
@@ -685,8 +686,13 @@ def compareApplyTerm (op : String) (leftJson : Json) (leftCode rightCode : TSynt
   -- container's type — `String` does substring (`"AB" in s`, `c in "AEIOU"`), `List`/`PySet`/`HashMap`
   -- do membership. This is type-driven, so it needs no fragile "is the container a set?" guess (which
   -- mis-fired for `"0" in set(s)` when the set-var registry didn't reach across statements).
-  | "in" => `($(mkIdent ``pyContains) $rightCode $leftCode)
-  | "notin" => `(! ($(mkIdent ``pyContains) $rightCode $leftCode))
+  -- A dict with a dynamic key (`boxNeedle`) takes a boxed needle: the element is `PyContains`'s `outParam`.
+  | "in" => do
+      let needle ← if boxNeedle then `(($leftCode : PastaLean.PyAny)) else pure leftCode
+      `($(mkIdent ``pyContains) $rightCode $needle)
+  | "notin" => do
+      let needle ← if boxNeedle then `(($leftCode : PastaLean.PyAny)) else pure leftCode
+      `(! ($(mkIdent ``pyContains) $rightCode $needle))
   | _ => throwError s!"Unsupported comparison operator: {op}"
 
 @[pygen "BinOp"]
@@ -925,6 +931,7 @@ def compareSyntax : (kind : SyntaxNodeKind) → Json →
     let classCmp := json.getObjValAs? Bool "_class_cmp" == .ok true
     if let some t ← raisingCompareTerm? json leftCode rightCode then return t
     compareApplyTerm op leftJson leftCode rightCode (rightJson := some rightJson) (classCmp := classCmp)
+      (boxNeedle := json.getObjValAs? Bool "_box_needle" == .ok true)
   | _, _ => throwError s!"Unsupported syntax category for Compare node"
 
 /-- Does a `Name`-call to `name` appear anywhere in `json`? (Local mirror of `containsCallTo`, kept
