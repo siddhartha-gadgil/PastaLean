@@ -1525,7 +1525,10 @@ def assignHeadSyntax : (kind : SyntaxNodeKind) → Json →
         let .ok rest := json.getObjValAs? (List Json) "rest" | throwError
           s!"Assign node does not have a 'rest' field or it is not a JSON value: {json}"
         let splitRest ← splitList rest
-        let tailCode ← withoutCheck do
+        -- This pure path emits plain `let`s and records nothing in the variable set, so the rest of the
+        -- body is lowered with the names this statement binds in scope as locals.
+        let boundNames := (targetBoundNames target).map String.toName
+        let tailCode ← withParamNames boundNames <| withoutCheck do
           getCode splitRest `term
         match ← tupleTargetElts? target with
         | some elts => do

@@ -123,6 +123,7 @@ class ASTToJsonLeanVisitorBase:
         self._next_unsup_id = 0         # for naming top-level placeholder defs
         self._hoisted_classes = []      # nested classes lifted to module level with dotted names
         self.shadowed_builtins = set()  # names a top-level user `def`/`class` defines; they shadow same-named builtins
+        self._local_scopes = []         # per enclosing function or lambda: the names it binds itself
 
     def _is_foreign_module(self, module_name):
         """A module is foreign if it is neither a supported library, a type-only module, nor a
@@ -610,6 +611,39 @@ class ASTToJsonLeanVisitorBase:
             "node_type": "Name",
             "id": node.id
         }
+
+    @staticmethod
+    def _scope_bound_names(fn):
+        """The names a function or lambda binds itself: its parameters, and every assignment, loop, `with`,
+        `except`, import, `def` and `class` target in its body outside nested scopes. A name declared
+        `global` or `nonlocal` there is not bound here."""
+        a = fn.args
+        names = {x.arg for x in (*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg) if x is not None}
+        declared = set()
+        stack = list(fn.body) if isinstance(fn.body, list) else [fn.body]
+        while stack:
+            n = stack.pop()
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+                names.add(n.id)
+            elif isinstance(n, ast.ExceptHandler) and n.name:
+                names.add(n.name)
+            elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                names.update((alias.asname or alias.name).split(".")[0] for alias in n.names)
+            elif isinstance(n, (ast.Global, ast.Nonlocal)):
+                declared.update(n.names)
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(n.name)
+                continue
+            elif isinstance(n, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                # their parameters and loop variables are scoped to the expression, not to this function
+                continue
+            stack.extend(ast.iter_child_nodes(n))
+        return names - declared
+
+    def _is_user_bound(self, name):
+        """Does a top-level `def`/`class`, or an enclosing function's parameter or local, bind `name`?"""
+        return name in self.shadowed_builtins or any(name in scope for scope in self._local_scopes)
+
     def visit_Call(self, node):
         """Translates ast.Call (e.g., function calls) to a JSON IR node."""
         func_json = self.visit(node.func)
@@ -629,7 +663,7 @@ class ASTToJsonLeanVisitorBase:
         if (
             func_json.get("node_type") == "Name"
             and func_json.get("id") == "range"
-            and func_json.get("id") not in self.shadowed_builtins
+            and not self._is_user_bound(func_json.get("id"))
         ):
             return {
                 "node_type": "Range",
@@ -643,7 +677,7 @@ class ASTToJsonLeanVisitorBase:
         if (
             func_json.get("node_type") == "Name"
             and func_json.get("id") in {"min", "max"}
-            and func_json.get("id") not in self.shadowed_builtins
+            and not self._is_user_bound(func_json.get("id"))
             and len(args_json) >= 2
             and not keywords_json
         ):
@@ -653,7 +687,7 @@ class ASTToJsonLeanVisitorBase:
         if (
             func_json.get("node_type") == "Name"
             and func_json.get("id") == "set"
-            and func_json.get("id") not in self.shadowed_builtins
+            and not self._is_user_bound(func_json.get("id"))
             and not args_json
             and not keywords_json
         ):
@@ -663,7 +697,7 @@ class ASTToJsonLeanVisitorBase:
         if (
             func_json.get("node_type") == "Name"
             and func_json.get("id") in {"list", "tuple"}
-            and func_json.get("id") not in self.shadowed_builtins
+            and not self._is_user_bound(func_json.get("id"))
             and not args_json
             and not keywords_json
         ):
@@ -672,7 +706,7 @@ class ASTToJsonLeanVisitorBase:
         if (
             func_json.get("node_type") == "Name"
             and func_json.get("id") == "dict"
-            and func_json.get("id") not in self.shadowed_builtins
+            and not self._is_user_bound(func_json.get("id"))
             and not args_json
             and not keywords_json
         ):
@@ -930,12 +964,16 @@ class ASTToJsonLeanVisitorBase:
                 + " is unsupported: a write back to a module global (rebind, `g[i] = v`, or "
                 "`g.append(...)`) is not threaded through call sites. Read-only `global` is fine."
             )
-        body_json = self.visit_body_statements(
-            node.body,
-            body_start_line=getattr(node, "lineno", 1) + 1,
-            body_end_line=getattr(node, "end_lineno", len(self.source_lines)),
-            allow_docstring=True,
-        )
+        self._local_scopes.append(self._scope_bound_names(node))
+        try:
+            body_json = self.visit_body_statements(
+                node.body,
+                body_start_line=getattr(node, "lineno", 1) + 1,
+                body_end_line=getattr(node, "end_lineno", len(self.source_lines)),
+                allow_docstring=True,
+            )
+        finally:
+            self._local_scopes.pop()
         return {
             "node_type": "FunctionDef",
             "name": node.name,
@@ -1259,10 +1297,16 @@ class ASTToJsonLeanVisitorBase:
 
     def visit_Lambda(self, node):
         """Translates ast.Lambda to a JSON IR node."""
+        args_json = self.visit(node.args)
+        self._local_scopes.append(self._scope_bound_names(node))
+        try:
+            body_json = self.visit(node.body)
+        finally:
+            self._local_scopes.pop()
         return {
             "node_type": "Lambda",
-            "args": self.visit(node.args),
-            "body": self.visit(node.body)
+            "args": args_json,
+            "body": body_json
         }
     
     def visit_arguments(self, node):

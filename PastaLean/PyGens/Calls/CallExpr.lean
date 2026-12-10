@@ -504,7 +504,14 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
     let mut allArgJsons : Array Json := #[]
     let mut funcIdent : TSyntax `term ← `("")
 
-    match ← lowerSpecialCallTerm? funcJson argsArray argsCodes keyWordsMap with
+    -- Python resolution first: a callee the user bound (a parameter or local, or a function or class of
+    -- the program) is never a builtin, whatever its name, so no lowering keyed on the name claims it.
+    let userBound? ← userBoundCallee? json funcJson
+
+    let special? ← match userBound? with
+      | none => lowerSpecialCallTerm? funcJson argsArray argsCodes keyWordsMap
+      | some _ => pure none
+    match special? with
     | some lowered => return lowered
     | none => pure ()
 
@@ -649,7 +656,16 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
              && funcJson.getObjValAs? String "node_type" == .ok "Name" then
             let argCodes ← argsArray.mapM (fun a => getCode a `term)
             return ← `((← $(mkIdent memoWorker):term $argCodes*))
-        match funcJson.getObjValAs? String "node_type", funcJson.getObjValAs? String "id" with
+        -- A callee the user bound is dispatched by its binding: its node type is replaced by a marker that
+        -- only the first arm names, so none of the arms keyed on a builtin's name below can claim it.
+        let calleeKind : Except String String :=
+          if userBound?.isSome then .error "user-bound" else funcJson.getObjValAs? String "node_type"
+        match calleeKind, funcJson.getObjValAs? String "id" with
+        | .error "user-bound", _ =>
+            match userBound? with
+            | some (userFn, true) => funcIdent := (mkIdent (← applyRename userFn.toName) : TSyntax `term)
+            | some (userFn, false) => funcIdent ← userCallIdent userFn
+            | none => pure ()
         | .ok "Name", .ok "print" => do
             let supportedKeywords := ["sep", "end"]
             for (kwName, _) in keyWordsMap.toList do
@@ -898,7 +914,9 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
                         || (← constructorClassOfName? nm).isSome
           let isUserFn := (← userNamesRef.get).contains nm
           let isBuiltin := (← builtinMappedName? nm).isSome
-          if !isCtor && !isUserFn && !isBuiltin then allArgs := allArgs.push (← `(()))
+          -- A parameter or local of any name holds the callable, so it takes the `()` whatever else the name means.
+          let isLocal ← pyNameIsLocal nm
+          if !isCtor && (isLocal || (!isUserFn && !isBuiltin)) then allArgs := allArgs.push (← `(()))
       -- `expr()` where `expr` is itself a call (`make_counter()()`, `build(a,b)()`) applies the
       -- 0-arg closure `expr` returned — that closure is a `fun () ↦ …` thunk, so pass it `Unit`.
       | .ok "Call", _ => allArgs := allArgs.push (← `(()))
@@ -906,7 +924,7 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
 
     -- A `key=` callback routes to the member's declared keyed shim variant (`Behaviour.keyedVariant`),
     -- whose `key` parameter the named arg then binds — no member name is hardcoded here.
-    if (keyWordsMap.get? "key").isSome then
+    if (keyWordsMap.get? "key").isSome && userBound?.isNone then
       let member := (funcJson.getObjValAs? String "library_member").toOption.getD
         ((funcJson.getObjValAs? String "id").toOption.getD "")
       if let some (rv, newArgs) ← bisectRangeKeyed? member argsArray allArgs then
@@ -960,7 +978,14 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
     let mut allArgJsons : Array Json := #[]
     let mut funcIdent : TSyntax `term ← `("")
 
-    match ← lowerSpecialCallDoElem? funcJson argsArray argsCodes keyWordsMap with
+    -- Python resolution first: a callee the user bound (a parameter or local, or a function or class of
+    -- the program) is never a builtin, whatever its name, so no lowering keyed on the name claims it.
+    let userBound? ← userBoundCallee? json funcJson
+
+    let special? ← match userBound? with
+      | none => lowerSpecialCallDoElem? funcJson argsArray argsCodes keyWordsMap
+      | some _ => pure none
+    match special? with
     | some lowered => return lowered
     | none => pure ()
 
@@ -1165,7 +1190,16 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
                 return ← if basicJsonUsesMonadicEffect json then `(doElem| let _ ← $t:term)
                   else `(doElem| let _ := $t)
       else
-        match funcJson.getObjValAs? String "node_type", funcJson.getObjValAs? String "id" with
+        -- A callee the user bound is dispatched by its binding: its node type is replaced by a marker that
+        -- only the first arm names, so none of the arms keyed on a builtin's name below can claim it.
+        let calleeKind : Except String String :=
+          if userBound?.isSome then .error "user-bound" else funcJson.getObjValAs? String "node_type"
+        match calleeKind, funcJson.getObjValAs? String "id" with
+        | .error "user-bound", _ =>
+            match userBound? with
+            | some (userFn, true) => funcIdent := (mkIdent (← applyRename userFn.toName) : TSyntax `term)
+            | some (userFn, false) => funcIdent ← userCallIdent userFn
+            | none => pure ()
         | .ok "Name", .ok "print" => do
             let supportedKeywords := ["sep", "end"]
             for (kwName, _) in keyWordsMap.toList do
@@ -1332,7 +1366,9 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
                         || (← constructorClassOfName? nm).isSome
           let isUserFn := (← userNamesRef.get).contains nm
           let isBuiltin := (← builtinMappedName? nm).isSome
-          if !isCtor && !isUserFn && !isBuiltin then allArgs := allArgs.push (← `(()))
+          -- A parameter or local of any name holds the callable, so it takes the `()` whatever else the name means.
+          let isLocal ← pyNameIsLocal nm
+          if !isCtor && (isLocal || (!isUserFn && !isBuiltin)) then allArgs := allArgs.push (← `(()))
       -- `expr()` where `expr` is itself a call (`make_counter()()`, `build(a,b)()`) applies the
       -- 0-arg closure `expr` returned — that closure is a `fun () ↦ …` thunk, so pass it `Unit`.
       | .ok "Call", _ => allArgs := allArgs.push (← `(()))
@@ -1340,7 +1376,7 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
 
     -- A `key=` callback routes to the member's declared keyed shim variant (`Behaviour.keyedVariant`),
     -- whose `key` parameter the named arg then binds — no member name is hardcoded here.
-    if (keyWordsMap.get? "key").isSome then
+    if (keyWordsMap.get? "key").isSome && userBound?.isNone then
       let member := (funcJson.getObjValAs? String "library_member").toOption.getD
         ((funcJson.getObjValAs? String "id").toOption.getD "")
       if let some (rv, newArgs) ← bisectRangeKeyed? member argsArray allArgs then

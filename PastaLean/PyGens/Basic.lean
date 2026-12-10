@@ -197,6 +197,21 @@ def builtinMappedName? (name : String) : PygenM (Option Lean.Name) := do
   else
     return pythonBuiltinMap? name <|> registered
 
+/-- The callee's name when the user's own binding must receive a call, so no builtin lowering may claim
+it: `(name, true)` for a parameter or a local bound so far, `(name, false)` for a user function or class
+name. `none` for a callee that is not a plain name, a class constructor (a registered class, a stamped
+`_class_ctor`, or `cls` in a class body), the function being memoized, or a name the user did not bind. -/
+def userBoundCallee? (callJson funcJson : Json) : PygenM (Option (String × Bool)) := do
+  unless funcJson.getObjValAs? String "node_type" == .ok "Name" do return none
+  let .ok nm := funcJson.getObjValAs? String "id" | return none
+  if (← getMemoizeSelf).any (·.1 == nm) then return none
+  if (callJson.getObjValAs? String "_class_ctor").toOption.isSome then return none
+  if ← isRegisteredClass nm then return none
+  if nm == "cls" && (← getCurrentClass).isSome then return none
+  if ← pyNameIsLocal nm then return some (nm, true)
+  if (← userNamesRef.get).contains nm then return some (nm, false)
+  return none
+
 /-- The literal of a non-finite `float('inf')` / `float('-inf')` / `float('nan')` call. -/
 def nonFiniteFloatLiteral? (funcJson : Json) (argsArray : Array Json) : Option String := do
   guard (funcJson.getObjValAs? String "node_type" == .ok "Name")
