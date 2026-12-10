@@ -2,6 +2,7 @@ import PastaLean.PyAPI.Dicts
 import PastaLean.PyAPI.CommonProtocols.Length
 import PastaLean.PyAPI.CommonProtocols.Mapping
 import PastaLean.PyAPI.CommonProtocols.Pop
+import PastaLean.PyAPI.PyAny
 
 open PastaLean
 
@@ -81,3 +82,11 @@ private def itemStrings (m : Std.HashMap String Int) : List String :=
 /-- info: some 99 -/
 #guard_msgs in
 #eval (pyDictSetdefaultRest (Std.HashMap.ofList [("apple", 10)] : Std.HashMap String Int) "pear" 99).get? "pear"
+
+-- A stored `None` and an absent key both read as `None` through `get`, as in Python.
+#guard pyIsNone (pyGetOpt? (Std.HashMap.ofList [("a", (Option.none : Option String)), ("b", some "x")]) "a")
+#guard !pyIsNone (pyGetOpt? (Std.HashMap.ofList [("a", (Option.none : Option String)), ("b", some "x")]) "b")
+#guard pyIsNone (pyGetOpt? (Std.HashMap.ofList [("a", (Option.none : Option String)), ("b", some "x")]) "zz")
+#guard pyIsNone (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "k")
+#guard !pyIsNone (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "m")
+#guard pyIsNone (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "zz")

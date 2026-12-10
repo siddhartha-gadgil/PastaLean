@@ -1,0 +1,4 @@
+0 {"name": "n0", "count": 0, "tags": ["t", "0"], "a": {"b": 1}, "note": null}
+1 {"name": "n1", "count": 1, "tags": ["t", "1"], "a": {"b": 2}, "note": null}
+2 {"name": "n2", "count": 2, "tags": ["t", "2"], "a": {"b": 3}, "note": null}
+3 {"name": "n3", "count": 3, "tags": ["t", "3"], "a": {"b": 4}, "note": null}

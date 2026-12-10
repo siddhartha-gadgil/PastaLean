@@ -53,6 +53,9 @@ private def envOf (kvs : List (String × PyType)) : Env :=
 #guard typeOfExpr {} (envOf [("d", .dict .str .int)]) (call (attr (name "d") "get") [const (.str "k")]) == PyType.opt .int
 #guard typeOfExpr {} (envOf [("d", .dict .str .int)]) (call (attr (name "d") "get") [const (.str "k"), const (.num 0)]) == PyType.int
 #guard typeOfExpr {} (envOf [("d", .dict .str .int)]) (call (attr (name "d") "items") []) == .list (.tuple [.str, .int])
+-- A stored `None` reads the same as an absent key, so `get` on an `Optional`- or `Any`-valued dict does not nest.
+#guard typeOfExpr {} (envOf [("d", .dict .str (.opt .str))]) (call (attr (name "d") "get") [const (.str "k")]) == PyType.opt .str
+#guard typeOfExpr {} (envOf [("d", .dict .str .any)]) (call (attr (name "d") "get") [const (.str "k")]) == PyType.any
 
 /-! ### `applyStmt` — how a statement updates the environment -/
 
@@ -134,3 +137,18 @@ private def exprS (v : Json) : Json := Json.mkObj [("node_type", .str "Expr"), (
   let c2 := funcDefP "c2" [] [exprS (call (name "sink") [const (.str "s")])]
   let (_, params) := collectSigs (module [sink, c1, c2])
   (params.get? "sink").getD #[] == #[PyType.any]
+
+/-! ### Annotations — an `Any` dict value is the dynamic top, as an `Any` list element is -/
+
+private def tupleOf (elts : List Json) : Json :=
+  Json.mkObj [("node_type", .str "Tuple"), ("elts", Json.arr elts.toArray)]
+private def dictAnn (k v : Json) : Json := subscript (name "Dict") (tupleOf [k, v])
+
+#guard ofAnnotation (dictAnn (name "str") (name "Any")) == PyType.dict .str .any
+#guard ofAnnotation (subscript (name "List") (dictAnn (name "str") (name "Any"))) == PyType.list (.dict .str .any)
+#guard ofAnnotation (dictAnn (name "str") (name "int")) == PyType.dict .str .int
+#guard (PyType.dict .str .any).boxesAny == true
+#guard (PyType.opt (.dict .str .any)).boxesAny == true
+#guard (PyType.dict .str .int).boxesAny == false
+-- Only a value written `Any` becomes the dynamic top; a value type the reader does not know stays unknown.
+#guard ofAnnotation (dictAnn (name "str") (subscript (name "Deque") (name "int"))) == PyType.dict .str .unknown
