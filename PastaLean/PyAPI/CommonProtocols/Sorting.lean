@@ -39,6 +39,21 @@ instance instPyOrdProd [Ord α] [Ord β] : Ord (α × β) where
 def pyOrdLe [Ord α] (a b : α) : Bool :=
   compare a b != Ordering.gt
 
+/-- Python orders tuples lexicographically, while Mathlib's order on `α × β` is component-wise. These
+higher-priority instances make `<`, `<=`, `>` and `>=` on tuples agree with `instPyOrdProd`, and so with
+`sorted`/`min`/`max`. -/
+instance (priority := high) instPyProdLT [Ord α] [Ord β] : LT (α × β) where
+  lt p q := compare p q = Ordering.lt
+
+instance (priority := high) instPyProdLE [Ord α] [Ord β] : LE (α × β) where
+  le p q := compare p q ≠ Ordering.gt
+
+instance (priority := high) instPyProdDecidableLT [Ord α] [Ord β] (p q : α × β) : Decidable (p < q) :=
+  inferInstanceAs (Decidable (compare p q = Ordering.lt))
+
+instance (priority := high) instPyProdDecidableLE [Ord α] [Ord β] (p q : α × β) : Decidable (p ≤ q) :=
+  inferInstanceAs (Decidable (compare p q ≠ Ordering.gt))
+
 /--
 Python `sorted(iterable, key=…, reverse=…)` / `list.sort(key=…, reverse=…)`.
 
