@@ -1,12 +1,13 @@
 /-
 GENERATED — do not edit. Regenerate with:
 
-    pastalean library Libraries/heapq
+    pastalean library Libraries/heapq --specs-out Libraries/heapq/ConvertedSpec.lean --specs-import Libraries.heapq.proofs.Contracts --specs-binder '[PastaLean.Generic.LawfulPyOrd αₚ]' --proofs Libraries/heapq/proofs/specs
 
-Source: `Libraries/heapq/cpython/heapq_core.py`
+Source: `Libraries/heapq/cpython/heapq_core.contracts.py`
 -/
 
 import PastaLean.PyAPI
+import Libraries.passta.PasstaDef
 import Std.Tactic.Do
 
 open PastaLean
@@ -15,17 +16,50 @@ open scoped PastaLean.Generic
 
 set_option linter.all false
 
-set_option maxHeartbeats 200000
+set_option maxHeartbeats 800000
 
 namespace Libraries.heapq.Converted
-variable {αₚ : Type} [Ord αₚ] [Inhabited αₚ] [PastaLean.Generic.PyOrd αₚ]
+variable {αₚ : Type} [Ord αₚ] [Inhabited αₚ] [DecidableEq αₚ] [PastaLean.Generic.PyOrd αₚ] [PastaLean.Generic.PyLe αₚ]
 
 
--- CPython's heap algorithm, copied verbatim from `heapq.py` beside this file (lines 132-314):
--- https://github.com/python/cpython/blob/v3.12.3/Lib/heapq.py
+-- CONTRACTS COPY of `heapq_core.py` beside this file. The twelve CPython functions below are that
+-- file unchanged; what is added is `from contracts import *`, the predicates, the `Requires`/
+-- `Ensures` lines, and `heapsort` (the driver from the `heapq` module docstring, as a loop rather
+-- than a comprehension, since the comprehension mutates the list it is iterating over). Nothing
+-- else may be edited here -- the Lean is generated from this, and only proof BODIES are hand-written.
 --
--- Not a byte is changed. Only `merge`, `nsmallest`, `nlargest` and the doctest `__main__` are
--- absent -- they are generator/iterator plumbing, which PastaLean cannot translate.
+-- `comparable` is not bookkeeping. `PyAny`'s order is PARTIAL -- `PyAny.cmp` is `none` on mismatched
+-- tags, which is Python raising `TypeError` on `1 < "a"` -- so without it `heapify` is FALSE:
+-- `[1, "a"]` sifts to `["a", 1]`, and `"a" <= 1` does not hold. The pushed item is INSIDE the
+-- requirement for the same reason: `heappush([1], "a")` leaves `[1, "a"]`, which is not a heap.
+def is_heap := fun (h : List αₚ) ↦
+  PastaLean.pyAll
+    ((PastaLean.pyRange (PastaLean.pyLen h) (1 : Int)).map fun (i : Int) =>
+      decide (h⦋PastaLean.pyFloorDiv (i -ₚ (1 : Int)) (2 : Int)⦌ ≤ h⦋i⦌))
+
+attribute [simp, taste_ingr] is_heap
+
+def comparable := fun (h : List αₚ) ↦
+  PastaLean.pyAll
+    ((PastaLean.pyRange (PastaLean.pyLen h)).map fun (i : Int) =>
+      PastaLean.pyAll
+        ((PastaLean.pyRange (PastaLean.pyLen h)).map fun (j : Int) => decide (h⦋i⦌ ≤ h⦋j⦌) || decide (h⦋j⦌ ≤ h⦋i⦌)))
+
+attribute [simp, taste_ingr] comparable
+
+def perm := fun (a : List αₚ) ↦ fun (b : List αₚ) ↦
+  if PastaLean.pyTruthy (PastaLean.pyLen a == PastaLean.pyLen b) then
+    PastaLean.pyAll ((PastaLean.pyIter a).map fun x => PastaLean.pyCount a x == PastaLean.pyCount b x)
+  else PastaLean.pyLen a == PastaLean.pyLen b
+
+attribute [simp, taste_ingr] perm
+
+def is_sorted := fun (h : List αₚ) ↦
+  PastaLean.pyAll
+    ((PastaLean.pyRange (PastaLean.pyLen h -ₚ (1 : Int))).map fun (i : Int) => decide (h⦋i⦌ ≤ h⦋i +ₚ (1 : Int)⦌))
+
+attribute [simp, taste_ingr] is_sorted
+
 def _siftdown := fun (heap : List αₚ) ↦ fun (startpos : Int) ↦ fun (pos : Int) ↦
   Id.run
     (do
@@ -48,17 +82,11 @@ def _siftdown := fun (heap : List αₚ) ↦ fun (startpos : Int) ↦ fun (pos :
 attribute [simp, taste_ingr] _siftdown
 
 def heappush := fun (heap : List αₚ) ↦ fun item ↦
-  Id.run
-    (do
-      let mut heap := heap
-      /-
-      Push item onto heap, maintaining the heap invariant.
-      -/
-      heap := PastaLean.pyAppend heap item
-      heap := _siftdown heap (0 : Int) (PastaLean.pyLen heap -ₚ (1 : Int))
-      return heap)
-
-attribute [simp, taste_ingr] heappush
+  (do
+    let mut heap := heap
+    heap := PastaLean.pyAppend heap item
+    heap := _siftdown heap (0 : Int) (PastaLean.pyLen heap -ₚ (1 : Int))
+    return heap : Id _)
 
 def _siftup := fun (heap : List αₚ) ↦ fun (pos : Int) ↦
   Id.run
@@ -88,86 +116,48 @@ def _siftup := fun (heap : List αₚ) ↦ fun (pos : Int) ↦
 attribute [simp, taste_ingr] _siftup
 
 def heappop := fun (heap : List αₚ) ↦
-  Id.run
-    (do
-      let mut heap := heap
-      /-
-      Pop the smallest item off the heap, maintaining the heap invariant.
-      -/
-      let mut lastelt := PastaLean.pyPopValue heap
-      heap := PastaLean.pyPopRest heap
-      if h_1 : PastaLean.pyTruthy heap then 
-        let mut returnitem := heap⦋(0 : Int)⦌
-        heap := PastaLean.pySetItem heap (0 : Int) lastelt
-        heap := _siftup heap (0 : Int)
-        let p'_ret_1 := (returnitem, heap)
-        return p'_ret_1
-      let p'_ret_1 := (lastelt, heap)
-      return p'_ret_1)
-
-attribute [simp, taste_ingr] heappop
-
-def heapreplace := fun (heap : List αₚ) ↦ fun item ↦
-  Id.run
-    (do
-      let mut heap := heap
-      /-
-      Pop and return the current smallest value, and add the new item.
-      
-          This is more efficient than heappop() followed by heappush(), and can be
-          more appropriate when using a fixed-size heap.  Note that the value
-          returned may be larger than item!  That constrains reasonable uses of
-          this routine unless written as part of a conditional replacement:
-      
-              if item > heap[0]:
-                  item = heapreplace(heap, item)
-          
-      -/
+  (do
+    let mut heap := heap
+    let mut lastelt := PastaLean.pyPopValue heap
+    heap := PastaLean.pyPopRest heap
+    if h_1 : PastaLean.pyTruthy heap then 
       let mut returnitem := heap⦋(0 : Int)⦌
-      heap := PastaLean.pySetItem heap (0 : Int) item
+      heap := PastaLean.pySetItem heap (0 : Int) lastelt
       heap := _siftup heap (0 : Int)
       let p'_ret_1 := (returnitem, heap)
-      return p'_ret_1)
+      return p'_ret_1
+    let p'_ret_1 := (lastelt, heap)
+    return p'_ret_1 : Id _)
 
-attribute [simp, taste_ingr] heapreplace
+def heapreplace := fun (heap : List αₚ) ↦ fun item ↦
+  (do
+    let mut heap := heap
+    let mut returnitem := heap⦋(0 : Int)⦌
+    heap := PastaLean.pySetItem heap (0 : Int) item
+    heap := _siftup heap (0 : Int)
+    let p'_ret_1 := (returnitem, heap)
+    return p'_ret_1 : Id _)
 
 def heappushpop := fun (heap : List αₚ) ↦ fun item ↦
-  Id.run
-    (do
-      let mut heap := heap
-      let mut item := item
-      /-
-      Fast version of a heappush followed by a heappop.
-      -/
-      if h_1 : PastaLean.pyTruthy heap = true ∧ heap⦋(0 : Int)⦌ < item then 
-        let p'_unpack_value_1 := (heap⦋(0 : Int)⦌, item)
-        let p'_unpack_pair_1 := p'_unpack_value_1
-        item := Prod.fst p'_unpack_pair_1
-        heap := PastaLean.pySetItem heap (0 : Int) (Prod.snd p'_unpack_pair_1)
-        heap := _siftup heap (0 : Int)
-      let p'_ret_1 := (item, heap)
-      return p'_ret_1)
-
-attribute [simp, taste_ingr] heappushpop
+  (do
+    let mut heap := heap
+    let mut item := item
+    if h_1 : PastaLean.pyTruthy heap = true ∧ heap⦋(0 : Int)⦌ < item then 
+      let p'_unpack_value_1 := (heap⦋(0 : Int)⦌, item)
+      let p'_unpack_pair_1 := p'_unpack_value_1
+      item := Prod.fst p'_unpack_pair_1
+      heap := PastaLean.pySetItem heap (0 : Int) (Prod.snd p'_unpack_pair_1)
+      heap := _siftup heap (0 : Int)
+    let p'_ret_1 := (item, heap)
+    return p'_ret_1 : Id _)
 
 def heapify := fun (x : List αₚ) ↦
-  Id.run
-    (do
-      let mut x := x
-      /-
-      Transform list into a heap, in-place, in O(len(x)) time.
-      -/
-      let mut n : Int := PastaLean.pyLen x
-      -- Transform bottom-up.  The largest index there's any point to looking at
-      -- is the largest with a child index in-range, so must have 2*i + 1 < n,
-      -- or i < (n-1)/2.  If n is even = 2*j, this is (2*j-1)/2 = j-1/2 so
-      -- j-1 is the largest, which is n//2 - 1.  If n is odd = 2*j+1, this is
-      -- (2*j+1-1)/2 = j so j-1 is the largest, and that's again n//2-1.
-      for i in (PastaLean.pyIter (PastaLean.pyReversed (PastaLean.pyRange (PastaLean.pyFloorDiv n (2 : Int))))) do
-        x := _siftup x i
-      return x)
-
-attribute [simp, taste_ingr] heapify
+  (do
+    let mut x := x
+    let mut n : Int := PastaLean.pyLen x
+    for i in (PastaLean.pyIter (PastaLean.pyReversed (PastaLean.pyRange (PastaLean.pyFloorDiv n (2 : Int))))) do
+      x := _siftup x i
+    return x : Id _)
 
 def _siftdown_max := fun (heap : List αₚ) ↦ fun (startpos : Int) ↦ fun (pos : Int) ↦
   Id.run
@@ -313,7 +303,34 @@ attribute [simp, taste_ingr] _heapify_max
 -- 8627, and 8632 (this should be compared to the sum of heapify() and
 -- heappop() compares):  list.sort() is (unsurprisingly!) more efficient
 -- for sorting.
+def heapsort := fun (x : List αₚ) ↦
+  (do
+    let mut h := PastaLean.pyList x
+    h := PastaLean.runPure (heapify h)
+    let mut out := []
+    for i in (PastaLean.pyRange (PastaLean.pyLen x)) do
+      let _ :=
+        Libraries.passta.pyPassInvariant
+          (if PastaLean.pyTruthy (is_heap h) then
+            if PastaLean.pyTruthy (comparable h) then
+              if PastaLean.pyTruthy (is_sorted out) then
+                if PastaLean.pyTruthy (perm (out +ₚ h) x) then
+                  if PastaLean.pyTruthy (PastaLean.pyLen out == i) then
+                    PastaLean.pyAll
+                      ((PastaLean.pyRange (PastaLean.pyLen out)).map fun (a : Int) =>
+                        PastaLean.pyAll
+                          ((PastaLean.pyRange (PastaLean.pyLen h)).map fun (b : Int) => decide (out⦋a⦌ ≤ h⦋b⦌)))
+                  else PastaLean.pyLen out == i
+                else perm (out +ₚ h) x
+              else is_sorted out
+            else comparable h
+          else is_heap h)
+      let p'_unpack_value_1 := PastaLean.runPure (heappop h)
+      let p'_unpack_pair_1 := p'_unpack_value_1
+      h := Prod.snd p'_unpack_pair_1
+      let mut v := Prod.fst p'_unpack_pair_1
+      out := PastaLean.pyAppend out v
+    return out : Id _)
 
 
 end Libraries.heapq.Converted
-

@@ -165,16 +165,18 @@ namespace Libraries.heapq
 open Libraries
 
 /-- Type-only view of `heapq` members — the mutation/keyed-variant codegen names stay in
-`heapq/Mapping.lean` (`heapqBehaviour?`); this is what inference reads. `heapify` teaches nothing. -/
+`heapq/Mapping.lean` (`heapqBehaviour?`); this is what inference reads. `heapify` teaches nothing.
+`merge`/`nsmallest`/`nlargest` are deliberately absent: `heapqBehaviour?` dispatches no such member,
+so a type here would promise a translation that does not exist (`TODO.md`). -/
 def heapqTypeBehaviour? (member : String) : Option Behaviour :=
   open Behaviour in
   match member with
-  | "heappush"    => some (push 0 1)
-  | "heappop"     => some (elementOf 0)
-  | "heapreplace" => some (elementOf 0)
-  | "heappushpop" => some { elementOf 0 with teaches? := (push 0 1).teaches? }
-  | "nlargest"    => some (listOf 1)
-  | "nsmallest"   => some (listOf 1)
+  | "heappush"         => some (push 0 1)
+  | "heappop"          => some (elementOf 0)
+  | "heapreplace"      => some (elementOf 0)
+  | "heappushpop"      => some { elementOf 0 with teaches? := (push 0 1).teaches? }
+  | "_heappop_max"     => some (elementOf 0)
+  | "_heapreplace_max" => some (elementOf 0)
   | _ => none
 
 end Libraries.heapq

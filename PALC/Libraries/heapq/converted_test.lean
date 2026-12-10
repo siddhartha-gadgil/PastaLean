@@ -1,4 +1,4 @@
-import Libraries.heapq.TheoremsHeapq
+import Libraries.heapq.ConvertedSpec
 
 /-!
 Runtime checks on the converted CPython `heapq`. Every expected value was produced by running
@@ -27,10 +27,6 @@ private def ints : List PyAny := [.int 9, .int 8, .int 7, .int 6, .int 5,
 #guard (Converted.heappushpop (Converted.heapify ints) (.int 100)).1 == PyAny.int 0
 #guard (Converted.heapreplace (Converted.heapify ints) (.int 100)).1 == PyAny.int 0
 
--- Draining a heap sorts it.
-#guard drain 10 (Converted.heapify ints) ==
-  [.int 0, .int 1, .int 2, .int 3, .int 4, .int 5, .int 6, .int 7, .int 8, .int 9]
-
 /-! The same converted code on strings. -/
 
 private def strs : List PyAny := [.str "pear", .str "apple", .str "fig", .str "date", .str "cherry"]
@@ -44,9 +40,6 @@ private def strs : List PyAny := [.str "pear", .str "apple", .str "fig", .str "d
 
 #guard Converted.heappush (Converted.heapify strs) (.str "banana") ==
   [.str "apple", .str "cherry", .str "banana", .str "date", .str "pear", .str "fig"]
-
-#guard drain 5 (Converted.heapify strs) ==
-  [.str "apple", .str "cherry", .str "date", .str "fig", .str "pear"]
 
 /-! And on floats. -/
 

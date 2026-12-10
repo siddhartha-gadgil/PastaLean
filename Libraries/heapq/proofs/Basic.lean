@@ -25,7 +25,7 @@ open PastaLean Std.Do
 theorem le_iff (a b : PyAny) : a ≤ b ↔ PyAny.ble a b = true := Iff.rfl
 theorem lt_iff (a b : PyAny) : a < b ↔ PyAny.blt a b = true := Iff.rfl
 
-theorem ble_trans {a b c : PyAny} (hab : a ≤ b) (hbc : b ≤ c) : a ≤ c := by
+theorem pyAny_ble_trans {a b c : PyAny} (hab : a ≤ b) (hbc : b ≤ c) : a ≤ c := by
   rw [le_iff] at *
   pyany_cases a b c <;>
     simp_all [PyAny.ble, PyAny.cmp, PyAny.asNum, PyAny.toRat] <;>
@@ -50,55 +50,58 @@ theorem cmp_swap (a b : PyAny) : PyAny.cmp b a = (PyAny.cmp a b).map Ordering.sw
     congr 1 <;>
     exact Std.OrientedCmp.eq_swap ..
 
-/-- `a` and `b` compare at all. Python raises `TypeError` on `1 < "a"`, and `PyAny.cmp` is `none`
-there, which makes `a ≤ b` AND `b ≤ a` both false — so the order is total only on this. -/
-def Cmp (a b : PyAny) : Prop := (PyAny.cmp a b).isSome
-
-theorem lt_le {a b : PyAny} (h : a < b) : a ≤ b := by
+theorem pyAny_lt_le {a b : PyAny} (h : a < b) : a ≤ b := by
   rw [lt_iff] at h; rw [le_iff, PyAny.ble]; simp [PyAny.blt] at h; simp [h]
 
-theorem not_lt_le {a b : PyAny} (hc : Cmp a b) (h : ¬ a < b) : b ≤ a := by
-  rw [lt_iff, PyAny.blt] at h
-  rw [le_iff, PyAny.ble, cmp_swap]
-  cases hab : PyAny.cmp a b with
-  | none => rw [Cmp, hab] at hc; exact absurd hc (by simp)
-  | some o => cases o <;> simp_all
+/-- Either direction holding means `cmp` answered, which is what rules the `TypeError` case out. -/
+theorem pyAny_not_lt_le {a b : PyAny} (hc : a ≤ b ∨ b ≤ a) (h : ¬ a < b) : b ≤ a := by
+  rcases hc with hc | hc
+  · rw [lt_iff, PyAny.blt] at h
+    rw [le_iff, PyAny.ble] at hc
+    rw [le_iff, PyAny.ble, cmp_swap]
+    cases hab : PyAny.cmp a b with
+    | none => rw [hab] at hc; simp at hc
+    | some o => cases o <;> simp_all
+  · exact hc
 
-theorem le_refl_of_cmp {a : PyAny} (hc : Cmp a a) : a ≤ a := by
-  rw [le_iff, PyAny.ble]
-  have hs := cmp_swap a a
-  cases hab : PyAny.cmp a a with
-  | none => rw [Cmp, hab] at hc; exact absurd hc (by simp)
-  | some o => rw [hab] at hs; cases o <;> simp_all
+open scoped PastaLean.Generic
 
-/-! ## The heap invariant -/
+/-- Python's order laws, for the boxed value. Totality is absent on purpose: `PyAny.cmp` is `none`
+on mismatched tags, which is Python raising `TypeError` on `1 < "a"`, and there `a ≤ b` and `b ≤ a`
+are both false. -/
+instance : Generic.LawfulPyOrd PyAny where
+  ble_trans := pyAny_ble_trans
+  lt_le := pyAny_lt_le
+  not_lt_le := pyAny_not_lt_le
 
-/-- `heapq`'s invariant, counting from 0: every node is `≤` its two children. -/
-def IsHeap (h : List PyAny) : Prop :=
-  ∀ i : Nat, 0 < i → i < h.length → h[(i - 1) / 2]! ≤ h[i]!
+section
 
-theorem isHeap_nil : IsHeap [] := by intro i _ hi; simp at hi
+variable {αₚ : Type} [Ord αₚ] [Inhabited αₚ] [Generic.PyOrd αₚ] [Generic.PyLe αₚ]
+  [Generic.LawfulPyOrd αₚ]
 
-theorem isHeap_singleton (x : PyAny) : IsHeap [x] := by intro i hi0 hi; simp at hi; omega
+abbrev Cmp (a b : αₚ) : Prop := Generic.Cmp a b
 
-/-- The root is `≤` every other element: what makes popping the root a sort step. -/
-theorem IsHeap.root_le {h : List PyAny} (hh : IsHeap h) :
-    ∀ i : Nat, 0 < i → i < h.length → h[0]! ≤ h[i]! := by
-  intro i
-  induction i using Nat.strong_induction_on with
-  | _ i ih =>
-    intro hi0 hi
-    have hp : (i - 1) / 2 < i := by omega
-    rcases Nat.eq_zero_or_pos ((i - 1) / 2) with hz | hpos
-    · have := hh i hi0 hi; rwa [hz] at this
-    · exact ble_trans (ih _ hp hpos (by omega)) (hh i hi0 hi)
+theorem ble_trans {a b c : αₚ} (hab : a ≤ b) (hbc : b ≤ c) : a ≤ c :=
+  Generic.LawfulPyOrd.ble_trans hab hbc
+
+theorem lt_le {a b : αₚ} (h : a < b) : a ≤ b := Generic.LawfulPyOrd.lt_le h
+
+theorem not_lt_le {a b : αₚ} (hc : Cmp a b) (h : ¬ a < b) : b ≤ a :=
+  Generic.LawfulPyOrd.not_lt_le hc h
+
+theorem le_refl_of_cmp {a : αₚ} (hc : Cmp a a) : a ≤ a := hc.elim id id
+
+end
+
+variable {αₚ : Type} [Ord αₚ] [Inhabited αₚ] [Generic.PyOrd αₚ] [Generic.PyLe αₚ]
+  [Generic.LawfulPyOrd αₚ]
 
 /-! ## Reading the runtime's operations through to `List` -/
 
 theorem pySub_int (a b : Int) : (a -ₚ b : Int) = a - b := rfl
 theorem pyAdd_int (a b : Int) : (a +ₚ b : Int) = a + b := rfl
 theorem pyMul_int (a b : Int) : (a *ₚ b : Int) = a * b := rfl
-theorem pyLen_list (xs : List PyAny) : (pyLen xs : Int) = xs.length := rfl
+theorem pyLen_list (xs : List αₚ) : (pyLen xs : Int) = xs.length := rfl
 theorem pyIter_reversed (xs : List Int) : pyIter (pyReversed xs) = xs.reverse := rfl
 
 /-- `pos >> 1` lowers to `Int.fdiv`, which `omega` cannot see; on `≥ 0` it is `/`. -/
@@ -107,16 +110,16 @@ theorem shiftRight_one (a : Int) : (pyShiftRight a (1 : Int) : Int) = a / 2 := b
   norm_num
   exact Int.fdiv_eq_ediv_of_nonneg a (by norm_num)
 
-theorem setItem_eq_set {xs : List PyAny} {i : Int} (h0 : 0 ≤ i) (h1 : i < xs.length) (v : PyAny) :
+theorem setItem_eq_set {xs : List αₚ} {i : Int} (h0 : 0 ≤ i) (h1 : i < xs.length) (v : αₚ) :
     pySetItem xs i v = xs.set i.toNat v := by
   have hneg : ¬ (i < 0) := by omega
   simp [pySetItem, PySetItem.setItem, hneg]; omega
 
-theorem length_setItem {xs : List PyAny} {i : Int} (h0 : 0 ≤ i) (h1 : i < xs.length) (v : PyAny) :
+theorem length_setItem {xs : List αₚ} {i : Int} (h0 : 0 ≤ i) (h1 : i < xs.length) (v : αₚ) :
     (pySetItem xs i v).length = xs.length := by
   rw [setItem_eq_set h0 h1, List.length_set]
 
-theorem getItem_eq_getElem {xs : List PyAny} {i : Int} (h0 : 0 ≤ i) (h1 : i < xs.length) :
+theorem getItem_eq_getElem {xs : List αₚ} {i : Int} (h0 : 0 ≤ i) (h1 : i < xs.length) :
     pyGetItem xs i = xs[i.toNat]! := by
   have hneg : ¬ (i < 0) := by omega
   have hlen : xs.length ≠ 0 := by omega
@@ -126,22 +129,18 @@ theorem getItem_eq_getElem {xs : List PyAny} {i : Int} (h0 : 0 ≤ i) (h1 : i < 
   | none => simp [List.getElem?_eq_none_iff] at hx; omega
   | some v => simp [hx]
 
-theorem pyAppend_eq (xs : List PyAny) (x : PyAny) : pyAppend xs x = xs ++ [x] := by
+theorem pyAppend_eq (xs : List αₚ) (x : αₚ) : pyAppend xs x = xs ++ [x] := by
   simp [pyAppend, pyListAppend]
 
-theorem pyTruthy_list (xs : List PyAny) : pyTruthy xs = true ↔ xs ≠ [] := by
+theorem pyTruthy_list (xs : List αₚ) : pyTruthy xs = true ↔ xs ≠ [] := by
   cases xs <;> simp [pyTruthy, PyTruthy.truthy]
 
 theorem mem_pyRange {k i : Int} (hm : i ∈ pyRange k) : 0 ≤ i ∧ i < k := by
   simp [pyRange] at hm
   omega
 
-private theorem getItem_cons (x : PyAny) (xs : List PyAny) :
-    pyGetItem (x :: xs) (0 : Int) = x := by
-  simp [pyGetItem, PyGetItem.getItem, pyListGetItem]
-
 /-- `list.pop()` leaves the list without its last element. -/
-theorem popRest_eq (xs : List PyAny) : pyPopRest xs = xs.dropLast := by
+theorem popRest_eq (xs : List αₚ) : pyPopRest xs = xs.dropLast := by
   rcases xs with _ | ⟨x, t⟩
   · rfl
   · have hi : pyPopIndex (x :: t).length (-1) = (t.length : Int) := by
@@ -152,7 +151,7 @@ theorem popRest_eq (xs : List PyAny) : pyPopRest xs = xs.dropLast := by
     simp
 
 /-- `list.pop()` returns the last element. -/
-theorem popValue_eq (xs : List PyAny) (hne : xs ≠ []) :
+theorem popValue_eq (xs : List αₚ) (hne : xs ≠ []) :
     pyPopValue xs = xs.getLast hne := by
   rcases xs with _ | ⟨x, t⟩
   · exact absurd rfl hne
@@ -166,14 +165,14 @@ theorem popValue_eq (xs : List PyAny) (hne : xs ≠ []) :
     simp
 
 /-- The same, indexed the way the converted code indexes. -/
-theorem popValue_getItem {xs : List PyAny} (hne : 0 < xs.length) :
+theorem popValue_getItem {xs : List αₚ} (hne : 0 < xs.length) :
     pyPopValue xs = pyGetItem xs ((xs.length : Int) - 1) := by
   have hi : pyPopIndex xs.length (-1) = (xs.length : Int) - 1 := by simp [pyPopIndex]; omega
   simp only [pyPopValue, PyPopValSeq.popValAt, hi]
   rw [if_pos (by omega), getItem_eq_getElem (by omega) (by omega)]
 
 /-- Dropping the last element does not move the slots before it. -/
-theorem getItem_dropLast {xs : List PyAny} {i : Int} (h0 : 0 ≤ i)
+theorem getItem_dropLast {xs : List αₚ} {i : Int} (h0 : 0 ≤ i)
     (h1 : i < (xs.dropLast.length : Int)) : pyGetItem xs.dropLast i = pyGetItem xs i := by
   have hdl : xs.dropLast.length = xs.length - 1 := by simp
   have hlt : i < (xs.length : Int) := by omega
@@ -183,153 +182,23 @@ theorem getItem_dropLast {xs : List PyAny} {i : Int} (h0 : 0 ≤ i)
       List.getElem?_eq_getElem hin, List.getElem?_eq_getElem (by omega)]
   simp
 
-/-! ## Every operation keeps the heap the size it should be
+/-! ## The loops, retyped as the `Id` computations they are, so `mvcgen` sees them
 
-The two sift loops are the only loops in `heapq`; `mvcgen` discharges them from a measure plus
-an invariant, and the rest of the module follows. -/
+The two sift loops are the only loops in `heapq`; everything else follows from what they do.
+`HeapPerm` proves they permute — which settles the lengths too — and the order files that they
+heapify. -/
 
-/-- The converted `_siftdown`, retyped as the `Id` computation it is, so `mvcgen` sees its loop. -/
-def siftdownM (heap : List PyAny) (startpos pos : Int) : Id (List PyAny) :=
+def siftdownM (heap : List αₚ) (startpos pos : Int) : Id (List αₚ) :=
   Converted._siftdown heap startpos pos
 
-theorem siftdown_spec (h : List PyAny) (s p : Int) :
-    ⦃⌜0 ≤ s ∧ s ≤ p ∧ p < h.length⌝⦄ siftdownM h s p ⦃⇓ r => ⌜r.length = h.length⌝⦄ := by
-  simp only [siftdownM, Converted._siftdown, Id.run]
-  mvcgen
-  invariants
-    · fun (b : List PyAny × Int) => (⟨b.snd.toNat⟩ : ULift Nat)
-    · ⇓ st => ⌜Sum.elim
-        (fun (b : List PyAny × Int) =>
-          b.fst.length = h.length ∧ 0 ≤ b.snd ∧ b.snd < h.length)
-        (fun (b : List PyAny × Int) =>
-          b.fst.length = h.length ∧ 0 ≤ b.snd ∧ b.snd < h.length) st⌝
-  all_goals (simp_all [shiftRight_one, Sum.elim])
-  · refine ⟨by omega, ?_, by omega, by omega⟩
-    rw [length_setItem (by omega) (by omega)]; omega
-  · omega
-  · rw [length_setItem (by omega) (by omega)]; omega
+def siftupM (heap : List αₚ) (pos : Int) : Id (List αₚ) := Converted._siftup heap pos
 
-theorem siftdown_length (h : List PyAny) (s p : Int)
-    (h0 : 0 ≤ s) (h1 : s ≤ p) (h2 : p < h.length) :
-    (Converted._siftdown h s p).length = h.length :=
-  siftdown_spec h s p ⟨h0, h1, h2⟩
-
-/-- The converted `_siftup`, retyped as the `Id` computation it is. -/
-def siftupM (heap : List PyAny) (pos : Int) : Id (List PyAny) := Converted._siftup heap pos
-
-theorem siftup_spec (h : List PyAny) (p : Int) :
-    ⦃⌜0 ≤ p ∧ p < h.length⌝⦄ siftupM h p ⦃⇓ r => ⌜r.length = h.length⌝⦄ := by
-  simp only [siftupM, Converted._siftup, Id.run]
-  mvcgen
-  invariants
-    · fun (b : List PyAny × Int × Int) => (⟨(h.length - b.snd.snd).toNat⟩ : ULift Nat)
-    · ⇓ st => ⌜Sum.elim
-        (fun (b : List PyAny × Int × Int) =>
-          b.fst.length = h.length ∧ 0 ≤ b.snd.fst ∧ b.snd.fst < h.length ∧
-            p ≤ b.snd.fst ∧ b.snd.snd = 2 * b.snd.fst + 1)
-        (fun (b : List PyAny × Int × Int) =>
-          b.fst.length = h.length ∧ 0 ≤ b.snd.fst ∧ b.snd.fst < h.length ∧
-            p ≤ b.snd.fst) st⌝
-  case vc5.post.success =>
-    rename_i r hinv
-    obtain ⟨hp, pos, cp⟩ := r
-    simp only [Sum.elim] at hinv
-    obtain ⟨hl, h0, h1, hle⟩ := hinv
-    dsimp only
-    rw [siftdown_length _ p pos (by omega) hle
-      (by rw [length_setItem (by omega) (by omega)]; omega)]
-    rw [length_setItem (by omega) (by omega)]; omega
-  all_goals (simp_all [pyLen_list, Sum.elim])
-  · refine ⟨by omega, ?_, by omega, by omega⟩
-    rw [length_setItem (by omega) (by omega)]; omega
-  · refine ⟨?_, by omega, by omega⟩
-    rw [length_setItem (by omega) (by omega)]; omega
-
-theorem siftup_length (h : List PyAny) (p : Int) (h0 : 0 ≤ p) (h1 : p < h.length) :
-    (Converted._siftup h p).length = h.length :=
-  siftup_spec h p ⟨h0, h1⟩
-
-theorem heappush_length (h : List PyAny) (x : PyAny) :
-    (Converted.heappush h x).length = h.length + 1 := by
-  show (Converted._siftdown (pyAppend h x) 0 (pyLen (pyAppend h x) -ₚ 1)).length = h.length + 1
-  rw [siftdown_length _ _ _ (by norm_num) ?_ ?_] <;>
-    simp [pyAppend_eq, pySub_int, pyLen_list] <;> omega
-
-theorem heapreplace_length (h : List PyAny) (x : PyAny) (hne : 0 < h.length) :
-    (Converted.heapreplace h x).2.length = h.length := by
-  show (Converted._siftup (pySetItem h 0 x) 0).length = h.length
-  rw [siftup_length _ _ (by norm_num)
-    (by rw [length_setItem (by norm_num) (by exact_mod_cast hne)]; exact_mod_cast hne)]
-  rw [length_setItem (by norm_num) (by exact_mod_cast hne)]
-
-theorem heappop_length (h : List PyAny) (hne : h ≠ []) :
-    (Converted.heappop h).2.length = h.length - 1 := by
-  have hlen : 0 < h.length := by cases h <;> simp_all
-  have hrest : (pyPopRest h).length = h.length - 1 := by rw [popRest_eq]; simp
-  simp only [Converted.heappop, Id.run]
-  by_cases hT : pyTruthy (pyPopRest h) = true
-  · rw [dif_pos hT]
-    have hne' : 0 < (pyPopRest h).length := by
-      cases hpr : pyPopRest h
-      · exact absurd hpr ((pyTruthy_list _).mp hT)
-      · simp [hpr]
-    show (Converted._siftup (pySetItem (pyPopRest h) 0 (pyPopValue h)) 0).length = h.length - 1
-    rw [siftup_length _ _ (by norm_num)
-      (by rw [length_setItem (by norm_num) (by exact_mod_cast hne')]; exact_mod_cast hne')]
-    rw [length_setItem (by norm_num) (by exact_mod_cast hne')]
-    exact hrest
-  · rw [dif_neg hT]
-    show (pyPopRest h).length = h.length - 1
-    exact hrest
-
-theorem heappushpop_length (h : List PyAny) (x : PyAny) :
-    (Converted.heappushpop h x).2.length = h.length := by
-  simp only [Converted.heappushpop, Id.run]
-  by_cases hc : pyTruthy h = true ∧ pyGetItem h (0 : Int) < x
-  · rw [dif_pos hc]
-    have hne : 0 < h.length := by
-      cases hh : h
-      · exact absurd hh ((pyTruthy_list _).mp hc.1)
-      · simp [hh]
-    show (Converted._siftup (pySetItem h 0 x) 0).length = h.length
-    rw [siftup_length _ _ (by norm_num)
-      (by rw [length_setItem (by norm_num) (by exact_mod_cast hne)]; exact_mod_cast hne)]
-    rw [length_setItem (by norm_num) (by exact_mod_cast hne)]
-  · rw [dif_neg hc]
-    rfl
-
-/-- The converted `heapify`, retyped as the `Id` computation it is. -/
-def heapifyM (x : List PyAny) : Id (List PyAny) := Converted.heapify x
-
-theorem heapify_spec (h : List PyAny) :
-    ⦃⌜True⌝⦄ heapifyM h ⦃⇓ r => ⌜r.length = h.length⌝⦄ := by
-  simp only [heapifyM, Converted.heapify, Id.run]
-  mvcgen
-  invariants
-    · ⇓ ⟨_, b⟩ => ⌜b.length = h.length⌝
-  case vc1.step =>
-    rename_i pref cur suff hsplit b hb
-    have hmem : cur ∈ pyRange (pyFloorDiv (pyLen h) (2 : Int)) := by
-      have : cur ∈ pyIter (pyReversed (pyRange (pyFloorDiv (pyLen h) (2 : Int)))) := by
-        rw [hsplit]; simp
-      simpa [pyIter_reversed] using this
-    have hr := mem_pyRange hmem
-    have hfd : pyFloorDiv (pyLen h) (2 : Int) = (h.length : Int) / 2 := by
-      simp only [pyFloorDiv, PyFloorDiv.floorDiv, pyLen_list]
-      norm_num
-      exact Int.fdiv_eq_ediv_of_nonneg _ (by norm_num)
-    rw [hfd] at hr
-    rw [siftup_length _ _ (by omega) (by omega)]
-    exact hb
-  all_goals simp_all
-
-theorem heapify_length (h : List PyAny) : (Converted.heapify h).length = h.length :=
-  heapify_spec h trivial
+def heapifyM (x : List αₚ) : Id (List αₚ) := Converted.heapify x
 
 /-! ## What the converted code returns -/
 
 /-- `heappop` returns the element at index 0 — the root. -/
-theorem heappop_fst (h : List PyAny) (hne : h ≠ []) :
+theorem heappop_fst (h : List αₚ) (hne : h ≠ []) :
     (Converted.heappop h).1 = pyGetItem h (0 : Int) := by
   match h with
   | [] => exact absurd rfl hne
@@ -338,48 +207,5 @@ theorem heappop_fst (h : List PyAny) (hne : h ≠ []) :
     simp only [Converted.heappop, popRest_eq, List.dropLast_cons₂]
     rw [dif_pos (show PastaLean.pyTruthy (x :: (y :: xs).dropLast) = true from rfl)]
     rfl
-
-/-- `heapreplace` returns the root. -/
-theorem heapreplace_fst (h : List PyAny) (item : PyAny) :
-    (Converted.heapreplace h item).1 = pyGetItem h (0 : Int) := rfl
-
-/-- `heappop` returns a minimum of the heap. -/
-theorem heappop_min {h : List PyAny} (hh : IsHeap h) (hne : h ≠ []) :
-    ∀ i : Nat, 0 < i → i < h.length → (Converted.heappop h).1 ≤ h[i]! := by
-  intro i hi0 hi
-  rw [heappop_fst h hne]
-  have : pyGetItem h (0 : Int) = h[0]! := by
-    match h with
-    | [] => exact absurd rfl hne
-    | x :: t => simp [getItem_cons]
-  rw [this]
-  exact hh.root_le i hi0 hi
-
-/-! ## Heapsort -/
-
-/-- Pop until empty — the heapsort of `heapq`'s own module docstring. The `Nat` is fuel, since
-Lean needs the recursion to be structural. -/
-def drain : Nat → List PyAny → List PyAny
-  | 0, _ => []
-  | _ + 1, [] => []
-  | n + 1, x :: xs =>
-      let r := Converted.heappop (x :: xs)
-      r.1 :: drain n r.2
-
-/-- With enough fuel, draining returns every element: heapsort loses nothing. -/
-theorem drain_length (n : Nat) (h : List PyAny) (hn : h.length ≤ n) :
-    (drain n h).length = h.length := by
-  induction n generalizing h with
-  | zero => cases h <;> simp_all [drain]
-  | succ n ih =>
-    cases h with
-    | nil => simp [drain]
-    | cons x xs =>
-      have hpop : (Converted.heappop (x :: xs)).2.length = xs.length := by
-        simpa using heappop_length (x :: xs) (by simp)
-      simp only [List.length_cons] at hn
-      simp only [drain, List.length_cons]
-      rw [ih _ (by omega)]
-      omega
 
 end Libraries.heapq

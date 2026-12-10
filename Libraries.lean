@@ -16,7 +16,9 @@ import Libraries.functools.FunctoolsDef
 import Libraries.functools.Mapping
 import Libraries.heapq.Converted
 import Libraries.heapq.Mapping
-import Libraries.heapq.TheoremsHeapq
+import Libraries.heapq.proofs.Sorted
+import Libraries.heapq.proofs.Contracts
+import Libraries.heapq.ConvertedSpec
 import Libraries.itertools.ItertoolsDef
 import Libraries.json.Errors
 import Libraries.json.Decoder
