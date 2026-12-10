@@ -1,0 +1,186 @@
+import PastaLean.PyAPI.UnicodeProps
+
+open PastaLean
+
+private def ch (n : Nat) : Char := Char.ofNat n
+
+private def asciiChars : List Char := (List.range 128).map Char.ofNat
+
+/-- Every range is well formed, and each starts after the previous one ends. -/
+private def rangesAscend (t : Array (UInt32 × UInt32)) : Bool :=
+  t.toList.all (fun r => r.1 ≤ r.2) && (t.toList.zip (t.toList.drop 1)).all (fun p => p.1.2 < p.2.1)
+
+-- Decoding the generated format, on tables written by hand.
+#guard (UnicodeProps.decodeRanges "").toList == []
+#guard (UnicodeProps.decodeRanges ("000041" ++ "00005a" ++ "000061" ++ "000063")).toList ==
+  [((0x41 : UInt32), (0x5A : UInt32)), (0x61, 0x63)]
+#guard (UnicodeProps.decodeRuns ("000660" ++ "000669" ++ "00" ++ "00ff10" ++ "00ff19" ++ "00")).toList ==
+  [((0x660 : UInt32), (0x669 : UInt32), (0 : UInt32)), (0xFF10, 0xFF19, 0)]
+#guard (UnicodeProps.decodeMap ("0000df" ++ "2" ++ "000053" ++ "000053" ++
+    "000130" ++ "2" ++ "000069" ++ "000307" ++ "0001c6" ++ "1" ++ "0001c5")).toList ==
+  [((0xDF : UInt32), [ch 0x53, ch 0x53]), (0x130, [ch 0x69, ch 0x307]), (0x1C6, [ch 0x1C5])]
+
+private def smallTable : Array (UInt32 × UInt32) :=
+  UnicodeProps.decodeRanges ("000041" ++ "00005a" ++ "000061" ++ "000063")
+
+-- The binary search finds the first and last character of a range, and nothing outside one.
+#guard UnicodeProps.inRanges smallTable (ch 0x41)
+#guard UnicodeProps.inRanges smallTable (ch 0x5A)
+#guard UnicodeProps.inRanges smallTable (ch 0x61)
+#guard UnicodeProps.inRanges smallTable (ch 0x62)
+#guard UnicodeProps.inRanges smallTable (ch 0x63)
+#guard !(UnicodeProps.inRanges smallTable (ch 0x40))
+#guard !(UnicodeProps.inRanges smallTable (ch 0x5B))
+#guard !(UnicodeProps.inRanges smallTable (ch 0x60))
+#guard !(UnicodeProps.inRanges smallTable (ch 0x64))
+#guard !(UnicodeProps.inRanges (UnicodeProps.decodeRanges "") (ch 0x41))
+
+-- Each decoded table has the number of entries the generator wrote.
+#guard UnicodeProps.alphaTable.size == UnicodeTables.alphaRangesCount
+#guard UnicodeProps.decimalTable.size == UnicodeTables.decimalRunsCount
+#guard UnicodeProps.digitExtraTable.size == UnicodeTables.digitExtraRangesCount
+#guard UnicodeProps.numericExtraTable.size == UnicodeTables.numericExtraRangesCount
+#guard UnicodeProps.lowerTable.size == UnicodeTables.lowerRangesCount
+#guard UnicodeProps.upperTable.size == UnicodeTables.upperRangesCount
+#guard UnicodeProps.titleTable.size == UnicodeTables.titleRangesCount
+#guard UnicodeProps.casedTable.size == UnicodeTables.casedRangesCount
+#guard UnicodeProps.caseIgnorableTable.size == UnicodeTables.caseIgnorableRangesCount
+#guard UnicodeProps.printableTable.size == UnicodeTables.printableRangesCount
+#guard UnicodeProps.spaceTable.size == UnicodeTables.spaceRangesCount
+#guard UnicodeProps.idStartTable.size == UnicodeTables.idStartRangesCount
+#guard UnicodeProps.idContinueTable.size == UnicodeTables.idContinueRangesCount
+#guard UnicodeProps.lowerMapTable.size == UnicodeTables.lowerMapCount
+#guard UnicodeProps.upperMapTable.size == UnicodeTables.upperMapCount
+#guard UnicodeProps.titleMapTable.size == UnicodeTables.titleMapCount
+#guard UnicodeProps.foldMapTable.size == UnicodeTables.foldMapCount
+
+-- The entries are in order, which the binary search relies on.
+#guard rangesAscend UnicodeProps.alphaTable
+#guard rangesAscend (UnicodeProps.decimalTable.map fun r => (r.1, r.2.1))
+#guard rangesAscend UnicodeProps.digitExtraTable
+#guard rangesAscend UnicodeProps.numericExtraTable
+#guard rangesAscend UnicodeProps.lowerTable
+#guard rangesAscend UnicodeProps.upperTable
+#guard rangesAscend UnicodeProps.titleTable
+#guard rangesAscend UnicodeProps.casedTable
+#guard rangesAscend UnicodeProps.caseIgnorableTable
+#guard rangesAscend UnicodeProps.printableTable
+#guard rangesAscend UnicodeProps.spaceTable
+#guard rangesAscend UnicodeProps.idStartTable
+#guard rangesAscend UnicodeProps.idContinueTable
+#guard rangesAscend (UnicodeProps.lowerMapTable.map fun e => (e.1, e.1))
+#guard rangesAscend (UnicodeProps.upperMapTable.map fun e => (e.1, e.1))
+#guard rangesAscend (UnicodeProps.titleMapTable.map fun e => (e.1, e.1))
+#guard rangesAscend (UnicodeProps.foldMapTable.map fun e => (e.1, e.1))
+
+-- The tables agree with the core functions that answer for ASCII, which every query tries first.
+#guard asciiChars.all fun c => UnicodeProps.inRanges UnicodeProps.alphaTable c == c.isAlpha
+#guard asciiChars.all fun c =>
+  UnicodeProps.decimalValue? c == (if c.isDigit then some (c.toNat - 48) else none)
+#guard asciiChars.all fun c => !(UnicodeProps.inRanges UnicodeProps.digitExtraTable c)
+#guard asciiChars.all fun c => !(UnicodeProps.inRanges UnicodeProps.numericExtraTable c)
+#guard asciiChars.all fun c => UnicodeProps.inRanges UnicodeProps.lowerTable c == c.isLower
+#guard asciiChars.all fun c => UnicodeProps.inRanges UnicodeProps.upperTable c == c.isUpper
+#guard asciiChars.all fun c => !(UnicodeProps.inRanges UnicodeProps.titleTable c)
+#guard asciiChars.all fun c => UnicodeProps.inRanges UnicodeProps.casedTable c == c.isAlpha
+#guard asciiChars.all fun c =>
+  (UnicodeProps.lookupChars UnicodeProps.lowerMapTable c).getD [c] == [c.toLower]
+#guard asciiChars.all fun c =>
+  (UnicodeProps.lookupChars UnicodeProps.upperMapTable c).getD [c] == [c.toUpper]
+#guard asciiChars.all fun c =>
+  (UnicodeProps.lookupChars UnicodeProps.titleMapTable c).getD [c] == [c.toUpper]
+#guard asciiChars.all fun c =>
+  (UnicodeProps.lookupChars UnicodeProps.foldMapTable c).getD [c] == [c.toLower]
+
+-- Letters and digits beyond ASCII.
+#guard pyCharIsAlpha (ch 0xE9)
+#guard pyCharIsAlpha (ch 0x4E2D)
+#guard pyCharIsAlpha (ch 0x5D0)
+#guard !(pyCharIsAlpha (ch 0xB2))
+#guard !(pyCharIsAlpha (ch 0x663))
+#guard !(pyCharIsAlpha (ch 0x20))
+#guard pyCharDecimalVal? (ch 0x35) == some 5
+#guard pyCharDecimalVal? (ch 0x663) == some 3
+#guard pyCharDecimalVal? (ch 0xFF19) == some 9
+#guard pyCharDecimalVal? (ch 0x1D7CF) == some 1
+#guard pyCharDecimalVal? (ch 0x1D7D8) == some 0
+#guard pyCharDecimalVal? (ch 0xB2) == none
+#guard pyCharDecimalVal? (ch 0x41) == none
+#guard pyCharIsDecimal (ch 0x663)
+#guard !(pyCharIsDecimal (ch 0xB2))
+#guard pyCharIsDigit (ch 0x663)
+#guard pyCharIsDigit (ch 0xB2)
+#guard !(pyCharIsDigit (ch 0xBD))
+#guard pyCharIsNumeric (ch 0xB2)
+#guard pyCharIsNumeric (ch 0xBD)
+#guard pyCharIsNumeric (ch 0x2160)
+#guard !(pyCharIsDigit (ch 0x2160))
+#guard !(pyCharIsNumeric (ch 0x41))
+#guard pyCharIsAlnum (ch 0xE9)
+#guard pyCharIsAlnum (ch 0x663)
+#guard pyCharIsAlnum (ch 0xBD)
+#guard !(pyCharIsAlnum (ch 0xA0))
+
+-- Case properties.
+#guard pyCharIsLower (ch 0xDF)
+#guard pyCharIsUpper (ch 0xC9)
+#guard !(pyCharIsLower (ch 0xC9))
+#guard !(pyCharIsUpper (ch 0xDF))
+#guard pyCharIsTitle (ch 0x1C5)
+#guard !(pyCharIsLower (ch 0x1C5))
+#guard !(pyCharIsUpper (ch 0x1C5))
+#guard !(pyCharIsTitle (ch 0x41))
+#guard pyCharIsCased (ch 0x3A3)
+#guard pyCharIsCased (ch 0x61)
+#guard pyCharIsCased (ch 0x1C5)
+#guard !(pyCharIsCased (ch 0x31))
+#guard !(pyCharIsCased (ch 0x4E2D))
+#guard pyCharIsCaseIgnorable (ch 0x300)
+#guard pyCharIsCaseIgnorable (ch 0xAD)
+#guard !(pyCharIsCaseIgnorable (ch 0x61))
+-- U+0345 is both cased and case-ignorable, so each table has to hold the whole property.
+#guard pyCharIsCased (ch 0x345)
+#guard pyCharIsCaseIgnorable (ch 0x345)
+
+-- Space, printable and identifier characters.
+#guard pyCharIsSpace (ch 0x20)
+#guard pyCharIsSpace (ch 0x1C)
+#guard pyCharIsSpace (ch 0x85)
+#guard pyCharIsSpace (ch 0xA0)
+#guard pyCharIsSpace (ch 0x3000)
+#guard !(pyCharIsSpace (ch 0x200B))
+#guard !(pyCharIsSpace (ch 0x61))
+#guard pyCharIsPrintable (ch 0x20)
+#guard pyCharIsPrintable (ch 0xE9)
+#guard !(pyCharIsPrintable (ch 0xA0))
+#guard !(pyCharIsPrintable (ch 0xAD))
+#guard !(pyCharIsPrintable (ch 0x7F))
+#guard !(pyCharIsPrintable (ch 0xE000))
+#guard pyCharIsIdStart (ch 0x5F)
+#guard pyCharIsIdStart (ch 0x4E2D)
+#guard !(pyCharIsIdStart (ch 0x30))
+#guard !(pyCharIsIdStart (ch 0xB7))
+#guard !(pyCharIsIdStart (ch 0x24))
+#guard pyCharIsIdContinue (ch 0x30)
+#guard pyCharIsIdContinue (ch 0xB7)
+#guard pyCharIsIdContinue (ch 0x300)
+#guard !(pyCharIsIdContinue (ch 0xAD))
+#guard !(pyCharIsIdContinue (ch 0x24))
+
+-- Case mappings: one character can map to several, and most characters map to themselves.
+#guard pyCharLower (ch 0x130) == String.ofList [ch 0x69, ch 0x307]
+#guard pyCharLower (ch 0x3A3) == String.singleton (ch 0x3C3)
+#guard pyCharLower (ch 0xC9) == String.singleton (ch 0xE9)
+#guard pyCharLower (ch 0x4E2D) == String.singleton (ch 0x4E2D)
+#guard pyCharUpper (ch 0xDF) == "SS"
+#guard pyCharUpper (ch 0xFB03) == "FFI"
+#guard pyCharUpper (ch 0xE9) == String.singleton (ch 0xC9)
+#guard pyCharTitle (ch 0x1C6) == String.singleton (ch 0x1C5)
+#guard pyCharTitle (ch 0xDF) == "Ss"
+#guard pyCharFold (ch 0xDF) == "ss"
+#guard pyCharFold (ch 0x3C2) == String.singleton (ch 0x3C3)
+#guard pyCharLower 'A' == "a"
+#guard pyCharUpper 'z' == "Z"
+#guard pyCharTitle 'q' == "Q"
+#guard pyCharFold 'Q' == "q"
+#guard pyCharLower '7' == "7"
