@@ -459,9 +459,12 @@ def deleteSyntax : (kind : SyntaxNodeKind) → Json →
       s!"Delete node does not have a 'targets' field or it is not a JSON value: {json}"
     let .ok targets := targetsJson.getArr? | throwError
       s!"Delete node 'targets' field is not an array: {targetsJson}"
-    -- `del container[i]` removes an element: rebuild and reassign the (mut) container variable.
-    -- `del x` on a plain name is a binding removal with no runtime effect here. Other targets
-    -- (slices, attributes) are not supported and stay no-ops.
+    -- `del container[i]` removes an element and `del container[a:b:c]` the elements a slice selects:
+    -- rebuild and reassign the (mut) container variable. `del x` on a plain name is a binding removal
+    -- with no runtime effect here. Attribute targets and subscripts of anything but a name are
+    -- refused instead of staying silent no-ops.
+    let unsupportedTarget :=
+      "del on this target is not supported; only `del name`, `del name[index]` and `del name[a:b:c]` are."
     let mut elems : Array (TSyntax `doElem) := #[]
     for target in targets do
       if target.getObjValAs? String "node_type" == .ok "Subscript" then
@@ -475,8 +478,22 @@ def deleteSyntax : (kind : SyntaxNodeKind) → Json →
           let indexCode ← getCode sliceJson `term
           let delIdent := mkIdent ``PastaLean.pyDelItem
           elems := elems.push (← `(doElem| $containerIdent:ident := $delIdent $containerIdent $indexCode))
+        else if containerJson.getObjValAs? String "node_type" == .ok "Name" then
+          -- `del xs[a:b:c]`: a `null` bound is an absent one (`xs[a:]`, `xs[::2]`).
+          let containerIdent ← getCode containerJson `ident
+          let bound (f : String) : PygenM (TSyntax `term) := do
+            match (sliceJson.getObjVal? f).toOption with
+            | some b => if b.isNull then `(none) else `(some $(← getCode b `term))
+            | none => `(none)
+          let lowerTerm ← bound "lower"
+          let upperTerm ← bound "upper"
+          let stepTerm ← bound "step"
+          let delIdent := mkIdent ``PastaLean.pySliceDel
+          elems := elems.push (← `(doElem| $containerIdent:ident := $delIdent $containerIdent $lowerTerm $upperTerm $stepTerm))
         else
-          elems := elems.push (← `(doElem| let _ := ()))
+          throwError unsupportedTarget
+      else if target.getObjValAs? String "node_type" == .ok "Attribute" then
+        throwError unsupportedTarget
       else
         elems := elems.push (← `(doElem| let _ := ()))
     pure ⟨mkNullNode (elems.map TSyntax.raw)⟩

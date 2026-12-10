@@ -205,6 +205,15 @@ def pyListSliceStep {α : Type} (xs : List α) (start stop step : Option Int) : 
         else acc.reverse
     go lo (xs.length + 1) []
 
+/-- Python `del xs[start:stop:step]`: remove the elements the slice selects, for any non-zero step
+(a zero step panics with Python's `ValueError`, via `pyListSliceStep`). The selected positions are the
+read slice of the index list, so deletion clamps exactly like `xs[start:stop:step]`. -/
+def pySliceDel {α : Type} (xs : List α) (start stop step : Option Int) : List α :=
+  let sel := pyListSliceStep (List.range xs.length) start stop step
+  let selSet := sel.foldl (fun s i => s.insert i) (∅ : Std.HashSet Nat)
+  ((List.range xs.length).zip xs).filterMap fun (i, x) =>
+    if selSet.contains i then none else some x
+
 /-- Python-style indexing/slicing for strings. -/
 def pyStringGetItem (s : String) (idx : Int) : Option Char :=
   let lst := s.toList
