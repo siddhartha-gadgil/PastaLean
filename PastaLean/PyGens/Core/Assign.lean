@@ -469,6 +469,32 @@ def sliceTargetParts? (target : Json) :
     | none => pure none
   return some (containerIdent, lowerTerm, upperTerm, stepTerm?)
 
+/-- Under `--heap`, `xs[a:b] = repl` (or `xs[a:b:c] = repl`) on a container held by reference writes
+through the ref, like `xs[i] = v` does: the ref (often a parameter) cannot be rebound to a value. The
+replacement is read as its contents, so a list literal or another ref both work. `none` in value mode,
+for a target that is not a slice, and for a container that is not held by reference. -/
+def heapSliceSetDoElem? (target value : Json) (rhs : TSyntax `term) :
+    PygenM (Option (TSyntax `doElem)) := do
+  unless (← getHeapMode) && jsonNodeType? target == some "Subscript" do return none
+  let some containerJson := (target.getObjVal? "value").toOption | return none
+  let some sliceJson := (target.getObjVal? "slice").toOption | return none
+  unless jsonNodeType? sliceJson == some "Slice" do return none
+  let some refCode ← heapContainerRef? containerJson | return none
+  let lowerTerm ← sliceBoundOptTerm (jsonFieldOption sliceJson "lower")
+  let upperTerm ← sliceBoundOptTerm (jsonFieldOption sliceJson "upper")
+  let repl := (← heapValueDeref? value).getD rhs
+  let lVar := mkIdent `__hc_l
+  let newVal ← match jsonFieldOption sliceJson "step" with
+    | some stepJson =>
+        `($(mkIdent ``PastaLean.pySliceSetStep) $lVar $lowerTerm $upperTerm (some $(← getCode stepJson `term)) $repl)
+    | none => `($(mkIdent ``PastaLean.pySliceSet) $lVar $lowerTerm $upperTerm $repl)
+  -- the replacement may await (`(← readRefM …)`), which cannot sit inside `modifyRefM`'s lambda
+  if syntaxHasLift newVal then
+    return some (← `(doElem| do
+      let $lVar ← PastaLean.readRefM $refCode
+      PastaLean.writeRefM $refCode $newVal))
+  return some (← `(doElem| PastaLean.modifyRefM $refCode (fun $lVar => $newVal)))
+
 /-- Simple returned expressions can stay unparenthesized; more complex or effectful ones
 keep parentheses so Lean parses multiline `return` expressions reliably. -/
 def shouldParenthesizeReturnValue (value : Json) : Bool :=
@@ -751,6 +777,7 @@ def assignSyntax : (kind : SyntaxNodeKind) → Json →
               let .ok attr := target.getObjValAs? String "attr" | throwError s!"Attribute missing 'attr': {target}"
               return ← attrRecordUpdateDoElem recv attr rhs
                 (target.getObjValAs? Bool "_unwrap_opt" == .ok true)
+            if let some w ← heapSliceSetDoElem? target value rhs then return w
             match ← sliceTargetParts? target with
             | some (containerIdent, lowerTerm, upperTerm, stepTerm?) =>
                 match stepTerm? with
