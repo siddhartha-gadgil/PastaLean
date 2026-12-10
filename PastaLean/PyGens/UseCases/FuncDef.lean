@@ -344,6 +344,29 @@ def functionReturnTypeSyntax? (json : Json) : PygenM (Option (TSyntax `term)) :=
         functionArgTypeSyntax? returnJson
   | none => pure none
 
+/-- Whether some `return` in the body (outside nested definitions) satisfies `p` on its value (`none`
+for a bare `return`). -/
+partial def bodyAnyReturn (p : Option Json → Bool) : Json → Bool
+  | .arr xs => xs.any (bodyAnyReturn p)
+  | j@(.obj fs) =>
+      match j.getObjValAs? String "node_type" with
+      | .ok "FunctionDef" | .ok "Lambda" | .ok "ClassDef" => false
+      | .ok "Return" => p (j.getObjVal? "value").toOption
+      | _ => fs.toList.any fun (_, v) => bodyAnyReturn p v
+  | _ => false
+
+/-- A returned value that is `None`: absent (bare `return`), `null`, or the constant `None`. -/
+def isNoneReturn : Option Json → Bool
+  | none | some .null => true
+  | some v => v.getObjValAs? String "node_type" == .ok "Constant" && (v.getObjVal? "value").toOption == some .null
+
+/-- A returned value that is the empty dict literal (`return {}`; the front end rewrites `return dict()`
+to it). Nothing else in such a return determines the map's key and value types. -/
+def isEmptyDictReturn : Option Json → Bool
+  | some j => j.getObjValAs? String "node_type" == .ok "Dict"
+      && ((j.getObjValAs? (Array Json) "entries").toOption.getD #[]).isEmpty
+  | none => false
+
 /-- The `Option X` codomain ascription for a function whose inferred/annotated return is `Optional[X]`
 (`return None` in one branch, `return <x>` in another — e.g. `string_to_md5` returns `None` for the
 empty string, else the digest `str`). Pins the monadic/`Id.run` (or pure `if`) codomain to the CONCRETE
@@ -366,24 +389,18 @@ def optionalReturnAscription? (json : Json) : PygenM (Option (TSyntax `term)) :=
           let body := (json.getObjValAs? (Array Json) "body").toOption.getD #[]
           if (← bodyCallsNoncomputable body) || (← bodyNeedsNoncomputable body) then pure none
           else functionArgTypeSyntax? r
+      -- `return {}` (or `return dict()`) under a `-> dict[K, V]` annotation: the empty literal's key and
+      -- value types are otherwise stuck metavariables (`Hashable ?m`), so pin the codomain from the
+      -- annotation. Gated to bodies whose every value return is the empty literal, so an annotation
+      -- that disagrees with an inferred body type can never newly reject a program that translates.
+      | .dict _ _ =>
+          let body := Json.arr ((json.getObjValAs? (Array Json) "body").toOption.getD #[])
+          if bodyAnyReturn isEmptyDictReturn body
+              && !bodyAnyReturn (fun v => !isNoneReturn v && !isEmptyDictReturn v) body then
+            functionArgTypeSyntax? r
+          else pure none
       | _ => pure none
   | none => pure none
-
-/-- Whether some `return` in the body (outside nested definitions) satisfies `p` on its value (`none`
-for a bare `return`). -/
-partial def bodyAnyReturn (p : Option Json → Bool) : Json → Bool
-  | .arr xs => xs.any (bodyAnyReturn p)
-  | j@(.obj fs) =>
-      match j.getObjValAs? String "node_type" with
-      | .ok "FunctionDef" | .ok "Lambda" | .ok "ClassDef" => false
-      | .ok "Return" => p (j.getObjVal? "value").toOption
-      | _ => fs.toList.any fun (_, v) => bodyAnyReturn p v
-  | _ => false
-
-/-- A returned value that is `None`: absent (bare `return`), `null`, or the constant `None`. -/
-def isNoneReturn : Option Json → Bool
-  | none | some .null => true
-  | some v => v.getObjValAs? String "node_type" == .ok "Constant" && (v.getObjVal? "value").toOption == some .null
 
 /-- Whether some `return` in the body (outside nested definitions) returns a value. -/
 def bodyHasValueReturn : Json → Bool := bodyAnyReturn (!isNoneReturn ·)
