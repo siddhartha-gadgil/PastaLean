@@ -57,6 +57,37 @@ scoped instance (priority := low) {α : Type} [PyOrd α] : LT α := ⟨fun a b =
 scoped instance (priority := low) {α : Type} [PyOrd α] (a b : α) : Decidable (a < b) :=
   inferInstanceAs (Decidable (PyOrd.blt a b = true))
 
+/-- Python's `<=`, the `≤` counterpart of `PyOrd`. A contract that compares with `<=` lowers to
+Lean's `≤`, and `Ord` alone supplies no `LE`, so without this no generically-converted library can
+carry an ordering contract at all. `PyAny` overrides it, and must: its order is PARTIAL (`cmp` is
+`none` on mismatched tags, which is Python raising `TypeError` on `1 < "a"`), whereas `Ord PyAny`
+collapses incomparable to `.eq` — deriving `PyAny`'s `≤` from the default below would silently make
+`1 ≤ "a"` true and quietly discharge every comparability side condition. -/
+class PyLe (α : Type) where
+  ble : α → α → Bool
+
+instance (priority := low) {α : Type} [Ord α] : PyLe α := ⟨fun a b => (compare a b).isLE⟩
+
+scoped instance (priority := low) {α : Type} [PyLe α] : LE α := ⟨fun a b => PyLe.ble a b = true⟩
+
+scoped instance (priority := low) {α : Type} [PyLe α] (a b : α) : Decidable (a ≤ b) :=
+  inferInstanceAs (Decidable (PyLe.ble a b = true))
+
+/-- `a` and `b` compare at all. Python raises `TypeError` on `1 < "a"` rather than answering, and
+there both directions are false — so this is strictly weaker than the totality a linear order has. -/
+def Cmp {α : Type} [PyLe α] (a b : α) : Prop := a ≤ b ∨ b ≤ a
+
+/-- The order facts a proof about a generically-converted container needs, and no more. They are
+assumed rather than derived because Python's order is PARTIAL — `PyAny.cmp` is `none` on mismatched
+tags, which is `TypeError` on `1 < "a"` — so neither `≤` nor `<` is a `LinearOrder` here, and `Ord`
+alone is lawless: a `compare` that is not transitive, or that disagrees with its own swap, still
+satisfies every instance above while making all three facts below false. `Cmp` stands in for the
+totality the order does not have. -/
+class LawfulPyOrd (α : Type) [PyOrd α] [PyLe α] where
+  ble_trans {a b c : α} : a ≤ b → b ≤ c → a ≤ c
+  lt_le {a b : α} : a < b → a ≤ b
+  not_lt_le {a b : α} : (a ≤ b ∨ b ≤ a) → ¬ a < b → b ≤ a
+
 end Generic
 
 /--

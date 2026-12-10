@@ -102,7 +102,8 @@ theorem scheduleCourse_spec :
           (PastaLean.pyLen c = (2 : Int) ∧ c⦋(0 : Int)⦌ > (0 : Int)) ∧ c⦋(1 : Int)⦌ > (0 : Int)⌝⦄
       scheduleCourse courses ⦃⇓p'_spec_ret =>
       ⌜let result := p'_spec_ret.1;
-        (0 : Int) ≤ result ∧ result ≤ PastaLean.pyLen courses⌝⦄ :=
+        let p'post_courses := p'_spec_ret.2;
+        (0 : Int) ≤ result ∧ result ≤ PastaLean.pyLen p'post_courses⌝⦄ :=
   by
   try
     mvcgen [scheduleCourse, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
@@ -114,8 +115,10 @@ theorem scheduleCourse_correct :
     ∀ (courses : List (List Int)),
       (∀ c ∈ PastaLean.pyIter courses,
           (PastaLean.pyLen c = (2 : Int) ∧ c⦋(0 : Int)⦌ > (0 : Int)) ∧ c⦋(1 : Int)⦌ > (0 : Int)) →
-        let result := (scheduleCourse courses).run.1;
-        (0 : Int) ≤ result ∧ result ≤ PastaLean.pyLen courses :=
+        let p'_ret := (scheduleCourse courses).run;
+        let result := p'_ret.1;
+        let p'post_courses := p'_ret.2;
+        (0 : Int) ≤ result ∧ result ≤ PastaLean.pyLen p'post_courses :=
   by
   intro courses hpre
   exact scheduleCourse_spec hpre

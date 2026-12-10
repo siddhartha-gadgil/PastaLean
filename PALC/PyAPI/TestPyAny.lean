@@ -56,3 +56,14 @@ If this seems odd, the below snippet is from Python Repl:
 
 -- Boxing round-trips by equality.
 #guard (toValue (5 : Int)) == PyAny.int 5
+
+-- `PyAny`'s order is PARTIAL: `1 <= "a"` is false, which is Python raising `TypeError`. The
+-- generic `Ord`-derived fallbacks must not win here even where a converted library opens them,
+-- because `Ord PyAny` collapses incomparable tags to `.eq` — taking that route would make
+-- `1 <= "a"` true and silently discharge every comparability side condition a heap proof carries.
+section
+open scoped PastaLean.Generic
+#guard decide ((1 : PyAny) ≤ ("a" : PyAny)) == false
+#guard decide ((1 : PyAny) < ("a" : PyAny)) == false
+#guard decide ((1 : PyAny) ≤ (2 : PyAny)) == true
+end

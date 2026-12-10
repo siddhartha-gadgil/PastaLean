@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import shlex
 import sys
 from pathlib import Path
 
@@ -141,6 +142,72 @@ Source: `{source}`
 """
 
 
+def _split_lean_module(lean_code: str, namespace: str,
+                       specs_binders: str = "") -> tuple[list[str], list[str], list[str]]:
+    """Split a generated library module into (preamble, definition blocks, theorem blocks).
+
+    A block is one top-level declaration: it starts at a non-indented, non-empty line and runs to
+    the next one. A block whose first line is `theorem` (or the `@[spec]` attribute that precedes
+    one) states a contract; everything else defines code. `specs_binders` is appended to the
+    element-type binder of the theorem half only: a contract can need assumptions the code does not.
+    """
+    lines = lean_code.splitlines()
+    start = next(i for i, ln in enumerate(lines) if ln.startswith(f"namespace {namespace}"))
+    end = max(i for i, ln in enumerate(lines) if ln.startswith(f"end {namespace}"))
+    preamble, body = lines[: start + 1], lines[start + 1 : end]
+    blocks: list[list[str]] = []
+    for ln in body:
+        if ln and not ln[0].isspace() and blocks and blocks[-1]:
+            blocks.append([])
+        if not blocks:
+            blocks.append([])
+        blocks[-1].append(ln)
+    defs, thms = [], []
+    for block in blocks:
+        head = next((ln for ln in block if ln.strip()), "")
+        text = "\n".join(block)
+        if head.startswith("variable "):
+            # The bound element type both halves are written over.
+            defs.append(text)
+            lines_ = text.split("\n")
+            lines_[0] += specs_binders
+            thms.append("\n".join(lines_))
+        elif head.startswith(("theorem ", "@[spec]")):
+            thms.append(text)
+        else:
+            defs.append(text)
+    return preamble, defs, thms
+
+
+def _splice_hand_proof(block: str, proofs: dict[str, str]) -> str:
+    """Replace a generated theorem's placeholder tactics with the hand-written proof for it.
+
+    The statement stays exactly as generated — only the script after `by` is substituted, which is
+    the one part of a converted library that is written by hand.
+    """
+    lines = block.splitlines()
+    name = next((ln.split()[1].rstrip(":") for ln in lines if ln.startswith("theorem ")), None)
+    if name is None or name not in proofs:
+        return block
+    cut = next((i for i, ln in enumerate(lines)
+                if ln.strip() == "by" or ln.rstrip().endswith(":= by")), None)
+    if cut is None:
+        return block
+    head = lines[: cut + 1]
+    if head[-1].strip() == "by":
+        head[-1] = "  by"
+    body = ["  " + ln if ln.strip() else ln for ln in proofs[name].strip("\n").splitlines()]
+    trailing = [ln for ln in reversed(lines) if not ln.strip()]
+    return "\n".join(head + body + trailing)
+
+
+def _read_proof_sidecar(directory: Path) -> dict[str, str]:
+    """`<dir>/<theorem>.lean` holds the tactic script for that generated theorem, and nothing else."""
+    if not directory.is_dir():
+        raise SystemExit(f"no such proof directory: {directory}")
+    return {f.stem: f.read_text(encoding="utf-8") for f in sorted(directory.glob("*.lean"))}
+
+
 def _library_target(args) -> tuple[Path, str, Path]:
     """Resolve `pastalean library <path>` to (source .py, Lean namespace, output .lean).
 
@@ -155,7 +222,10 @@ def _library_target(args) -> tuple[Path, str, Path]:
     path = Path(args.path)
     if path.is_dir():
         lib = path.name
-        sources = [path / "cpython" / f"{lib}_core.py", path / "cpython" / f"{lib}.py"]
+        # A contracts copy wins: it is the same algorithm with `Requires`/`Ensures` added, so
+        # converting it is what gives the module its specs.
+        sources = [path / "cpython" / f"{lib}_core.contracts.py",
+                   path / "cpython" / f"{lib}_core.py", path / "cpython" / f"{lib}.py"]
         source = next((p for p in sources if p.is_file()), None)
         if source is None:
             raise SystemExit(f"no {lib}_core.py or {lib}.py under {path / 'cpython'}")
@@ -177,6 +247,9 @@ def cmd_library(args) -> int:
     """Convert a Python module into a Lean module of the `Libraries` library."""
     source, namespace, output = _library_target(args)
     args.library_namespace = namespace
+    # A library is the runtime other programs are lowered onto, so it is translated STRICTLY: a
+    # best-effort degradation here is a silent wrong answer at every call site, not a local gap.
+    args.strict = True
     args.generic_element = GENERIC_ELEMENT if args.generic else None
     with _session_from(args) as session:
         result = session.translate_file(source)
@@ -191,11 +264,60 @@ def cmd_library(args) -> int:
     command = " ".join(["pastalean", "library", str(args.path)]
                        + (["--namespace", namespace] if args.namespace else [])
                        + (["-o", str(output)] if args.output else [])
-                       + ([] if args.generic else ["--no-generic"]))
+                       + ([] if args.generic else ["--no-generic"])
+                       + (["--specs-out", str(args.specs_out)] if args.specs_out else [])
+                       + [a for m in (args.specs_import or []) for a in ("--specs-import", m)]
+                       + [a for b in (args.specs_binder or [])
+                          for a in ("--specs-binder", shlex.quote(b))]
+                       + (["--proofs", str(args.proofs)] if args.proofs else []))
     banner = LIBRARY_BANNER.format(command=command, source=source)
-    output.write_text(banner + "\n" + result.lean_code + "\n", encoding="utf-8")
-    print(f"wrote {output} ({len(result.lean_code.splitlines())} lines)", file=sys.stderr)
+    if not args.specs_out:
+        output.write_text(banner + "\n" + result.lean_code + "\n", encoding="utf-8")
+        print(f"wrote {output} ({len(result.lean_code.splitlines())} lines)", file=sys.stderr)
+        return 0
+    # The contracts live in a module of their own because the proofs that discharge them are stated
+    # ABOUT the definitions: they must be elaborated after this module and imported before that one,
+    # which a single file cannot do.
+    code, specs = _split_library_specs(result.lean_code, namespace, args, banner)
+    output.write_text(code, encoding="utf-8")
+    specs_out = Path(args.specs_out)
+    specs_out.write_text(specs, encoding="utf-8")
+    print(f"wrote {output} ({len(code.splitlines())} lines) and "
+          f"{specs_out} ({len(specs.splitlines())} lines)", file=sys.stderr)
     return 0
+
+
+def _split_library_specs(lean_code: str, namespace: str, args, banner: str) -> tuple[str, str]:
+    """Split a converted library into its definitions and a module holding its contracts."""
+    binders = "".join(" " + b for b in args.specs_binder or [])
+    preamble, defs, thms = _split_lean_module(lean_code, namespace, binders)
+    proofs = _read_proof_sidecar(Path(args.proofs)) if args.proofs else {}
+    unused = sorted(set(proofs) - {ln.split()[1].rstrip(":") for b in thms
+                                   for ln in b.splitlines() if ln.startswith("theorem ")})
+    if unused:
+        raise SystemExit(f"proof sidecar names no generated theorem: {', '.join(unused)}")
+    thms = [_splice_hand_proof(b, proofs) for b in thms]
+    specs_namespace = args.specs_namespace or namespace + "Spec"
+    head = []
+    for line in preamble:
+        if line.startswith("import PastaLean.PyAPI"):
+            # `taste?` is the placeholder closer in every generated proof, so the contracts module
+            # needs the tactic even though it lives inside `Libraries`.
+            head += [f"import {namespace}", "import PastaLean.PyVerify.AssertTactic"]
+            head += [f"import {m}" for m in args.specs_import or []]
+        elif line.startswith("open PastaLean"):
+            head += [line, f"open {namespace}"]
+        elif line.startswith("set_option maxHeartbeats"):
+            # The code half holds definitions; this half holds the PROOFS, and a loop invariant
+            # discharged by hand costs several times what elaborating a `def` does.
+            head.append("set_option maxHeartbeats 4000000")
+        elif line.startswith(f"namespace {namespace}"):
+            head.append(f"namespace {specs_namespace}")
+        else:
+            head.append(line)
+    code = banner + "\n" + "\n".join(preamble + defs) + f"\n\nend {namespace}\n"
+    specs = banner + "\n" + "\n".join(head + thms) + f"\n\nend {specs_namespace}\n"
+    return code, specs
 
 
 def cmd_translate(args) -> int:
@@ -675,6 +797,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="Convert over a bound element type, so the module serves heaps/containers of any "
              "element rather than only the dynamic `PyAny`. Default: on. --no-generic pins every "
              "position inference leaves dynamic to `PyAny`.",
+    )
+    p_library.add_argument(
+        "--specs-out",
+        help="Write the generated `@[spec]` contracts to this Lean file instead of leaving them "
+             "in the converted module. The proofs that discharge them are about the definitions, "
+             "so they can only be elaborated between the two.",
+    )
+    p_library.add_argument("--specs-namespace", help="Namespace for --specs-out. Default: <ns>Spec.")
+    p_library.add_argument(
+        "--specs-binder", action="append", default=[],
+        help="An extra binder for the contracts module's element type, e.g. a lawfulness "
+             "assumption the definitions do not need but their contracts do. Repeatable.",
+    )
+    p_library.add_argument(
+        "--specs-import", action="append", default=[],
+        help="A Lean module the contracts module imports (the proofs). Repeatable.",
+    )
+    p_library.add_argument(
+        "--proofs",
+        help="Directory of hand-written proof scripts, one `<theorem-name>.lean` per generated "
+             "theorem, holding the tactics that replace its `sorry` placeholder. The statement is "
+             "never touched: only the script after `by` comes from here.",
     )
     _add_translation_flags(p_library)
     # A library has no runnable twin and no `main`: emit the provable declarations only.

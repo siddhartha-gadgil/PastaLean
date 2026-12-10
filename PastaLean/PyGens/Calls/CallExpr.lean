@@ -502,6 +502,16 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
     let mut allArgJsons : Array Json := #[]
     let mut funcIdent : TSyntax `term ← `("")
 
+    -- `Implies(a, b)`. In condition position each side already lowered to a `Prop`, so the clause is
+    -- the arrow itself; in value position they are `Bool` and `pyImplies` (which takes Python
+    -- truthiness) applies.
+    if funcJson.getObjValAs? String "library_module" == .ok "passta" &&
+        funcJson.getObjValAs? String "library_member" == .ok "Implies" &&
+        argsArray.size == 2 && (← getPropCondition) then
+      let a ← truthyConditionTerm argsArray[0]! argsCodes[0]!
+      let b ← truthyConditionTerm argsArray[1]! argsCodes[1]!
+      return ← `($a → $b)
+
     match ← lowerSpecialCallTerm? funcJson argsArray argsCodes keyWordsMap with
     | some lowered => return lowered
     | none => pure ()

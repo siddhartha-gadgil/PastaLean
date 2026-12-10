@@ -106,24 +106,71 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
   `sub`, `finditer`, `subn`, `Pattern.groups`/`groupindex`, `Match.groupdict`, `re.error` details.
 - Class-library declarations (`Libraries/datetime/Mapping.lean`) are JSON written by hand-maintained
   tooling; a checker that they agree with the Lean signatures would catch drift.
-- **`heapq.nsmallest` / `nlargest` / `merge`** have no runtime: `Converted.lean` is the translation of
-  `cpython/heapq_core.py`, and the rest of `heapq.py` does not convert yet. `merge` is a true
-  generator (`yield from`); `nsmallest`/`nlargest` are blocked by `driver.py`'s
-  `_name_used_as_value` kill switch — one local alias (`_heapreplace = _heapreplace_max`) stops
-  mutated-parameter threading for that function everywhere. Distinguish a local alias that is only
-  ever CALLED from a genuine escape (`sorted(xs, key=f)`), and the whole module converts.
+- **`heapq.nsmallest` / `nlargest` convert but are not dispatched; `merge` is out of scope.** The
+  stateful iterator they need — `it = iter(xs)` partly drained by `zip(range(n), it)` and resumed by
+  a later `for elem in it` — is now modelled by `src/transpile/stateful_iter.py`, which rewrites such
+  a name into a CURSOR holding the elements not yet produced. CPython's `nsmallest` body translates
+  and runs correctly (`example_scripts/libraries/heapq_nsmallest.py`). What is still missing is the
+  LIBRARY side: `heapq/Mapping.lean` maps no `nsmallest`/`nlargest`, so `heapq.nsmallest(...)` still
+  degrades, and `Libraries/TypeBehaviour.lean` deliberately promises no type for it. Two shapes of
+  the CPython text also resist: the `object()` sentinel plus `is` test in the `n == 1` short-cut, and
+  the empty-heap exit `return result`, which returns a list of PAIRS where every other return gives a
+  list of ELEMENTS.
+  `merge` needs more than a cursor: bound methods that alias and mutate their receiver (`h.append`,
+  `it.__next__`, `next.__self__`) and a heap element holding a callable, which `PyAny` has no arm for
+  and cannot grow one (it needs `DecidableEq` and `Repr`, which Lean has for no function type).
+  Generators are NOT the obstacle — `PyGens/Transform/GeneratorLower.lean` handles `yield` /
+  `yield from` and copes with `merge`'s body shape; `merge` is refused today only by a syntactic
+  `while True` guard that cannot see the loop exits by a propagating `StopIteration`.
 
 ## Translator
 
-- **`lake build PastaBench` is red on stale goldens.** PastaBench is not a default lake target, so
-  neither `lake build` nor PALC covers it, and its `Generated.lean` files were last regenerated before
-  sets became hash-backed (`a3347abc`): they still ascribe `let mut s : List Int := PastaLean.pySet …`
-  while `pySet : List α → PySet α`. Known hits: `NumberOfExcellentPairs`,
-  `NumberOfDifferentSubsequencesGcds`, `LengthOfTheLongestValidSubstring`,
-  `FindAValueOfAMysteriousFunctionClosestToTarget` (the last one in its hand-written `Proofs.lean`
-  restatement too), plus a `simp` failure in `CountTestedDevicesAfterTestOperations`. A
-  `pastabench.py regen` sweep should fix the generated half; the restatements need updating by hand.
-  Then put PastaBench behind something that runs, or it will rot again.
+- **A user function that mutates a list parameter THROUGH a library mutator loses the mutation.**
+  `def bump(h, x): heapq.heappush(h, x)` is emitted returning `Unit`, so the caller never sees the
+  push and gets `[]`. The mutated-parameter threading in `driver.py` recognises a direct assignment
+  to a parameter but not a library member's `mutator` writing through it, so the function is never
+  marked as threading `h`. Pre-existing and independent of `stateful_iter.py`, which only made it
+  easy to hit.
+
+- **A generically-converted library needs an explicit lawfulness binder to carry a contract, and
+  only `PyAny` has one.** `Generic.LawfulPyOrd` (`PyAPI/CommonProtocols/Sorting.lean`) is the three
+  order facts a heap proof needs; the instance is proved for `PyAny` in
+  `Libraries/heapq/proofs/Basic.lean`. There is deliberately no `[Ord α] → LawfulPyOrd α` default,
+  because `Ord` carries no laws and the statement is false at a lawless instance (take `Ord Int`
+  with `PyOrd.blt := fun _ _ => false`, or the 3-cycle on `Fin 3`, where `is_heap` is unsatisfiable
+  on every permutation). The consequence is that a monomorphic heap (`list[int]`) cannot yet use the
+  proved contracts: someone has to supply `LawfulPyOrd Int`, most likely as a low-priority instance
+  derived from `Std.TransOrd`.
+  TRAP, now guarded in `PALC/PyAPI/TestPyAny.lean`: `Ord PyAny` collapses INCOMPARABLE to `.eq`, so
+  a low-priority `[Ord α] → PyLe α` default would make `1 ≤ "a"` true, silently removing the need
+  for `Comparable` and making every heap theorem unfaithful to Python while still compiling. That is
+  why `driver.py` BINDS `[PyLe αₚ]` in the generic preamble instead of letting it be derived.
+
+- **A contracted function with no proof sidecar can HANG the build.** The generated placeholder is
+  `mvcgen [...]` then `try taste?` then `all_goals sorry`, and on a large postcondition `taste?`'s
+  `simp_all` does not come back — one `heapq` spec took 53 minutes before it was killed. Worse, the
+  generated module is imported by `Libraries`, which `py2lean` needs, so the transpiler cannot be
+  rebuilt to regenerate the file that is hanging it. `taste?` needs its own heartbeat budget.
+
+- **`pastalean refute` cannot see a postcondition that does not mention `Result()`.**
+  `src/refute/obligations.py:105-107` selects only `Ensures` clauses satisfying `_mentions_result`,
+  so a void mutator's entire contract is invisible to counterexample search. That is exactly the
+  shape a library like `heapq` needs, and refute would have caught `⦃True⦄ heapify x ⦃is_heap x⦄`
+  being false in seconds.
+
+- **`try`/`except`/`else` folds the `else` body into the `try`.** An exception raised by the `else`
+  branch is caught by the handler instead of propagating, which CPython would not do.
+
+- **`lake build PastaBench` is red on four goldens, and nothing routine runs it.** PastaBench is not
+  a default lake target, so neither `lake build` nor PALC covers it. A full
+  `.venv/bin/python PastaBench/pastabench.py regen` now writes 465/465 without degrading, but four
+  of the regenerated modules do not elaborate, each from type inference in the working tree rather
+  than from the contract pipeline: `ContinuousSubarrays` and
+  `LongestContinuousSubarrayWithAbsoluteDiffLessThanOrEqualToLimit` now ascribe
+  `sortedcontainers.pySortedListEmpty` as `PySet Int` while indexing it as a list;
+  `CircularPermutationInBinaryRepresentation` gets `Array ℤ` where the ascription says `List ℤ`; and
+  `MinimumTimeToCompleteTrips` renames a LOCAL named `time` to `time'rn`, which then resolves to
+  `Type`. Then put PastaBench behind something that runs, or it will rot again.
 
 - **`mvcgen` is deprecated syntax** (`use `vcgen` instead`, since 2026-08-21), and the whole
   `Std.Do` proof mode is deprecated in favour of `Std.WP` (2026-09-23). Our loop proofs and the
@@ -133,7 +180,10 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
   `set_option linter.deprecated.syntax false`), and `Std.WP` ships no replacement for the `⦃⌜P⌝⦄ prog
   ⦃⇓r => ⌜Q⌝⦄` triple our specs are written in — so we would be inventing the encoding ahead of
   upstream. `vcgen` does reuse the same `invariants ·` syntax, so the move should be mostly
-  mechanical once the triple lands.
+  mechanical once the triple lands. Migrating may also be the only lever on `heapq`'s build cost:
+  `mvcgen` on the generated `heapsort` takes ~22 s before the first case is reached (one internal
+  `rfl` accounts for ~18 s of it), and that is independent of the simp set it is given — no
+  `[-lemma]` erasure, and no change to the hand-written tactic script, moves it.
 
 - **Mutating a container's elements through a loop variable** (`for ls in lists: ls.append(42)`) does
   not write back under value semantics (refute reports it as `FIDELITY_BUG`).

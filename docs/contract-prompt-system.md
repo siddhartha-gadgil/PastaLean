@@ -41,13 +41,14 @@ The contract vocabulary (each is `(bool) -> bool`):
 
 Plus `Result()` / `ResultT(v)`, valid only inside an `Ensures` (or an `Assert` about the return).
 
-THAT LIST IS EXHAUSTIVE. These six markers are the only ones mapped to Lean
-(`Libraries/passta/Mapping.lean`). **NEVER use `Forall`, `ForAll`, `forall`, `Old`, `Implies`,
+THAT LIST IS EXHAUSTIVE, plus `Implies(a, b)` for implication and `Old(p)` for a mutated
+parameter's entry value. These are the only markers mapped to Lean
+(`Libraries/passta/Mapping.lean`). **NEVER use `Forall`, `ForAll`, `forall`,
 `Refute`, `Exsures`, `Unfold`, `Reveal`, or `isNaN`.** Some do not exist at all and raise
 `NameError` on every call; the rest exist in the Python shim but have NO Lean mapping, and several
-(`Implies`, `Forall`) simply `return True` — so a contract built from them is silently VACUOUS: it
-looks like a specification, passes at runtime, and proves nothing. Every one of these has been
-found in shipped benchmark contracts; do not reintroduce them.
+(`Forall`, `Unfold`, `Reveal`) simply return their argument — so a contract built from them is
+silently VACUOUS: it looks like a specification, passes at runtime, and proves nothing. Every one of
+these has been found in shipped benchmark contracts; do not reintroduce them.
 
 For quantification use the Python builtins **`all(...)` / `any(...)`** over a single-generator
 comprehension. In a contract these lower to genuine `∀` / `∃`:
@@ -56,7 +57,8 @@ comprehension. In a contract these lower to genuine `∀` / `∃`:
     all(p(x) for x in xs if c(x)) ->  ∀ x ∈ xs, c x → p x
     any(p(x) for x in xs)        ->  ∃ x ∈ xs, p x
 
-Write `not q or p` for implication (there is no `Implies`). NEST single-generator comprehensions
+For implication write `Implies(q, p)`, which lowers to `q → p` in a contract (`not q or p` also
+works). NEST single-generator comprehensions
 rather than using a multi-clause one — `all(all(... for j in ...) for i in ...)` lowers to real
 quantifiers, whereas `all(... for i in ... for j in ...)` falls back to an inert Bool fold.
 
@@ -295,14 +297,18 @@ def change_base(x: int, base: int):
     return ret or "0"
 ```
 
-If you genuinely need the entry value, snapshot it above the contracts (`x_0 = x`) and use `x_0`.
+For a mutated PARAMETER the entry value has a name: `Old(p)`. The bare `p` in an `Ensures` is
+always its exit value, so a claim relating the two is written with both —
+`Ensures(len(xs) == len(Old(xs)) + 1)`. `Old` is spec-only: under CPython it is the identity, so an
+`Old`-bearing clause is not checked at runtime. For a mutated LOCAL there is no such binder;
+snapshot it above the contracts (`x_0 = x`) and use `x_0`.
 
 ## Before you finish — self-check
 
-1. Only the six markers plus `Result()`; no `Forall`/`Implies`/`Old`/etc.
+1. Only the six markers plus `Result()`, `Implies()` and `Old()`; no `Forall`/`Refute`/etc.
 2. Every name in every contract is in scope AT THAT POINT (nothing defined below it).
 3. No `Ensures` on a nested helper.
-4. No postcondition mentions a loop-mutated variable (use a snapshot).
+4. No postcondition mentions a loop-mutated LOCAL (use a snapshot; a parameter has `Old`).
 5. Runtime behaviour is byte-identical to the original.
 6. The spec is not a restatement, not trivially weak, and not satisfiable by a wrong answer.
 7. `Requires` admits every input the function legitimately handles.

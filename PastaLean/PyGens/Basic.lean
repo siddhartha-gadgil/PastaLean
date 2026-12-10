@@ -572,12 +572,22 @@ def isQuantifiedAllAnyJson (json : Json) : Bool :=
             | _ => false)
      | _ => false)
 
+/-- A contract `Implies(a, b)` call. In condition position it lowers to the `Prop` arrow, so the
+truthiness sites must leave it alone; in value position to `pyImplies`, already a `Bool`. -/
+def isImpliesCallJson (json : Json) : Bool :=
+  json.getObjValAs? String "node_type" == .ok "Call" &&
+    (match (json.getObjVal? "func").toOption with
+     | some func =>
+         func.getObjValAs? String "library_module" == .ok "passta" &&
+           func.getObjValAs? String "library_member" == .ok "Implies"
+     | none => false)
+
 /-- Lower a condition expression, applying Python truthiness (`pyTruthy`) unless it already
 produces a `Bool`. Used by `if`/`while`/`if`-expression lowering. -/
 def truthyConditionTerm (json : Json) (code : TSyntax `term) : PygenM (TSyntax `term) := do
   -- A quantified `all`/`any` already lowered to a decidable `∀`/`∃` Prop — usable directly as an `if`
   -- condition; wrapping it in `pyTruthy` (which wants a `Bool`) is a type error.
-  if conditionIsBoolean json || isQuantifiedAllAnyJson json then pure code
+  if conditionIsBoolean json || isQuantifiedAllAnyJson json || isImpliesCallJson json then pure code
   else `($(mkIdent ``PastaLean.pyTruthy) $code)
 
 /-- A JSON node that lowers to a Lean `String` value: a string literal or an f-string. Used to

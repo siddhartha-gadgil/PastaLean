@@ -39,6 +39,10 @@ def contractArg? (stmt : Json) : Option (String × Json) :=
 /-- A JSON `Name` node with the given identifier. -/
 def nameJson (id : String) : Json := Json.mkObj [("node_type", Json.str "Name"), ("id", Json.str id)]
 
+/-- The spec binder holding a threaded parameter's value on EXIT. `'` is invalid in a Python
+identifier, so this can never collide with a user name. -/
+def postParamName (p : String) : String := "p'post_" ++ p
+
 /-- If `j` is a call to the `passta` result marker `Result()` / `ResultT(v)`, the member name; else
 `none`. `Result()` denotes the function's return value, only meaningful in a postcondition. -/
 def resultCallMember? (j : Json) : Option String :=
@@ -93,6 +97,32 @@ partial def substNameWith (name : String) (repl : Json) (j : Json) : Json :=
     | .arr a => Json.arr (a.map (substNameWith name repl))
     | .obj kvs => Json.mkObj (kvs.toList.map (fun (k, v) => (k, substNameWith name repl v)))
     | other => other
+
+/-- If `j` is a call to the `passta` entry-value marker `Old(e)`, its argument; else `none`. -/
+def oldCallArg? (j : Json) : Option Json :=
+  if jsonNodeType? j == some "Call" then
+    match (j.getObjVal? "func").toOption, (j.getObjValAs? (Array Json) "args").toOption with
+    | some func, some args =>
+      if func.getObjValAs? String "library_module" == .ok "passta" &&
+          func.getObjValAs? String "library_member" == .ok "Old" then args[0]? else none
+    | _, _ => none
+  else none
+
+/-- A postcondition's view of the mutated parameters: a bare `p` is its EXIT value, which the spec
+binds as `p'post_p`, and `Old(p)` is its ENTRY value, which the triple already binds as `p`. So the
+rename walks the clause, and at an `Old` it drops the marker and leaves what it wraps alone. -/
+partial def renameThreadedPost (threaded : Array String) (j : Json) : Json :=
+  match oldCallArg? j with
+  | some a => a
+  | none =>
+    if j.getObjValAs? String "node_type" == .ok "Name" then
+      match j.getObjValAs? String "id" with
+      | .ok id => if threaded.contains id then nameJson (postParamName id) else j
+      | _ => j
+    else match j with
+      | .arr a => Json.arr (a.map (renameThreadedPost threaded))
+      | .obj kvs => Json.mkObj (kvs.toList.map (fun (k, v) => (k, renameThreadedPost threaded v)))
+      | other => other
 
 /-- Drop the verification-only postcondition markers from a body: every `Ensures` (all are postcondition
 conjuncts now) and any `Result()`-bearing `Assert`. A non-`Result` `Assert` stays — it's an in-body
@@ -206,7 +236,10 @@ def contractShape? (fnName : String) (referenceFn : Bool) (paramNames : Array St
       concls.map (substResultWith callNode)
     | false, some e => concls.map (substResultWith e)
     | false, none => concls
-  return some (clean, lets, hyps, concl)
+  -- Nothing is mutated on this track, so `Old(e)` is `e`; the marker is dropped rather than left
+  -- for codegen, which would read as if the two values could differ.
+  let dropOld := renameThreadedPost #[]
+  return some (clean, lets, hyps.map dropOld, concl.map dropOld)
 
 /-- Build `@[taste_ingr] theorem <thmName> : ∀ params, <hyps> → (let-binders; <concl>) := by taste?`
 from extracted proof data. Shared by the lone-assert promotion (`theoremShape?`) and the contract
@@ -349,7 +382,12 @@ def loopInvOf (declaredOrder : Array String) (forNode : Json) : Option LoopInv :
       match contractArg? s with
       | some ("Invariant", arg) => some arg
       | _ => none
-    let accumulators := declaredOrder.filter fun v => loopBody.any (jsonAssignsName · v)
+    -- A name the loop mutates through a METHOD (`out.append(v)`) is no `Assign` in the IR — the
+    -- rewrite into one happens in codegen — but mvcgen still threads it, so the bullet must bind it.
+    -- `for_assigned_names` (from `toplevel_state`) is where those names are already recorded.
+    let forAssigned := (forNode.getObjValAs? (Array String) "for_assigned_names").toOption.getD #[]
+    let accumulators := declaredOrder.filter fun v =>
+      loopBody.any (jsonAssignsName · v) || forAssigned.contains v
     let accMutations := accumulators.filterMap fun a =>
       (accContribution? loopBody a).map (fun e => (a, e))
     let hasEarlyExit := loopBody.any jsonHasEarlyExit
@@ -390,7 +428,8 @@ def loopInvOfWhile (declaredOrder : Array String) (whileNode : Json) : Option Lo
 Strips `Requires`/`Assume` (→ precondition), keeps everything else (so `Ensures` stay as in-body
 checkpoints and `Invariant` markers stay as provable checkpoints), and records per-loop invariant
 data. `none` when there is no contract marker. -/
-def monadicContractInfo? (body : Array Json) : Option MonadicContract := Id.run do
+def monadicContractInfo? (paramNames : Array String) (threadedParams : Array String)
+    (body : Array Json) : Option MonadicContract := Id.run do
   let declared := declaredMutOrder body
   let mut requires : Array Json := #[]
   let mut ensures : Array Json := #[]
@@ -451,11 +490,22 @@ def monadicContractInfo? (body : Array Json) : Option MonadicContract := Id.run 
     if jsonNodeType? s == some "Assign" then
       if let .ok tname := (s.getObjVal? "target").bind (·.getObjValAs? String "id") then
         if let .ok val := s.getObjVal? "value" then
-          if (body.foldl (fun acc st => acc + (if jsonAssignsName st tname then 1 else 0)) 0) == 1 then
+          -- Only a fresh local is a snapshot. A PARAMETER is already bound by the triple, so
+          -- substituting its rebinding (`p = p // g`, or a threading-synthesized
+          -- `heap = _siftdown heap …`) rewrites both clauses into the post-assignment expression —
+          -- a precondition about work not yet done. Mirrors the pure track's guard above.
+          if !paramNames.contains tname && !jsonRefsName val tname &&
+              (body.foldl (fun acc st => acc + (if jsonAssignsName st tname then 1 else 0)) 0) == 1 then
             let val' := snaps.foldl (fun e (n, rv) => substNameWith n rv e) val
             snaps := snaps.push (tname, val')
   let inline (e : Json) : Json := snaps.foldl (fun x (n, rv) => substNameWith n rv x) e
-  return some { cleanBody := clean, requires := requires.map inline, ensures := ensures.map inline, retName, loops }
+  -- A mutated parameter named in `Ensures` means its FINAL value, which the spec binds as
+  -- `p'post_<p>`; the bare parameter stays the ENTRY value. Rename BEFORE inlining, so a snapshot
+  -- (`initial_sum = sum(nums)`) still expands over the entry `nums` — renaming afterwards would
+  -- re-point it at the final one and quietly turn `sum(nums) == initial_sum + k` into `s = s + k`.
+  let renamePost (e : Json) : Json := renameThreadedPost threadedParams e
+  return some { cleanBody := clean, requires := requires.map inline,
+                ensures := ensures.map (fun e => inline (renamePost e)), retName, loops }
 
 /-- A contracted function whose loop is a single straight-line `while` carrying an `Invariant` and a
 `Decreases`. This is the shape we lower through `pyWhile` + `pyWhile_correct` (instead of mvcgen's
@@ -561,7 +611,9 @@ def whileContractShape? (paramNames : Array String) (substantive : Array Json) :
   let stateVars := initOrder.filter (carried.contains ·)
   if stateVars.isEmpty || carried.any (!initVals.contains ·) then return none
   let inits := stateVars.map (initVals.get! ·)
-  return some { requires, ensures, retExpr, stateVars, inits, test, invariants, decreases, bodyAssigns }
+  return some { requires := requires.map (renameThreadedPost #[]),
+                ensures := ensures.map (renameThreadedPost #[]),
+                retExpr, stateVars, inits, test, invariants, decreases, bodyAssigns }
 
 /-- One invariant bullet for a loop. The predicate relates the accumulators to `cur.prefix`:
 * user `Invariant(...)` markers, conjoined — for a `range` loop the loop variable is bound to
@@ -654,10 +706,20 @@ def buildBullets (li : LoopInv) : PygenM (Array (TSyntax `term)) := do
 `Assume`; the postcondition stays `True` (`Ensures`/`Assert` are proved as in-body checkpoints). -/
 def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable : Bool)
     (argInfos : Array (TSyntax `ident × Option (TSyntax `term)))
-    (info : MonadicContract) (threadedCount : Nat) : PygenM (TSyntax `command) :=
+    (info : MonadicContract) (threadedParams : Array String) (threadedHasValue : Bool) :
+    PygenM (TSyntax `command) :=
     withFreshVariables do
   let paramIdents : Array (TSyntax `ident) := argInfos.map (·.1)
   for p in paramIdents do addVar p.getId
+  -- A generic conversion's element type is a section `variable`, which Lean includes only when the
+  -- statement NAMES it. Auto-bound `heap` would otherwise get a fresh metavariable that nothing
+  -- determines, leaving `[PyOrd ?α]` stuck, so the triple ascribes each parameter it knows a type
+  -- for. A monomorphic conversion needs none of this and keeps the bare names.
+  let generic? ← getGenericElem
+  let paramArgs : Array (TSyntax `term) ← argInfos.mapM fun (p, ty?) =>
+    match generic?, ty? with
+    | some _, some ty => `(($p : $ty))
+    | _, _ => `($p)
   let preProps ← info.requires.mapM (fun r => withPropCondition true (getCode r `term))
   let pre ← conjoin preProps
   let bullets := (← info.loops.mapM buildBullets).flatten
@@ -699,7 +761,7 @@ def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable
     -- a `sorry` (it compiles); an unsolved-goals *error* it does not.
     let _ := mv
     let specOnly ← `(command| theorem $thmName :
-        ⦃⌜$pre⌝⦄ $fnName $paramIdents* ⦃⇓ _ => ⌜True⌝⦄ := by
+        ⦃⌜$pre⌝⦄ $fnName $paramArgs* ⦃⇓ _ => ⌜True⌝⦄ := by
           try (apply Std.Do.Triple.of_entails_wp; intro _; exact True.intro)
           all_goals sorry)
     return ⟨mkNullNode #[specOnly.raw]⟩
@@ -717,19 +779,39 @@ def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable
     -- the goal, and the `_correct` corollary below then cannot infer a parameter the precondition
     -- does not mention.
     let tupBinder := mkIdent `p'_spec_ret
-    let specCmd ← if threadedCount == 0 then
-        `(command| @[spec] theorem $thmName :
-            ⦃⌜$pre⌝⦄ $fnName $paramIdents* ⦃⇓ $retBinder => ⌜$post⌝⦄ := by
-              $mv:tactic
-              try taste?
-              all_goals sorry)
-      else
-        `(command| @[spec] theorem $thmName :
-            ⦃⌜$pre⌝⦄ $fnName $paramIdents*
-              ⦃⇓ $tupBinder => ⌜let $retBinder := $tupBinder.1; $post⌝⦄ := by
-              $mv:tactic
-              try taste?
-              all_goals sorry)
+    -- Arity of the returned tuple: the value (if any) followed by each threaded parameter.
+    let nTup := (if threadedHasValue then 1 else 0) + threadedParams.size
+    let valOffset := if threadedHasValue then 1 else 0
+    let postBinders : Array (TSyntax `ident) :=
+      threadedParams.map (fun q => mkIdent (postParamName q).toName)
+    -- Component `i` of a right-nested `Prod` of arity `nTup`.
+    let proj (base : TSyntax `term) (i : Nat) : PygenM (TSyntax `term) := do
+      let mut e := base
+      for _ in [0:i] do e ← `($e.2)
+      if i + 1 < nTup then e ← `($e.1)
+      return e
+    -- Bind every component, so an `Ensures` naming a mutated parameter reads its EXIT value
+    -- instead of silently resolving to the ∀-bound entry one.
+    let bindAll (base : TSyntax `term) : PygenM (TSyntax `term) := do
+      let mut body := post
+      for i in [0:threadedParams.size] do
+        let k := threadedParams.size - 1 - i
+        let e ← proj base (valOffset + k)
+        body ← `(let $(postBinders[k]!) := $e; $body)
+      if threadedHasValue then
+        let e ← proj base 0
+        body ← `(let $retBinder := $e; $body)
+      return body
+    let specBinder : TSyntax `ident :=
+      if threadedParams.isEmpty then retBinder
+      else if nTup == 1 then postBinders[0]! else tupBinder
+    let specPost ← if threadedParams.isEmpty || nTup == 1 then pure post
+      else bindAll ⟨tupBinder.raw⟩
+    let specCmd ← `(command| @[spec] theorem $thmName :
+        ⦃⌜$pre⌝⦄ $fnName $paramArgs* ⦃⇓ $specBinder => ⌜$specPost⌝⦄ := by
+          $mv:tactic
+          try taste?
+          all_goals sorry)
     -- A helper (`_`-prefixed) keeps only its supporting Hoare `_spec`; the readable `_correct`
     -- corollary is reserved for the one top-level function.
     -- The readable `.run` corollary below relies on `⦃P⦄ x ⦃⇓r => Q r⦄` being DEFEQ to `P → Q x.run`,
@@ -741,9 +823,13 @@ def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable
     -- Human-readable corollary: the same fact with the `Id` monad + Hoare braces stripped —
     -- `∀ params, Requires → (let result := (fn params).run; Ensures)` — proved straight from the
     -- triple (for `Id`, `⦃⌜P⌝⦄ x ⦃⇓r => ⌜Q r⌝⦄` is defeq to `P → Q x.run`, so `exact <spec> h` closes it).
-    let runResult ← if threadedCount == 0 then `(($fnName $paramIdents*).run)
-      else `(($fnName $paramIdents*).run.1)
-    let readableConcl ← `(let $retBinder := $runResult; $post)
+    let runResult ← `(($fnName $paramArgs*).run)
+    let readableConcl ← if threadedParams.isEmpty then `(let $retBinder := $runResult; $post)
+      else if nTup == 1 then `(let $(postBinders[0]!) := $runResult; $post)
+      else do
+        let runBinder := mkIdent `p'_ret
+        let body ← bindAll ⟨runBinder.raw⟩
+        `(let $runBinder := $runResult; $body)
     let hpre := mkIdent `hpre
     let mut body : TSyntax `term := readableConcl
     let proof ← if info.requires.isEmpty

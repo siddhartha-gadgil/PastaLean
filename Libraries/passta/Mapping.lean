@@ -12,6 +12,8 @@ def pythonPasstaMemberMap? (member : String) : Option Lean.Name :=
   | "Assume"    => some ``pyPassAssume
   | "Assert"    => some ``pyPassAssert
   | "Decreases" => some ``pyPassDecreases
+  | "Implies"   => some ``pyImplies
+  | "Old"       => some ``pyOld
   | _ => none
 
 end Libraries.passta

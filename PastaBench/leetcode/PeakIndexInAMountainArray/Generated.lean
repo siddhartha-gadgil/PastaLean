@@ -112,7 +112,7 @@ theorem peakIndexInMountainArray_spec :
           arr⦋left⦌ > arr⦋left +ₚ (1 : Int)⦌⌝⦄ :=
   by
   mvcgen [peakIndexInMountainArray, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start]
-  sorry
+  try sorry
   all_goals sorry
 
 theorem peakIndexInMountainArray_correct :

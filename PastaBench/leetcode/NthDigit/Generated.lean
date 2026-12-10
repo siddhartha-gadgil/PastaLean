@@ -95,7 +95,7 @@ def findNthDigit := fun (n : Int) ↦
 theorem findNthDigit_spec : ⦃⌜n ≥ (1 : Int)⌝⦄ findNthDigit n ⦃⇓result => ⌜(0 : Int) ≤ result ∧ result < (10 : Int)⌝⦄ :=
   by
   mvcgen [findNthDigit, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start]
-  sorry
+  try sorry
   all_goals sorry
 
 theorem findNthDigit_correct :

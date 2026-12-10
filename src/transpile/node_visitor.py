@@ -144,20 +144,36 @@ class ASTToJsonLeanVisitorBase:
             return self._is_foreign_module(stmt.module)
         return False
 
+    def _module_own_defs(self, module_node):
+        """Module-level names this file defines itself."""
+        return {n.name for n in module_node.body
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+
     def _compute_foreign_names(self, module_node):
         """Names bound by foreign imports anywhere in the module (so their later use can be
-        recognised and replaced)."""
+        recognised and replaced). A name the module itself defines is never foreign: the stdlib's
+        `try: from _heapq import *` C-accelerator override rebinds such a name, but the accelerator
+        is specified to behave exactly like the Python definition beside it, and that definition is
+        the one we can translate. Without this, every call to the overridden name degrades."""
+        own = self._module_own_defs(module_node)
         names = set()
         for node in ast.walk(module_node):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if self._is_foreign_module(alias.name):
                         # `import a.b.c` binds `a`; `import a.b as x` binds `x`.
-                        names.add(alias.asname or alias.name.split(".")[0])
+                        bound = alias.asname or alias.name.split(".")[0]
+                        if bound not in own:
+                            names.add(bound)
             elif isinstance(node, ast.ImportFrom):
                 if self._is_foreign_module(node.module):
                     for alias in node.names:
-                        names.add(alias.asname or alias.name)
+                        # `from X import *` binds no name we can see; the module's own defs stand.
+                        if alias.name == "*" and alias.asname is None:
+                            continue
+                        bound = alias.asname or alias.name
+                        if bound not in own:
+                            names.add(bound)
         # Propagate: a value derived from a foreign one is itself foreign
         # (`logger = logging.getLogger()` makes `logger` foreign), to a fixpoint.
         assigns = [n for n in ast.walk(module_node) if isinstance(n, (ast.Assign, ast.AnnAssign))]
@@ -172,7 +188,7 @@ class ASTToJsonLeanVisitorBase:
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 for tgt in targets:
                     for nm in ast.walk(tgt):
-                        if isinstance(nm, ast.Name) and nm.id not in names:
+                        if isinstance(nm, ast.Name) and nm.id not in names and nm.id not in own:
                             names.add(nm.id)
                             changed = True
         return names

@@ -46,11 +46,12 @@ PREAMBLE = "from contracts import *\n\n\n"
 
 # -- static gates ------------------------------------------------------------------------------
 
-expect_kind("forbidden Implies", PREAMBLE + """
+# `Implies` is mapped (`passta.pyImplies`, lowered to `→` in a contract), so it is NOT forbidden.
+expect_clean("mapped Implies", PREAMBLE + """
 def f(n: int) -> int:
     Ensures(Implies(n > 0, Result() > 0))
     return n
-""", "forbidden")
+""")
 
 expect_kind("forbidden Forall", PREAMBLE + """
 def f(xs: list) -> int:
@@ -58,11 +59,12 @@ def f(xs: list) -> int:
     return len(xs)
 """, "forbidden")
 
-expect_kind("forbidden Old", PREAMBLE + """
-def f(n: int) -> int:
-    Ensures(Result() == Old(n))
-    return n
-""", "forbidden")
+expect_clean("mapped Old", PREAMBLE + """
+def f(xs: list) -> int:
+    Ensures(len(xs) == len(Old(xs)) + 1)
+    xs.append(1)
+    return len(xs)
+""")
 
 # `Ensures` naming a local bound below it: UnboundLocalError on every call.
 expect_kind("name bound below", PREAMBLE + """

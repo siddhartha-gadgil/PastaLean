@@ -111,7 +111,7 @@ theorem mergeSimilarItems_spec :
   try
     mvcgen [mergeSimilarItems, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
     · ⇓cur => ⌜True⌝
-  simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
+  try simp_all (config := { zetaDelta := true }) [taste_ingr]; sorry
   all_goals sorry
 
 theorem mergeSimilarItems_correct :

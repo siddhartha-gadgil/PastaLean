@@ -127,7 +127,7 @@ theorem maxValue_spec :
           (left = maxSum ∨ _maxValue'sum left index +ₚ _maxValue'sum (left +ₚ (1 : Int)) (n -ₚ index) > maxSum)⌝⦄ :=
   by
   mvcgen [maxValue, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start]
-  simp_all (config := { zetaDelta := true }) [taste_ingr]; all_goals sorry
+  try simp_all (config := { zetaDelta := true }) [taste_ingr]; all_goals sorry
   all_goals sorry
 
 theorem maxValue_correct :

@@ -22,6 +22,19 @@ failures, not compile failures). These should either be supported or made to deg
       `try`. (Plain `raise` works; `try`/`except` without a return-in-body presumably works.)
 - [ ] **`*args` / `**kwargs` (variadic params)** — `def f(*nums, **opts)` then `sum(nums)` →
       `Unknown identifier nums`. Variadic parameters are parsed but never bound.
+- [ ] **Stateful (partially consumed) iterators** — `it = iter(xs)` drained by
+      `zip(range(n), it)` and then resumed by a later `for elem in it` restarts from the beginning,
+      because an iterator is modelled as the whole immutable `List`. Nothing warns. CPython's
+      `heapq.nsmallest(2, [5,1,4,2,3])` is `[1, 2]`; the eager-list model gives `[1, 1]`, wrong on
+      every input tried. `iter` is not in `pythonBuiltinMap?` at all — only the one-shot
+      `next(iter(e))` is special-cased, as `__pl_first` (`PyAPI/BuiltinRegistry.lean:56`).
+      Fixing it means an iterator *value* carrying its remaining elements, threaded through `zip`,
+      `map`, `enumerate` and comprehensions — a change to the value model, not a syntax gap.
+- [ ] **A mutating function named as a value silently loses its mutations** — if `f` mutates a
+      parameter and `f` is also mentioned as a value (`g = f`), `_name_used_as_value`
+      (`src/transpile/driver.py:2429`) drops return-threading for `f` *everywhere* and emits
+      `let _ := f xs v`. The mutation never reaches the caller. This is a WARNING, not an error,
+      even under `--strict`.
 - [ ] **Complex numbers** — `complex(x, y)`, `.real`, `.imag` → `Unknown identifier complex`.
 
 ## B. Detected-unsupported (already degrade cleanly to `pyUnsupported` placeholders)
@@ -29,7 +42,6 @@ failures, not compile failures). These should either be supported or made to deg
 Best-effort already contains these — they become no-op placeholders and don't break the file.
 Listed here as eventual real-support targets.
 
-- [ ] generators / `yield`
 - [ ] `async def` / `await`
 - [ ] `with` statements (context managers)  *(now degrades — see Done below)*
 - [ ] walrus `:=` (`NamedExpr`)
@@ -41,6 +53,14 @@ Listed here as eventual real-support targets.
 (`match` statements already work — not a gap.)
 
 ## Done
+- [x] **generators / `yield` / `yield from`** — `PyGens/Transform/GeneratorLower.lean` materialises
+      a generator eagerly to a `List` (`yield e` → `acc.append(e)`, `yield from it` →
+      `acc.extend(it)`), so every existing consumer of `PyIterable` works unchanged and every proof
+      about a generator is a proof about `List`. Covers conditional yields, early `return`,
+      recursive generators and generator pipelines; regression file
+      `example_scripts/general/generators.py`. Two limits: an *infinite* generator cannot be
+      materialised, and the guard that enforces this is syntactic — a `while True` exited only by a
+      propagating exception is refused even though it terminates.
 - [x] **`scipy.integrate.odeint`** — implemented as a fixed-step RK4 integrator
       (`Libraries/scipy/ScipyDef.lean` `pyScipyOdeint`); `np.linspace` made polymorphic so
       integer bounds (`np.linspace(0, 100, n)`) work. A full ODE simulation now transpiles,

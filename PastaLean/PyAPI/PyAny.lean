@@ -344,6 +344,7 @@ instance : BEq PyAny := ⟨PyAny.beq⟩
 
 instance : LT PyAny := ⟨fun a b => PyAny.blt a b = true⟩
 instance : Generic.PyOrd PyAny := ⟨PyAny.blt⟩
+instance : Generic.PyLe PyAny := ⟨PyAny.ble⟩
 instance : LE PyAny := ⟨fun a b => PyAny.ble a b = true⟩
 instance (a b : PyAny) : Decidable (a < b) := inferInstanceAs (Decidable (PyAny.blt a b = true))
 instance (a b : PyAny) : Decidable (a ≤ b) := inferInstanceAs (Decidable (PyAny.ble a b = true))

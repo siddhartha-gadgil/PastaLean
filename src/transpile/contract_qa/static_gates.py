@@ -6,8 +6,8 @@ needs a test run — so these run first and short-circuit the rest of the ladder
 
 Each check exists because a real shipped contract file failed exactly that way:
 
-  forbidden      `Implies`/`Forall` have no Lean mapping and `return True`, so the spec is vacuous;
-                 `Old`/`ForAll` are not defined at all and raise `NameError` on every call.
+  forbidden      `Forall`/`Unfold`/`Reveal` have no Lean mapping and return their argument, so the
+                 spec is vacuous; `ForAll` is not defined at all and raises `NameError`.
   scope          a contract argument is evaluated EAGERLY, in place, so naming a local bound below
                  it turns "returns a value" into "raises `UnboundLocalError`" on every call.
   nested_ensures a postcondition inside an inner `def` is attributed to the enclosing entry point
@@ -28,7 +28,7 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass, field
 
-from .unit import CONTRACT_MARKERS, FORBIDDEN_MARKERS, RESULT_MARKERS
+from .unit import CONTRACT_MARKERS, FORBIDDEN_MARKERS, MAPPED_HELPERS, RESULT_MARKERS
 
 import builtins as _builtins
 
@@ -171,7 +171,8 @@ def _module_names(tree: ast.Module) -> set[str]:
     for stmt in tree.body:
         out |= _bindings_of(stmt, descend=False)
         if isinstance(stmt, ast.ImportFrom) and any(a.name == "*" for a in stmt.names):
-            out |= set(CONTRACT_MARKERS) | set(RESULT_MARKERS) | set(FORBIDDEN_MARKERS)
+            out |= (set(CONTRACT_MARKERS) | set(RESULT_MARKERS) | set(FORBIDDEN_MARKERS)
+                    | set(MAPPED_HELPERS))
     return out
 
 
@@ -189,6 +190,11 @@ def contract_call(node: ast.AST) -> tuple[str, ast.expr] | None:
 def mentions_result(expr: ast.AST) -> bool:
     return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
                and n.func.id in RESULT_MARKERS for n in ast.walk(expr))
+
+
+def mentions_old(expr: ast.AST) -> bool:
+    return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "Old"
+               for n in ast.walk(expr))
 
 
 def _is_trivial_ensures(expr: ast.expr) -> bool:
@@ -213,7 +219,8 @@ def _is_trivial_ensures(expr: ast.expr) -> bool:
 
 def substantive_ensures_count(source: str) -> int:
     """How many NON-TRIVIAL `Ensures(...)` the file states about its output. Each must mention
-    `Result()` and not be a bare constant bound. Zero means nothing is claimed about the answer."""
+    `Result()` — or `Old()`, which makes it a claim about a mutated parameter's exit value against
+    its entry value — and not be a bare constant bound. Zero means nothing is claimed."""
     try:
         tree = ast.parse(source)
     except SyntaxError:
@@ -221,7 +228,8 @@ def substantive_ensures_count(source: str) -> int:
     n = 0
     for node in ast.walk(tree):
         got = contract_call(node)
-        if got and got[0] == "Ensures" and mentions_result(got[1]) and not _is_trivial_ensures(got[1]):
+        if (got and got[0] == "Ensures" and (mentions_result(got[1]) or mentions_old(got[1]))
+                and not _is_trivial_ensures(got[1])):
             n += 1
     return n
 
@@ -319,11 +327,11 @@ def static_check(source: str, entry: str | None = None) -> StaticReport:
     for n in ast.walk(tree):
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in FORBIDDEN_MARKERS:
             why = ("returns True unconditionally, so the contract is silently VACUOUS"
-                   if n.func.id in ("Implies", "Forall", "ForAll", "Unfold", "Reveal")
+                   if n.func.id in ("Forall", "ForAll", "Unfold", "Reveal")
                    else "is not defined and raises NameError on every call")
             add("forbidden", "error",
                 f"`{n.func.id}` has no Lean mapping and {why}", n.lineno)
-        if isinstance(n, ast.Name) and n.id in ("forall", "Old") and isinstance(n.ctx, ast.Load):
+        if isinstance(n, ast.Name) and n.id == "forall" and isinstance(n.ctx, ast.Load):
             add("forbidden", "error", f"`{n.id}` is not part of the contract vocabulary", n.lineno)
 
     used_markers = [n for n in ast.walk(tree)

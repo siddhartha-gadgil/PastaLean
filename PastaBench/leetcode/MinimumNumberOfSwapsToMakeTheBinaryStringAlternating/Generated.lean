@@ -129,7 +129,7 @@ theorem minSwaps_spec :
           (PastaLean.pyAbs (PastaLean.pyCount s "0" *ₚ (2 : Int) -ₚ PastaLean.pyLen s) > (1 : Int))⌝⦄ :=
   by
   mvcgen [minSwaps, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start]
-  sorry
+  try sorry
   all_goals sorry
 
 theorem minSwaps_correct :

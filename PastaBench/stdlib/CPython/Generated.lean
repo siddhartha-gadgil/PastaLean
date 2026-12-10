@@ -135,7 +135,7 @@ theorem gcd_spec : ⦃⌜a ≥ (0 : Int) ∧ b ≥ (0 : Int)⌝⦄ gcd a b ⦃�
             let x := st |>.fst;
             x ≥ (0 : Int) ∧ y ≥ (0 : Int))
           (fun _ => True) s⌝
-  simp_all (config := { zetaDelta := true }) [taste_ingr]; all_goals sorry
+  try simp_all (config := { zetaDelta := true }) [taste_ingr]; all_goals sorry
   all_goals sorry
 
 theorem gcd_correct :
@@ -197,7 +197,7 @@ theorem bisect_left_spec : ⦃⌜PastaLean.pyLen a ≥ (0 : Int)⌝⦄ bisect_le
             let lo := st |>.fst;
             lo ≥ (0 : Int) ∧ lo ≤ hi)
           (fun _ => True) s⌝
-  simp_all (config := { zetaDelta := true }) [taste_ingr]; grind; sorry
+  try simp_all (config := { zetaDelta := true }) [taste_ingr]; grind; sorry
   all_goals sorry
 
 theorem bisect_left_correct :
@@ -258,7 +258,7 @@ theorem bisect_right_spec : ⦃⌜PastaLean.pyLen a ≥ (0 : Int)⌝⦄ bisect_r
             let lo := st |>.fst;
             lo ≥ (0 : Int) ∧ lo ≤ hi)
           (fun _ => True) s⌝
-  simp_all (config := { zetaDelta := true }) [taste_ingr]; grind; sorry
+  try simp_all (config := { zetaDelta := true }) [taste_ingr]; grind; sorry
   all_goals sorry
 
 theorem bisect_right_correct :

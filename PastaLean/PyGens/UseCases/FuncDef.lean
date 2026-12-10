@@ -1231,10 +1231,10 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
         -- Read before `threadTopLevelParams` nulls the stamp: the spec below needs to know the
         -- return is `(value, …threaded)` so it binds `Result()` to the value, not the whole tuple.
         -- Without a valued return the tuple is just `(…threaded)` and carries no `Result()` to bind.
-        let threadedCount :=
-          if hasValuedReturn ((json.getObjVal? "body").toOption.getD (Json.arr #[])) then
-            ((json.getObjValAs? (Array String) "_threaded_params").toOption.getD #[]).size
-          else 0
+        let threadedParams :=
+          (json.getObjValAs? (Array String) "_threaded_params").toOption.getD #[]
+        let threadedHasValue :=
+          hasValuedReturn ((json.getObjVal? "body").toOption.getD (Json.arr #[]))
         let json ← threadTopLevelParams json
         let (helperGroups, converted) ← closureConvertFunction json
         if !helperGroups.isEmpty then
@@ -1336,7 +1336,7 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
         -- sequence. Skip the strict spec for it and fall through to the generic emitter, which emits a
         -- compiling monadic `def` (contracts kept as runtime checkpoints) for hand-written proofs.
         if (← getNumericMode) == .exact && !(bodyNeedsIOMonad substantive) then
-          if let some info := monadicContractInfo? substantive then
+          if let some info := monadicContractInfo? paramNames threadedParams substantive then
             let argInfos ← functionArgInfos json
             -- Pick the monad mvcgen sees. A `try`/`raise` body needs a *pure* exception monad with
             -- mvcgen `throw`/`try` specs: `ExceptT PyException Id`. `Id` has no `MonadExcept`, so
@@ -1386,7 +1386,7 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
             let finalDef ← applyPrivacy name defCmd
             let thmCmd ← buildMonadicSpec (mkIdent (name ++ "_spec").toName)
               (mkIdent (name ++ "_correct").toName) nameIdent (!pythonNameIsPrivate name) argInfos info
-              threadedCount
+              threadedParams threadedHasValue
             -- `thmCmd` is a null node of one-or-two commands (spec + optional readable corollary);
             -- splice its children flat so each elaborates as a command.
             return ⟨mkNullNode (#[finalDef.raw] ++ thmCmd.raw.getArgs)⟩

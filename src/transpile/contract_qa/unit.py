@@ -14,10 +14,13 @@ from pathlib import Path
 CONTRACT_MARKERS = ("Requires", "Ensures", "Assume", "Assert", "Invariant", "Decreases")
 #: Plus the return-value references, legal only inside a postcondition.
 RESULT_MARKERS = ("Result", "ResultT")
-#: In the Python shim but NOT mapped to Lean. `Implies`/`Forall` return True unconditionally, so a
-#: contract built from them is silently vacuous; the rest raise `NameError`. Never ship either.
+#: Helpers that are not markers but DO have a Lean mapping, so a contract may call them.
+MAPPED_HELPERS = ("Implies", "Old")
+#: In the Python shim but NOT mapped to Lean. `Forall`/`Unfold`/`Reveal` return their argument (or
+#: True) unconditionally, so a contract built from them is silently vacuous; the rest raise
+#: `NameError`. Never ship either. (`Implies` and `Old` ARE mapped — see MAPPED_HELPERS.)
 FORBIDDEN_MARKERS = (
-    "Forall", "ForAll", "Old", "Implies", "Refute", "Exsures", "Unfold", "Reveal", "isNaN",
+    "Forall", "ForAll", "Refute", "Exsures", "Unfold", "Reveal", "isNaN",
 )
 
 

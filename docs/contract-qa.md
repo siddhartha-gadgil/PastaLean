@@ -20,9 +20,10 @@ Running a runtime validator over the 164-unit HumanEval track found the shipped 
 among others:
 
 - postconditions that are simply **false** (unprovable, and the benchmark then asserts an untruth);
-- contracts built from `Forall` / `Implies` / `Old`, which have **no Lean mapping** — `Implies`
-  returns `True` unconditionally, so the spec was silently **vacuous**; `Old` is not defined at all
-  and raised `NameError` on every call;
+- contracts built from `Forall` / `Unfold` / `Reveal`, which have **no Lean mapping** and return
+  their argument, so the spec was silently **vacuous**. (`Implies` and `Old` were on this list
+  until they were given one: `Implies` lowers to `→`, and `Old(p)` to the triple's entry binder
+  for `p`.);
 - `Ensures` on a nested helper (attributed to the enclosing entry point, read in the wrong scope);
 - `Ensures` naming a local bound **below** it — a contract argument is evaluated eagerly, so the
   function raised `UnboundLocalError` on *every* input;
@@ -44,7 +45,7 @@ Cheapest and most decisive first. A unit that fails a gate does not proceed to t
 | check | what it rejects |
 |---|---|
 | `syntax` | does not parse |
-| `forbidden` | `Forall`/`ForAll`/`Implies`/`Old`/`Refute`/`Exsures`/`Unfold`/`Reveal`/`isNaN` — no Lean mapping; half of them return `True` (vacuous), the rest raise |
+| `forbidden` | `Forall`/`ForAll`/`Refute`/`Exsures`/`Unfold`/`Reveal`/`isNaN` — no Lean mapping; some return their argument (vacuous), the rest raise |
 | `import` | contract markers used without `from contracts import *` |
 | `scope` | a contract reads a name that is not yet bound at that point (eager evaluation → `UnboundLocalError`), or is not bound anywhere |
 | `nested_ensures` | `Ensures` inside an inner `def` |

@@ -32,3 +32,40 @@ def move_one(xs: List[int], ys: List[int]) -> int:
 def clear_first(xs: List[int]) -> None:
     Requires(len(xs) > 0)
     xs[0] = 0
+
+
+# `Requires` reads a parameter's ENTRY value, `Ensures` its EXIT value. Both used to be wrong. A
+# pre-loop `x = e` is inlined into the contract so a snapshot local can be named, but the pass had no
+# guard that `x` was a LOCAL — so a parameter rebinding, including the `xs = bump(xs)` that threading
+# synthesizes from a statement call, was substituted in and the precondition described work the
+# function had not done yet. ONE call triggered it; TWO did not, because the name was then assigned
+# twice. Both shapes are here because that asymmetry is what pins the bug.
+def bump(xs: List[int]) -> None:
+    xs[0] = xs[0] + 1
+
+
+def one_call(xs: List[int]) -> int:
+    Requires(len(xs) > 0)
+    Ensures(len(xs) > 0)
+    bump(xs)
+    return 0
+
+
+def two_calls(xs: List[int]) -> int:
+    Requires(len(xs) > 0)
+    Ensures(len(xs) > 0)
+    bump(xs)
+    bump(xs)
+    return 0
+
+
+# The exit value of a mutated parameter has to be BOUND, while a snapshot taken above the contract
+# keeps reading the ENTRY value. With the two confused, `sum(xs) == before + 1` collapsed to
+# `sum(xs) == sum(xs) + 1` — false, and it compiled because the proof ends in `sorry`.
+def grow(xs: List[int]) -> int:
+    Requires(len(xs) > 0)
+    before = sum(xs)
+    Ensures(sum(xs) == before + 1)
+    Ensures(Result() >= 0)
+    xs[0] = xs[0] + 1
+    return 0

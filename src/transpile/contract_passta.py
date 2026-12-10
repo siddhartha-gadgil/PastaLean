@@ -19,6 +19,7 @@ CONTRACT_FUNCS = [
     "Refute",
     "Result",
     "ResultT",
+    "Old",
     "Implies",
     "Forall",
     "Unfold",
@@ -68,6 +69,15 @@ def Result() -> Any:
 def ResultT(value: V) -> V:
     """
     Like Result() but explicitly typed to avoid Any types.
+    """
+    return value
+
+
+def Old(value: T) -> T:
+    """A parameter's value on ENTRY, for a postcondition about a mutated parameter.
+
+    Spec-only: by the time an `Ensures` runs under CPython the entry value is gone, so this is the
+    identity and an `Old`-bearing clause is not checked at runtime.
     """
     return value
 

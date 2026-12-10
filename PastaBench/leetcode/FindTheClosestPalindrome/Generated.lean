@@ -112,7 +112,7 @@ theorem nearestPalindromic_spec :
     mvcgen [nearestPalindromic, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
     · ⇓cur => ⌜True⌝
     · ⇓⟨cur, ans⟩ => ⌜True⌝
-  sorry
+  try sorry
   all_goals sorry
 
 theorem nearestPalindromic_correct :

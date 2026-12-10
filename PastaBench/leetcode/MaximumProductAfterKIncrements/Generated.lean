@@ -93,7 +93,8 @@ theorem maximumProduct_spec :
     ⦃⌜(PastaLean.pyLen nums > (0 : Int) ∧ k ≥ (0 : Int)) ∧ ∀ x ∈ PastaLean.pyIter nums, x ≥ (0 : Int)⌝⦄
       maximumProduct nums k ⦃⇓p'_spec_ret =>
       ⌜let result := p'_spec_ret.1;
-        PastaLean.pySum nums = PastaLean.pySum nums +ₚ k ∧ result ≥ (0 : Int)⌝⦄ :=
+        let p'post_nums := p'_spec_ret.2;
+        PastaLean.pySum p'post_nums = PastaLean.pySum nums +ₚ k ∧ result ≥ (0 : Int)⌝⦄ :=
   by
   try
     mvcgen [maximumProduct, PastaLean.pyRange_forIn, PastaLean.pyRange_forIn_start] invariants
@@ -108,8 +109,10 @@ theorem maximumProduct_correct :
     ∀ (nums : List Int),
       ∀ (k : Int),
         ((PastaLean.pyLen nums > (0 : Int) ∧ k ≥ (0 : Int)) ∧ ∀ x ∈ PastaLean.pyIter nums, x ≥ (0 : Int)) →
-          let result := (maximumProduct nums k).run.1;
-          PastaLean.pySum nums = PastaLean.pySum nums +ₚ k ∧ result ≥ (0 : Int) :=
+          let p'_ret := (maximumProduct nums k).run;
+          let result := p'_ret.1;
+          let p'post_nums := p'_ret.2;
+          PastaLean.pySum p'post_nums = PastaLean.pySum nums +ₚ k ∧ result ≥ (0 : Int) :=
   by
   intro nums k hpre
   exact maximumProduct_spec hpre
