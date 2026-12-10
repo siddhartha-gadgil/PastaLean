@@ -215,10 +215,12 @@ def mappedCallableValueCode (json : Json) : PygenM (TSyntax `term) := do
   | none =>
       match json.getObjValAs? String "node_type", json.getObjValAs? String "id" with
       | .ok "Name", .ok funcName =>
+          -- A parameter or local of this name is the user's value, never the builtin.
+          if ← pyNameIsLocal funcName then return (mkIdent (← applyRename funcName.toName) : TSyntax `term)
           match ← builtinMappedName? funcName with
           | some mappedName => pure (mkIdent mappedName : TSyntax `term)
           | none =>
-              let mappedName ← leanName funcName.toName
+              let mappedName ← leanName (← suffixIfUserName funcName).toName
               pure (mkIdent mappedName : TSyntax `term)
       | _, _ =>
           getCode json `term

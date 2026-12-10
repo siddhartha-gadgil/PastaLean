@@ -177,12 +177,15 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
             else
               match argJson.getObjValAs? String "node_type", argJson.getObjValAs? String "id" with
               | .ok "Name", .ok funcName =>
-                  match ← builtinMappedName? funcName with
+                  -- A builtin passed as a value lowers to its runtime function, unless the user bound
+                  -- the name here; every other name (a local, a user function) takes the name lowering.
+                  let isLocal ← pyNameIsLocal funcName
+                  let builtin? := if isLocal then none else (← builtinMappedName? funcName)
+                  match builtin? with
                   | some mappedName =>
                       inlineArgs := inlineArgs.push ((mkIdent mappedName : TSyntax `term))
                   | none =>
-                      let mappedName ← leanName funcName.toName
-                      inlineArgs := inlineArgs.push ((mkIdent mappedName : TSyntax `term))
+                      inlineArgs := inlineArgs.push (← getCode argJson `term)
               | _, _ =>
                   inlineArgs := inlineArgs.push (← getCode argJson `term)
           let heap ← getHeapMode

@@ -253,13 +253,21 @@ def nameSyntax : (kind : SyntaxNodeKind) → Json →
           else
             return (← `((← PastaLean.readRefM $(mkIdent id.toName))))
         -- In a run-twin, a reference to a user function/class is suffixed (`bar` → `bar'rn`,
-        -- `CNN` → `CNN'rn`); locals and library names are left as-is.
-        let suffixed ← suffixIfUserName id
+        -- `CNN` → `CNN'rn`); locals and library names are left as-is. A parameter or local of the same
+        -- name shadows the function, so it is never suffixed.
+        let isLocal ← pyNameIsLocal id0
+        let suffixed := if isLocal then id else (← suffixIfUserName id)
         -- User definitions live in a dedicated `namespace PastaLean.User.<path>` (opened by the module
         -- wrapper), so a bare reference resolves to the user's own `compare`/`gcd`/`dist` by namespace
         -- precedence, not a Mathlib/Lean global of the same name. The old `_root_`-qualification is gone:
         -- it misfired for globals that live under a namespace (`Ord.compare`), since `_root_.compare`
         -- then names nothing.
+        -- A builtin passed as a value (`apply(xs, len)`) lowers to its runtime function, as it does when
+        -- called. `min`/`max` stay bare: `reduce(max, xs)` needs the binary form, and the unary slots
+        -- (`key=`, `map`) are lowered by `mappedCallableValueCode`.
+        if !isLocal && suffixed == id && id != "min" && id != "max" && !((← userNamesRef.get).contains id) then
+          if let some mapped ← builtinMappedName? id then
+            return mkIdent mapped
         return mkIdent suffixed.toName
   | `ident, json => do
     match ← jsonLibraryMappedName? json with
@@ -269,8 +277,11 @@ def nameSyntax : (kind : SyntaxNodeKind) → Json →
           s!"Name node does not have an 'id' field or it is not a string: {json}"
         let id := (← applyRename id0.toName).toString
         -- In a run-twin, a reference to a user function/class is suffixed (`bar` → `bar'rn`,
-        -- `CNN` → `CNN'rn`); locals and library names are left as-is.
-        return mkIdent (← suffixIfUserName id).toName
+        -- `CNN` → `CNN'rn`); locals and library names are left as-is. A parameter or local of the same
+        -- name shadows the function, so it is never suffixed.
+        let isLocal ← pyNameIsLocal id0
+        let suffixed := if isLocal then id else (← suffixIfUserName id)
+        return mkIdent suffixed.toName
   | _, _ => throwError s!"Unsupported syntax category for Name node"
 
 /-- Under `--heap` a fresh container literal is a heap cell: wrap it in `(← alloc …)` so it yields a
