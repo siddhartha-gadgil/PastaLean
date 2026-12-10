@@ -1571,6 +1571,81 @@ def rename_lean_keyword_locals(module_json):
                     n["keywords"] = {(new if k == old else k): v for k, v in n["keywords"].items()}
 
 
+def _own_scope_nodes(scope):
+    """The nodes of a function or lambda body, stopping at a nested function, lambda, class or
+    comprehension: each of those is a scope of its own."""
+    stack = [scope.get("body")]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            yield item
+            if item.get("node_type") in ("FunctionDef", "AsyncFunctionDef", "Lambda", "ClassDef",
+                                         "ListComp", "SetComp", "DictComp", "GeneratorExp"):
+                continue
+            stack.extend(item.values())
+
+
+def _name_targets(target):
+    """The `Name` nodes a binding target introduces: the name itself, or the names inside a tuple,
+    list or starred target."""
+    if not isinstance(target, dict):
+        return []
+    node_type = target.get("node_type")
+    if node_type == "Name":
+        return [target]
+    if node_type in ("Tuple", "List"):
+        return [name for elt in target.get("elts") or [] for name in _name_targets(elt)]
+    if node_type == "Starred":
+        return _name_targets(target.get("value"))
+    return []
+
+
+def annotate_user_bound_names(module_json):
+    """Stamp a use of a builtin's name with `_user_bound` when the function or lambda it sits in also
+    binds that name in its own body (not as a parameter). Python makes such a name local to the whole
+    scope, so a use before the binding raises UnboundLocalError instead of reaching the builtin; code
+    generation reads the stamp to refuse that use rather than call the builtin. A use after the
+    binding is resolved by the scope's variables and ignores the stamp. Only variable bindings count: a
+    name an import binds resolves as a library member, and closure conversion rewrites the uses of a
+    nested `def`."""
+    if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
+        return
+    scopes = [n for n in _walk_json_nodes(module_json)
+              if n.get("node_type") in ("FunctionDef", "AsyncFunctionDef", "Lambda")]
+    for scope in scopes:
+        own = list(_own_scope_nodes(scope))
+        bound, binders, declared = set(), [], set()
+        for n in own:
+            node_type = n.get("node_type")
+            if node_type in ("Assign", "AugAssign", "AnnAssign"):
+                targets = [n.get("target")] + list(n.get("targets") or [])
+            elif node_type == "For":
+                targets = [n.get("target")]
+            elif node_type == "withitem":
+                targets = [n.get("optional_vars")]
+            elif node_type == "NamedExpr":
+                targets = [n.get("target")]
+            else:
+                targets = []
+                if node_type == "ExceptHandler" and isinstance(n.get("name"), str):
+                    bound.add(n["name"])
+                elif node_type in ("Global", "Nonlocal"):
+                    declared.update(n.get("names") or [])
+            for target in targets:
+                for name_node in _name_targets(target):
+                    bound.add(name_node.get("id"))
+                    binders.append(name_node)
+        candidates = (bound - declared - _function_arg_names(scope)) & _PY_BUILTIN_SHADOW_RENAMES
+        if not candidates:
+            continue
+        binder_ids = {id(b) for b in binders}
+        for n in own:
+            if n.get("node_type") == "Name" and n.get("id") in candidates and id(n) not in binder_ids:
+                n["_user_bound"] = True
+
+
 def _erase_type_variables(ast_tree):
     """Drop module-level `T = TypeVar("T")` and read `T` in annotations as `Any`: a generic function is
     translated at the dynamic type, and TypeInfer narrows what its uses pin down."""
@@ -2749,6 +2824,9 @@ def translate_to_lean(source_code, target="term", filepath = None, imports_add =
         ast_json = client.infer_types(ast_json)
         # Inference stamps operators that dispatch to a raising dunder; propagate those effects.
         annotate_class_exception_effects(ast_json)
+        # Read by code generation, which refuses a use of a builtin's name that precedes the scope's
+        # own assignment to it. Stamped here, after inference, beside the other annotations it reads.
+        annotate_user_bound_names(ast_json)
         if heap:
             # Heap-effect propagation runs AFTER class dispatch (keys off `_class_ctor`/`_receiver_class`)
             # AND after inference, so a param inferred (`_ty`) — not just annotated — to be a container/
