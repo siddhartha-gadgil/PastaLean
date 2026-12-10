@@ -139,6 +139,22 @@ def pyStringZfill (s : String) (width : Int) : String :=
     | '+' :: rest => "+" ++ zeros ++ String.ofList rest
     | _ => zeros ++ s
 
+/-- Python `str.expandtabs(tabsize=8)`: each tab pads with spaces to the next multiple of `tabsize`
+(dropped when `tabsize ≤ 0`); `\n` and `\r` reset the column. -/
+def pyStringExpandtabs (s : String) (tabsize : Int := 8) : String :=
+  let rec go : List Char → Nat → List Char → List Char
+    | [], _, accRev => accRev
+    | '\t' :: rest, col, accRev =>
+        if tabsize ≤ 0 then go rest col accRev
+        else
+          let t := tabsize.toNat
+          let pad := t - col % t
+          go rest (col + pad) (List.replicate pad ' ' ++ accRev)
+    | c :: rest, col, accRev =>
+        let col' := if c = '\n' || c = '\r' then 0 else col + 1
+        go rest col' (c :: accRev)
+  String.ofList (go s.toList 0 []).reverse
+
 /--
 Concrete string implementation for Python `strip`.
 
@@ -370,6 +386,11 @@ def pyIsAlphanum : String → Bool
 
 def pyIsWhitespace : String → Bool
   | s => !s.isEmpty && s.toList.all isPyWhitespace
+
+/-- Python `str.isascii()`: every character is in U+0000-U+007F. Unlike the other `isX` predicates it
+is `True` on the empty string. -/
+def pyIsAscii (s : String) : Bool :=
+  s.toList.all (fun c => c.val ≤ 0x7f)
 
 
 def pyPartition : String → (sep : String) → (String × String × String)

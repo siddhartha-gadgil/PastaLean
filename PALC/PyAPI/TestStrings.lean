@@ -159,6 +159,20 @@ open PastaLean
 #guard pyStringSplitlines "a\nb" true == ["a\n", "b"]
 #guard pyStringSplitlines "a\n\rb" true == ["a\n", "\r", "b"]
 
+-- expandtabs: pad to the tab stop, drop tabs at size 0 or below, reset the column at \n and \r.
+#guard pyStringExpandtabs "a\tb" == "a" ++ String.ofList (List.replicate 7 ' ') ++ "b"
+#guard pyStringExpandtabs "ab\tc" 4 == "ab  c"
+#guard pyStringExpandtabs "a\tb" 0 == "ab"
+#guard pyStringExpandtabs "a\tb" (-3) == "ab"
+#guard pyStringExpandtabs "x\ny\tz" 4 == "x\ny   z"
+#guard pyStringExpandtabs "ab\r\tc" 4 == "ab\r" ++ String.ofList (List.replicate 4 ' ') ++ "c"
+-- isascii: True on the empty string, U+007F is in, U+0080 and beyond are out.
+#guard pyIsAscii "" == true
+#guard pyIsAscii "abc" == true
+#guard pyIsAscii (String.ofList ['a', Char.ofNat 233]) == false
+#guard pyIsAscii (String.ofList [Char.ofNat 0x7f]) == true
+#guard pyIsAscii (String.ofList [Char.ofNat 0x80]) == false
+
 -- `{:02x}` / `{:X}` / `{:o}` / `{:b}` format specs convert an integer to that radix (shared by
 -- `str.format` and f-strings via `pyFmtApply`).
 #guard pyFmtApply "02x" "153" == "99"
