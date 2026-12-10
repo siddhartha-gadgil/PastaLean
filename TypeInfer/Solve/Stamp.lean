@@ -932,6 +932,81 @@ partial def listUsePorted (v : String) (allowAppend : Bool) (json : Json) : Bool
       | .obj fs => fs.toList.all (fun (_, x) => listUsePorted v allowAppend x)
       | _ => true
 
+/-- A subscript chain rooted at the bare name `v` (`v[i]`, `v[a:b]`, `v[i][j]`): how many levels are
+element reads (a slice keeps the list level), whether any level is a slice, and every index and bound in it. -/
+partial def vSubscriptChain? (v : String) (json : Json) : Option (Nat × Bool × Array Json) :=
+  if nodeTypeOf json != some "Subscript" then none
+  else
+    let slice := (getField json "slice").getD Json.null
+    let own : Nat × Bool × Array Json :=
+      if nodeTypeOf slice == some "Slice" then
+        (0, true, ["lower", "upper", "step"].foldl (fun (acc : Array Json) f =>
+          match getField slice f with
+          | some e => if e.isNull then acc else acc.push e
+          | none => acc) #[])
+      else (1, false, #[slice])
+    match getField json "value" with
+    | some val =>
+        if nameId? val == some v then some own
+        else (vSubscriptChain? v val).map fun (k, saw, idxs) => (k + own.1, saw || own.2.1, idxs ++ own.2.2)
+    | none => none
+
+/-- `v[a:b]` over the bare name `v`: one level, a slice. -/
+def isSliceOfName (v : String) (e : Json) : Bool :=
+  nodeTypeOf e == some "Subscript" && (getField e "value").bind nameId? == some v
+    && (getField e "slice").any (nodeTypeOf · == some "Slice")
+
+mutual
+
+/-- Is a list VALUE read out of `v` somewhere in `json` where `Array` backing cannot follow it? A slice
+`v[a:b]`, or for a nested `v` (list depth `depth`) a row `v[i]`, that is passed on, returned or stored meets
+a `List` there: parameters are never array-backed. Iterating a chain, `len`/`sum`/`min`/`max` of it and
+writing through it are polymorphic over the backing, so they are not escapes; `t = v[a:b]` is not one here
+either, and `arrayEligibleVars` checks that `t` is array-backed too. -/
+partial def listValueEscapes (v : String) (depth : Nat) (json : Json) : Bool :=
+  -- an expression consumed in place: only what is inside its indices can escape
+  let inner (e : Json) : Bool :=
+    match vSubscriptChain? v e with
+    | some (_, _, idxs) => idxs.any (listValueEscapes v depth)
+    | none => listValueEscapes v depth e
+  match nodeTypeOf json with
+  | some "FunctionDef" | some "ClassDef" => false
+  | some "Subscript" =>
+      match vSubscriptChain? v json with
+      | some (k, _, idxs) => k < depth || idxs.any (listValueEscapes v depth)
+      | none => listValueEscapesKids v depth json
+  | some "Call" =>
+      let args := (json.getObjValAs? (Array Json) "args").toOption.getD #[]
+      let consumer := ((getField json "func").bind nameId?).any (#["len", "sum", "min", "max"].contains)
+        && args.size == 1
+      if consumer then args.any inner || (getField json "keywords").any (listValueEscapes v depth)
+      else listValueEscapesKids v depth json
+  | some "For" =>
+      let iter := (getField json "iter").getD Json.null
+      let body := (json.getObjValAs? (Array Json) "body").toOption.getD #[]
+      let orelse := (json.getObjValAs? (Array Json) "orelse").toOption.getD #[]
+      inner iter || body.any (listValueEscapes v depth) || orelse.any (listValueEscapes v depth)
+  | some "Assign" | some "AnnAssign" | some "AugAssign" =>
+      let tgt := (getField json "target").getD Json.null
+      let value := (getField json "value").getD Json.null
+      let tgtEscapes := match vSubscriptChain? v tgt with
+        | some (_, saw, idxs) => saw || idxs.any (listValueEscapes v depth)
+        | none => listValueEscapes v depth tgt
+      let valueEscapes :=
+        if nodeTypeOf json != some "AugAssign" && nodeTypeOf tgt == some "Name" && isSliceOfName v value then
+          (getField value "slice").any (listValueEscapes v depth)
+        else listValueEscapes v depth value
+      tgtEscapes || valueEscapes
+  | _ => listValueEscapesKids v depth json
+
+partial def listValueEscapesKids (v : String) (depth : Nat) (json : Json) : Bool :=
+  match json with
+  | .arr xs => xs.any (listValueEscapes v depth)
+  | .obj fs => fs.toList.any (fun (_, x) => listValueEscapes v depth x)
+  | _ => false
+
+end
+
 -- A flat list of scalars: `list[int]` / `list[float]` / `list[str]` / `list[bool]`. Append is safe
 -- (scalar elements are always consistently backed), so these are eligible even when built by append.
 def isFlatScalarList : PyType → Bool
@@ -943,6 +1018,11 @@ def isFlatScalarList : PyType → Bool
 partial def isNestedScalarList : PyType → Bool
   | .list (.list e) => isNestedScalarList (.list e) || isFlatScalarList (.list e)
   | _ => false
+
+-- The list nesting depth of a type: `list[int]` is 1, `list[list[int]]` is 2.
+partial def listDepth : PyType → Nat
+  | .list e => listDepth e + 1
+  | _ => 0
 
 /-- The init value matches `ty`'s list nesting: every list LEVEL is a literal (markable as `Array`),
 scalar leaves may be any expression. With `full`, each list level must be NON-EMPTY (a nested list is
@@ -1007,9 +1087,18 @@ def initsAreArraySlices (eligible : Std.HashSet String) (stmts : List Json) (nam
           if !isEligibleSlice then return false
   return sawOne
 
+/-- The binders `t` of `t = v[a:b]` (one level, a slice of the bare name `v`) anywhere in `stmts`. -/
+def sliceCopyTargets (stmts : List Json) (v : String) : List String :=
+  stmts.filterMap fun s =>
+    if (nodeTypeOf s == some "Assign" || nodeTypeOf s == some "AnnAssign")
+        && isSliceOfName v ((getField s "value").getD Json.null) then
+      (getField s "target").bind nameId?
+    else none
+
 /-- Local list variables codegen may back with `Array` in the runnable twin: a FLAT scalar list whose
 uses are ported (append allowed), or a NESTED scalar list that is a full literal accessed by index
-(no append). Everything else stays `List`. -/
+(no append). Everything else stays `List`. A slice or row of such a list may only reach another
+array-backed binder or a polymorphic use (`listValueEscapes`): parameters are never array-backed. -/
 def arrayEligibleVars (env : Env) (fn : Json) : Std.HashSet String := Id.run do
   let body := (fn.getObjValAs? (Array Json) "body").toOption.getD #[]
   let stmts := flatStmts body.toList
@@ -1019,10 +1108,12 @@ def arrayEligibleVars (env : Env) (fn : Json) : Std.HashSet String := Id.run do
     if params.contains name then
       pure ()
     else if isFlatScalarList ty then
-      if initsAreLits stmts name ty false && body.all (listUsePorted name true) then
+      if initsAreLits stmts name ty false && body.all (listUsePorted name true)
+         && !body.any (listValueEscapes name 1) then
         result := result.insert name
     else if isNestedScalarList ty then
-      if initsAreLits stmts name ty true && body.all (listUsePorted name false) then
+      if initsAreLits stmts name ty true && body.all (listUsePorted name false)
+         && !body.any (listValueEscapes name (listDepth ty)) then
         result := result.insert name
   -- Propagate through slices: a var whose every init is a slice of an already-eligible var (`head =
   -- sieve[:k]`) is itself array-backed, since `PySlice (Array β)` returns an `Array`. Fixpoint (bounded)
@@ -1033,8 +1124,19 @@ def arrayEligibleVars (env : Env) (fn : Json) : Std.HashSet String := Id.run do
       if !params.contains name && !result.contains name
          && (isFlatScalarList ty || isNestedScalarList ty)
          && initsAreArraySlices result stmts name
-         && body.all (listUsePorted name false) then
+         && body.all (listUsePorted name false)
+         && !body.any (listValueEscapes name (listDepth ty)) then
         result := result.insert name; changed := true
+    unless changed do break
+  -- Shrink: `t = v[a:b]` is an `Array` only if `t` is array-backed too, and a slice-backed var needs its
+  -- source to still be in the set. Drop the members that fail either, to a bounded fixpoint.
+  for _ in [0:4] do
+    let mut changed := false
+    for name in result.toList do
+      let ty := (env.get? name).getD .unknown
+      let qualified := initsAreLits stmts name ty (isNestedScalarList ty) || initsAreArraySlices result stmts name
+      if !(qualified && (sliceCopyTargets stmts name).all result.contains) then
+        result := result.erase name; changed := true
     unless changed do break
   return result
 
