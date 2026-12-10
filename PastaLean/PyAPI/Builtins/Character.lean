@@ -10,6 +10,9 @@ This is for python's `chr()` builtin, which returns a string representing a char
 def pyChr (n : Int) : String :=
   if n < 0 || n > 0x10FFFF then
     PastaLean.pyPanic "ValueError: chr() arg not in range(0x110000)"
+  -- A Lean `Char` is a scalar value, and `Char.ofNat` turns a surrogate into NUL, so refuse it loudly.
+  else if 0xD800 ≤ n && n ≤ 0xDFFF then
+    PastaLean.pyPanic s!"ValueError: chr({n}) is a surrogate code point (0xD800-0xDFFF), which this runtime's strings cannot represent"
   else
     String.singleton (Char.ofNat n.toNat)
 
