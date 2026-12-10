@@ -113,10 +113,21 @@ partial def ofAnnotation (json : Json) (anyDynamic : Bool := false) : PyType :=
             else .unknown
         | _ => .unknown
       else
+        -- A dict VALUE written `Any`/`object` is the dynamic top for every reader, as an `Any` list element is
+        -- (see `containerOf`); a value type this reader does not know stays unknown. The KEY stays as written
+        -- (see the NOTE on `baseTypes`). The flag reaches every `Any` inside the value, so `Dict[str, Tuple[int, Any]]`
+        -- reads as `dict[str, tuple[int, Any]]` here, and a reader that leaves `anyDynamic` off reads a
+        -- `Dict[Any, Any]` as `dict[?, Any]`; the readers that decide `boxesAny` all pass it.
+        let isDict := match name with
+          | some n => canonical n == "dict" || canonical n == "defaultdict"
+          | none => false
         let args := match json.getObjVal? "slice" with
           | .ok slice =>
               if nodeType? slice == some "Tuple" then
-                ((slice.getObjValAs? (Array Json) "elts").toOption.getD #[]).toList.map (ofAnnotation · anyDynamic)
+                let elts := ((slice.getObjValAs? (Array Json) "elts").toOption.getD #[]).toList
+                match elts with
+                | [k, v] => [ofAnnotation k anyDynamic, ofAnnotation v (anyDynamic || isDict)]
+                | _ => elts.map (ofAnnotation · anyDynamic)
               else [ofAnnotation slice anyDynamic]
           | _ => []
         match name with

@@ -93,6 +93,10 @@ partial def functionArgTypeSyntax? (annotationJson : Json) : PygenM (Option (TSy
           | none => return none
       -- `defaultdict`/`Counter` are backed by `PyDefaultDict`, not `Std.HashMap`.
       | "dict" | "defaultdict" =>
+          -- A part this reader cannot emit (an `Any` value) falls back to the `TypeInfer` lowering, as for
+          -- the other containers; a `defaultdict` has its own backing type, so it stays untyped.
+          let missed : PygenM (Option (TSyntax `term)) :=
+            if container == "dict" then seqAwareTypeSyntax? annotationJson else pure none
           match sliceJson.getObjValAs? String "node_type" with
           | .ok "Tuple" =>
               let .ok elts := sliceJson.getObjValAs? (Array Json) "elts" | throwError
@@ -104,9 +108,9 @@ partial def functionArgTypeSyntax? (annotationJson : Json) : PygenM (Option (TSy
                       if container == "defaultdict" then
                         return some (← `(Libraries.collections.PyDefaultDict $keyTy $valTy))
                       else return some (← `(Std.HashMap $keyTy $valTy))
-                  | _, _ => return none
-              | _, _ => return none
-          | _ => return none
+                  | _, _ => missed
+              | _, _ => missed
+          | _ => missed
       -- `Callable[[A, B], R]` → the Lean arrow `A → B → R`. A function-typed parameter (a decorator's
       -- wrapped function, a `key=`/comparator arg) needs this so its applications elaborate.
       | "Callable" =>
@@ -366,6 +370,12 @@ def optionalReturnAscription? (json : Json) : PygenM (Option (TSyntax `term)) :=
           let body := (json.getObjValAs? (Array Json) "body").toOption.getD #[]
           if (← bodyCallsNoncomputable body) || (← bodyNeedsNoncomputable body) then pure none
           else functionArgTypeSyntax? r
+      -- A `Dict[str, Any]` return pins the codomain, so a display returned directly takes its value type
+      -- from it (`show Std.HashMap String PyAny from …`) rather than from its first pair. Not under
+      -- `--heap`, where a returned dict is a `Ref`.
+      | .dict _ _ =>
+          let dyn := TypeInfer.ofAnnotation r (anyDynamic := true)
+          if dyn.boxesAny && dyn.isDeclared && !(← getHeapMode) then functionReturnTypeSyntax? json else pure none
       | _ => pure none
   | none => pure none
 

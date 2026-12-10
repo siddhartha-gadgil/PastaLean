@@ -152,3 +152,10 @@ private def dictAnn (k v : Json) : Json := subscript (name "Dict") (tupleOf [k, 
 #guard (PyType.dict .str .int).boxesAny == false
 -- Only a value written `Any` becomes the dynamic top; a value type the reader does not know stays unknown.
 #guard ofAnnotation (dictAnn (name "str") (subscript (name "Deque") (name "int"))) == PyType.dict .str .unknown
+-- An `Optional[Any]` is just `Any`, and a dict key is never boxed.
+#guard (PyType.opt .any).boxesAny == false
+#guard (PyType.dict .any .int).boxesAny == false
+-- A nullable local with a dynamic container inside is ascribed; a nullable `Any` is not.
+#guard (PyType.opt (.dict .str .any)).needsAscription == true
+#guard (PyType.opt .any).needsAscription == false
+#guard (PyType.opt (.dict .str .int)).needsAscription == true

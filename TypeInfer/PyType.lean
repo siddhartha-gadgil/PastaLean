@@ -119,6 +119,44 @@ def isContainer : PyType → Bool
   | .list _ | .set _ | .dict _ _ => true
   | _ => false
 
+/-- No `unknown` part: an annotation that fixes the whole value type (`any` parts included). -/
+def isDeclared : PyType → Bool
+  | .unknown => false
+  | .list e | .set e | .opt e => isDeclared e
+  | .dict k v => isDeclared k && isDeclared v
+  | .tuple es => es.attach.all fun ⟨e, _⟩ => isDeclared e
+  | .fn as r => (as.attach.all fun ⟨e, _⟩ => isDeclared e) && isDeclared r
+  | _ => true
+termination_by t => sizeOf t
+decreasing_by
+  all_goals simp_wf
+  all_goals
+    first
+    | omega
+    | · rename_i h
+        have := List.sizeOf_lt_of_mem h
+        omega
+
+/-- Does a tuple or list type have a dynamic (`any`) part, which values flowing into it must box? Sets,
+dict values and `Optional` payloads count too; an `Optional[Any]` is just `Any` (see `join`), and a dict
+KEY of `Any` is not boxed. -/
+def boxesAny : PyType → Bool
+  | .any => true
+  | .list e | .set e => boxesAny e
+  | .opt e => e != .any && boxesAny e
+  | .dict _ v => boxesAny v
+  | .tuple es => es.attach.any fun ⟨e, _⟩ => boxesAny e
+  | _ => false
+termination_by t => sizeOf t
+decreasing_by
+  all_goals simp_wf
+  all_goals
+    first
+    | omega
+    | · rename_i h
+        have := List.sizeOf_lt_of_mem h
+        omega
+
 /-- Should a *local* binding of this type be ascribed at all? Only discrete scalars, where an
 unascribed literal would otherwise default (`5` → `ℚ` in exact mode). Containers/floats are left for
 Lean to infer from the assignment RHS, so an ascription never *forces* an element type (e.g. `ℚ`)
@@ -143,8 +181,9 @@ def needsAscription : PyType → Bool
   | .any => true
   -- A nullable local always needs its ascription: initialised from `None`, `let mut x := Option.none`
   -- fixes the slot to `Option ?α` — a stuck metavariable a later `x = (l, r)` / `x = curr.next` cannot
-  -- back-pin. Ascribe `Option τ` for any fully-known inner `τ` (node class, pair, scalar, container).
-  | .opt e => isKnown e
+  -- back-pin. Ascribe `Option τ` for any fully-known inner `τ` (node class, pair, scalar, container),
+  -- or a declared container with a dynamic part (`Optional[Dict[str, Any]]`; a bare `Optional[Any]` is `Any`).
+  | .opt e => isKnown e || (e != .any && e.isDeclared && e.boxesAny)
   -- A function type must be ascribed whenever it is fully known: a heap `list` of closures builds up
   -- from an empty `allocM []`, which leaves the element's (function) domain universe stuck unless the
   -- local's type pins it — `list[Callable[[], str]]` → `List (Unit → String)`.
@@ -168,40 +207,6 @@ def containsFn : PyType → Bool
   | .list e | .set e | .opt e => containsFn e
   | .dict k v => containsFn k || containsFn v
   | .tuple es => es.attach.any fun ⟨e, _⟩ => containsFn e
-  | _ => false
-termination_by t => sizeOf t
-decreasing_by
-  all_goals simp_wf
-  all_goals
-    first
-    | omega
-    | · rename_i h
-        have := List.sizeOf_lt_of_mem h
-        omega
-
-/-- No `unknown` part: an annotation that fixes the whole value type (`any` parts included). -/
-def isDeclared : PyType → Bool
-  | .unknown => false
-  | .list e | .set e | .opt e => isDeclared e
-  | .dict k v => isDeclared k && isDeclared v
-  | .tuple es => es.attach.all fun ⟨e, _⟩ => isDeclared e
-  | .fn as r => (as.attach.all fun ⟨e, _⟩ => isDeclared e) && isDeclared r
-  | _ => true
-termination_by t => sizeOf t
-decreasing_by
-  all_goals simp_wf
-  all_goals
-    first
-    | omega
-    | · rename_i h
-        have := List.sizeOf_lt_of_mem h
-        omega
-
-/-- Does a tuple or list type have a dynamic (`any`) part, which values flowing into it must box? -/
-def boxesAny : PyType → Bool
-  | .any => true
-  | .list e => boxesAny e
-  | .tuple es => es.attach.any fun ⟨e, _⟩ => boxesAny e
   | _ => false
 termination_by t => sizeOf t
 decreasing_by
