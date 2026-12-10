@@ -383,7 +383,7 @@ def pyIsUpper : String → Bool
   | s =>
       !(s.toList.any fun c => pyCharIsLower c || pyCharIsTitle c) && s.toList.any pyCharIsUpper
 
--- Python's `str.isX()` predicates are all `False` on the empty string.
+-- Python's `str.isX()` predicates are all `False` on the empty string, except `isprintable`.
 def pyIsAlpha : String → Bool
   | s => !s.isEmpty && s.toList.all pyCharIsAlpha
 
@@ -404,6 +404,19 @@ def pyIsAlphanum : String → Bool
 
 def pyIsWhitespace : String → Bool
   | s => !s.isEmpty && s.toList.all isPyWhitespace
+
+/-- Python `str.isidentifier`: a letter or underscore, then letters, digits, underscores and the other
+characters that can continue an identifier. Keywords count, and the empty string does not. -/
+def pyIsIdentifier : String → Bool
+  | s =>
+      match s.toList with
+      | [] => false
+      | c :: rest => pyCharIsIdStart c && rest.all pyCharIsIdContinue
+
+/-- Python `str.isprintable`: no control, format, separator, private-use or unassigned character, apart from the
+ordinary space. Unlike the other predicates it is `True` on the empty string. -/
+def pyIsPrintable : String → Bool
+  | s => s.toList.all pyCharIsPrintable
 
 
 def pyPartition : String → (sep : String) → (String × String × String)

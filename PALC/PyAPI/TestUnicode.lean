@@ -270,3 +270,31 @@ private def smallTable : Array (UInt32 × UInt32) :=
 #guard pyIsNumeric "42"
 #guard pyIsAlphanum "ab12"
 #guard !(pyIsAlphanum "ab 12")
+
+-- `isidentifier`: a start character, then continue characters. Keywords count, the empty string does not.
+#guard pyIsIdentifier "x1_"
+#guard pyIsIdentifier "_"
+#guard pyIsIdentifier "if"
+#guard !(pyIsIdentifier "1x")
+#guard !(pyIsIdentifier "")
+#guard !(pyIsIdentifier "a b")
+#guard !(pyIsIdentifier "a-b")
+#guard pyIsIdentifier (ustr [0x4E2D])
+#guard pyIsIdentifier (ustr [0x78, 0xB7])
+#guard !(pyIsIdentifier (ustr [0xB7]))
+#guard pyIsIdentifier (ustr [0x78, 0x663])
+#guard !(pyIsIdentifier (ustr [0x663]))
+#guard pyIsIdentifier (ustr [0x78, 0x300])
+#guard !(pyIsIdentifier (ustr [0x78, 0xAD]))
+#guard !(pyIsIdentifier (ustr [0x78, 0x24]))
+
+-- `isprintable` is true on the empty string, unlike the other predicates.
+#guard pyIsPrintable ""
+#guard pyIsPrintable "ab c"
+#guard !(pyIsPrintable "a\tb")
+#guard !(pyIsPrintable (ustr [0xA0]))
+#guard pyIsPrintable (ustr [0xB2])
+#guard pyIsPrintable (ustr [0x4E2D, 0xE9])
+#guard !(pyIsPrintable (ustr [0x61, 0xAD]))
+#guard !(pyIsPrintable (ustr [0x200B]))
+#guard !(pyIsPrintable (ustr [0xE000]))
