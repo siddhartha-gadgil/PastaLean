@@ -97,8 +97,11 @@ syntax (name := tasteStx) "taste?" : tactic
 
 @[tactic tasteStx]
 def evalTaste : Tactic := fun stx => do
-  -- nothing to prove, e.g. after an `mvcgen` that discharged every condition
-  if (← getUnsolvedGoals).isEmpty then return
+  -- Nothing to prove, e.g. after an `mvcgen` that discharged every condition. The empty winner tells the
+  -- proof splice to drop this line; otherwise it would put a `sorry` there, which has no goal to close.
+  if (← getUnsolvedGoals).isEmpty then
+    if let some pos := stx.getPos? then tasteWinnersRef.modify (·.push (pos.byteIdx, ""))
+    return
   if Refute.pastalean.taste.skip.get (← getOptions) then
     admitGoal (← getMainGoal); return
   -- A counterexample first: a false goal is reported and admitted instead of searched.
