@@ -88,6 +88,75 @@ def inferIterableElemTypeSyntax? (json : Json) : PygenM (Option (TSyntax `term))
   | .str => return some (mkIdent ``Char)
   | t => pyTypeSyntax? t.elemType
 
+/-- `match v with | (x₀, …, xₙ) => (box x₀, …)`, boxing the components typed `Any`. -/
+partial def boxTupleParts (v : TSyntax `term) (ts : List TypeInfer.PyType) : PygenM (TSyntax `term) := do
+  if ts.length < 2 then return v
+  let xs ← ts.mapM fun _ => do return mkIdent (← freshName `p'_part)
+  let parts ← (xs.zip ts).mapM fun (x, t) => match t with
+    | .any => `(($x : PastaLean.PyAny))
+    | .tuple us => boxTupleParts x us
+    | _ => pure x
+  let pat ← xs.dropLast.foldrM (fun x acc => `(($x, $acc))) (xs.getLast! : TSyntax `term)
+  let body ← parts.dropLast.foldrM (fun p acc => `(($p, $acc))) parts.getLast!
+  `(match $v:term with | $pat => $body)
+
+/-- Lower `value` against its declared type `ty`, boxing the parts typed `Any` (a tuple literal is
+matched componentwise), so `return None, i` in a `-> tuple[Any, int]` function yields `(PyAny.none, i)`. -/
+partial def lowerAgainstType (lower : Json → PygenM (TSyntax `term)) (value : Json) :
+    TypeInfer.PyType → PygenM (TSyntax `term)
+  | .any => do
+      match jsonNodeType? value with
+      -- A literal in an `Any` slot is a boxed, insertion-ordered container, not a `Std.HashMap`/`List`.
+      | some "Dict" =>
+          let entries := (value.getObjValAs? (Array Json) "entries").toOption.getD #[]
+          let pairOf (entryJson : Json) : PygenM (TSyntax `term) := do
+            let .ok keyJson := entryJson.getObjValAs? Json "key" | throwError
+              s!"Dict entry is missing a 'key' field: {entryJson}"
+            let .ok valueJson := entryJson.getObjValAs? Json "value" | throwError
+              s!"Dict entry is missing a 'value' field: {entryJson}"
+            `(($(← lowerAgainstType lower keyJson .any), $(← lowerAgainstType lower valueJson .any)))
+          if entries.any (·.getObjVal? "spread" |>.toOption.isSome) then
+            -- `{**a, "k": v}`: a chunk of pairs per entry, joined in source order. `dictOfPairs` keeps a
+            -- repeated key's first position and its last value, as Python does. A spread of a typed
+            -- `Std.HashMap` brings its pairs in hash order, since that map keeps no insertion order.
+            let chunks ← entries.mapM fun entryJson => do
+              match entryJson.getObjVal? "spread" with
+              | .ok spreadJson =>
+                  `(PastaLean.PyAny.pairsOf $(← lowerAgainstType lower spreadJson .any))
+              | _ => `([$(← pairOf entryJson)])
+            match chunks.toList with
+            | [] => `(PastaLean.PyAny.dict [])
+            | first :: rest =>
+                let joined ← rest.foldlM (fun acc chunk => `($acc ++ $chunk)) first
+                `(PastaLean.PyAny.dictOfPairs $joined)
+          else
+            let kvs ← entries.mapM pairOf
+            `(PastaLean.PyAny.dictOfPairs [$kvs,*])
+      | some "List" =>
+          let es := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
+          let xs ← es.mapM fun e => lowerAgainstType lower e .any
+          `(PastaLean.PyAny.list [$xs,*])
+      | _ =>
+          let v ← withBoxReturnContext true (lower value)
+          `(($v : PastaLean.PyAny))
+  | .tuple ts => do
+      let elts := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
+      if jsonNodeType? value != some "Tuple" || elts.size != ts.length || elts.size < 2
+          || !ts.any TypeInfer.PyType.boxesAny then
+        if ts.any TypeInfer.PyType.boxesAny then
+          -- A non-literal tuple (`return scanstring(s, i)`) is destructured and its `Any` parts boxed.
+          return ← boxTupleParts (← lower value) ts
+        return ← lower value
+      let parts ← (elts.toList.zip ts).mapM fun (e, t) => lowerAgainstType lower e t
+      let init := parts.getLast!
+      parts.dropLast.foldrM (fun p acc => `(($p, $acc))) init
+  | .list .any => do
+      if jsonNodeType? value != some "List" then return ← lower value
+      let es := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
+      let xs ← es.mapM fun e => lowerAgainstType lower e .any
+      `(([$xs,*] : List PastaLean.PyAny))
+  | _ => lower value
+
 /-- Read the positional parameter names from a lambda node without depending on `FuncDef.lean`. -/
 def lambdaArgIdents (json : Json) : PygenM (Array (TSyntax `ident)) := do
   let .ok argsJson := json.getObjValAs? Json "args" | throwError

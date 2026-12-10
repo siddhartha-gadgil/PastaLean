@@ -1513,6 +1513,13 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
         `(doElem| let $nameIdent := $valueStx)
     | kind, _ => throwError s!"Unsupported syntax category `{kind}` for FuncDef node"
 
+/-- Is `value` a dict or list display that `lowerAgainstType` boxes under its declared type `ty` (`d: Any = {…}`,
+`-> Dict[str, Any]`)? A function written as one term reaches its assignments and returns through the `Head_*`
+lowerings, which lower these displays the way the statement forms do, so a function builds the same value
+whether or not it has a loop. Any other value keeps the plain lowering. -/
+def displayNeedsDeclaredType (value : Json) (ty : TypeInfer.PyType) : Bool :=
+  ty.boxesAny && [some "Dict", some "List"].contains (jsonNodeType? value)
+
 @[pygen "Head_Assign"]
 def assignHeadSyntax : (kind : SyntaxNodeKind) → Json →
     PygenM (TSyntax kind)
@@ -1545,7 +1552,13 @@ def assignHeadSyntax : (kind : SyntaxNodeKind) → Json →
               $result)
         | none => do
             let nameIdent ← getCode target `ident
-            let valueStx ← getCode value `term
+            -- A display with a dynamic part, bound under its declared type, is lowered against that type
+            -- (`Core/Assign.lean`), so `d: Any = {…}` boxes its pairs and a `None` value becomes `PyAny.none`.
+            let annTy := (((jsonFieldOption json "annotation").orElse fun _ => jsonFieldOption json "_decl_ty").map
+              (TypeInfer.ofAnnotation · (anyDynamic := true))).getD .unknown
+            let valueStx ← if displayNeedsDeclaredType value annTy
+              then lowerAgainstType (getCode · `term) value annTy
+              else getCode value `term
             -- Ascribe the inferred type when TypeInfer stamped one — the pure `let` mirror of the
             -- `let mut x : T` the monadic path emits. This is what lets a heterogeneous literal
             -- (`[1, "hi", [2]]` → `List PyAny`) box its elements instead of Lean pinning `List Int`

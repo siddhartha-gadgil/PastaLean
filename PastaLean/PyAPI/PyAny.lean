@@ -391,6 +391,16 @@ def PyAny.dictSet (kvs : List (PyAny × PyAny)) (k v : PyAny) : List (PyAny × P
   if kvs.any (fun (k', _) => PyAny.beq k k') then kvs.map fun (k', v') => if PyAny.beq k k' then (k', v) else (k', v')
   else kvs ++ [(k, v)]
 
+/-- The key/value pairs of a boxed dict, in insertion order; any other value has none. -/
+def PyAny.pairsOf : PyAny → List (PyAny × PyAny)
+  | .dict kvs => kvs
+  | _ => []
+
+/-- A boxed dict built from pairs in source order, as a Python display or `{**a, k: v}` builds it: a
+repeated key keeps the position of its first occurrence and takes the value of its last. -/
+def PyAny.dictOfPairs (kvs : List (PyAny × PyAny)) : PyAny :=
+  .dict (kvs.foldl (fun acc (k, v) => PyAny.dictSet acc k v) [])
+
 /-- A *typed* list indexed by a *boxed* index (`xs[k]` where `k` is dynamic, e.g. a loop variable
 that stayed `PyAny`) — unbox an integer index and delegate to the list instance. -/
 instance {α : Type} [Inhabited α] : PyGetItem (List α) PyAny α where

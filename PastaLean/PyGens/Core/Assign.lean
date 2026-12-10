@@ -496,57 +496,6 @@ def jsonLibObjectModule? (value : Json) : PygenM (Option String) := do
       libObjVarModule? id.toName
   | _ => return none
 
-/-- `match v with | (x₀, …, xₙ) => (box x₀, …)`, boxing the components typed `Any`. -/
-partial def boxTupleParts (v : TSyntax `term) (ts : List TypeInfer.PyType) : PygenM (TSyntax `term) := do
-  if ts.length < 2 then return v
-  let xs ← ts.mapM fun _ => do return mkIdent (← freshName `p'_part)
-  let parts ← (xs.zip ts).mapM fun (x, t) => match t with
-    | .any => `(($x : PastaLean.PyAny))
-    | .tuple us => boxTupleParts x us
-    | _ => pure x
-  let pat ← xs.dropLast.foldrM (fun x acc => `(($x, $acc))) (xs.getLast! : TSyntax `term)
-  let body ← parts.dropLast.foldrM (fun p acc => `(($p, $acc))) parts.getLast!
-  `(match $v:term with | $pat => $body)
-
-/-- Lower `value` against its declared type `ty`, boxing the parts typed `Any` (a tuple literal is
-matched componentwise), so `return None, i` in a `-> tuple[Any, int]` function yields `(PyAny.none, i)`. -/
-partial def lowerAgainstType (lower : Json → PygenM (TSyntax `term)) (value : Json) :
-    TypeInfer.PyType → PygenM (TSyntax `term)
-  | .any => do
-      match jsonNodeType? value with
-      -- A literal in an `Any` slot is a boxed, insertion-ordered container, not a `Std.HashMap`/`List`.
-      | some "Dict" =>
-          let ks := (value.getObjValAs? (Array Json) "keys").toOption.getD #[]
-          let vs := (value.getObjValAs? (Array Json) "values").toOption.getD #[]
-          if ks.any (·.isNull) then return ← lower value
-          let kvs ← (ks.zip vs).mapM fun (k, v) => do
-            `(($(← lowerAgainstType lower k .any), $(← lowerAgainstType lower v .any)))
-          `(PastaLean.PyAny.dict [$kvs,*])
-      | some "List" =>
-          let es := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
-          let xs ← es.mapM fun e => lowerAgainstType lower e .any
-          `(PastaLean.PyAny.list [$xs,*])
-      | _ =>
-          let v ← withBoxReturnContext true (lower value)
-          `(($v : PastaLean.PyAny))
-  | .tuple ts => do
-      let elts := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
-      if jsonNodeType? value != some "Tuple" || elts.size != ts.length || elts.size < 2
-          || !ts.any TypeInfer.PyType.boxesAny then
-        if ts.any TypeInfer.PyType.boxesAny then
-          -- A non-literal tuple (`return scanstring(s, i)`) is destructured and its `Any` parts boxed.
-          return ← boxTupleParts (← lower value) ts
-        return ← lower value
-      let parts ← (elts.toList.zip ts).mapM fun (e, t) => lowerAgainstType lower e t
-      let init := parts.getLast!
-      parts.dropLast.foldrM (fun p acc => `(($p, $acc))) init
-  | .list .any => do
-      if jsonNodeType? value != some "List" then return ← lower value
-      let es := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
-      let xs ← es.mapM fun e => lowerAgainstType lower e .any
-      `(([$xs,*] : List PastaLean.PyAny))
-  | _ => lower value
-
 @[pygen "Assign"]
 def assignSyntax : (kind : SyntaxNodeKind) → Json →
     PygenM (TSyntax kind)
