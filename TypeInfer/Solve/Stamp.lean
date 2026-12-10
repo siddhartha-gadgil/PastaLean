@@ -457,19 +457,43 @@ def markReceiverClass (sigs : Sigs) (env : Env) (json : Json) : Json :=
     | none => json
 
 /-- `x[k]` on a dynamic (`PyAny`) container: mark the index `_box_index` so codegen boxes it (the
-container's `PyGetItem`/`PySetItem` index is the `outParam` `PyAny`). -/
+container's `PyGetItem`/`PySetItem` index is the `outParam` `PyAny`). A typed container of dynamic values
+(`dict[k, Any]`, `list[Any]`) keeps its own index, but a value stored into it is boxed: `_box_value`. -/
 partial def markBoxIndex (sigs : Sigs) (env : Env) (json : Json) : Json :=
+  -- A `dict[k, Any]` / `list[Any]` is emitted `… PyAny`, so reading through one yields a boxed value too.
+  let anyValued (c : Json) : Bool := match typeOfExpr sigs env c with
+    | .dict _ v => v == .any
+    | .list e => e == .any
+    | _ => false
   -- Dynamic only when rooted at a boxed value: indexing a `PyAny` yields a `PyAny`, while an element
   -- TypeInfer merely failed to type (`cc[i]` of a list of counters) keeps its concrete Lean type.
   let rec dynamic (e : Json) : Bool :=
-    if nodeTypeOf e == some "Subscript" then (getField e "value").any dynamic
+    if nodeTypeOf e == some "Subscript" then (getField e "value").any fun c => dynamic c || anyValued c
     else typeOfExpr sigs env e == .any
-  if (getField json "value").any dynamic then
+  let boxIndex := (getField json "value").any dynamic
+  let boxValue := (getField json "value").any anyValued
+  if boxIndex || boxValue then
     match getField json "slice" with
     | some sl => if nodeTypeOf sl == some "Slice" then json
-        else json.setObjVal! "slice" (sl.setObjVal! "_box_index" (Json.bool true))
+        else
+          let sl := if boxIndex then sl.setObjVal! "_box_index" (Json.bool true) else sl
+          let sl := if boxValue then sl.setObjVal! "_box_value" (Json.bool true) else sl
+          json.setObjVal! "slice" sl
     | none => json
   else json
+
+/-- `d.get(k, default)` on a dict of dynamic values: mark the call `_box_default` so codegen boxes the
+default (`None` is `PyAny.none`, `{}` a boxed dict), since `pyGetD`'s default has the dict's value type. -/
+def markBoxDefault (sigs : Sigs) (env : Env) (json : Json) : Json :=
+  match getField json "func" with
+  | some f =>
+      if nodeTypeOf f == some "Attribute" && (f.getObjValAs? String "attr").toOption == some "get"
+          && ((getField json "args").bind (·.getArr?.toOption)).map (·.size) == some 2 then
+        match (getField f "value").map (typeOfExpr sigs env) with
+        | some (.dict _ .any) | some .any => json.setObjVal! "_box_default" (Json.bool true)
+        | _ => json
+      else json
+  | none => json
 
 /-- `a < b` (`>`, `<=`, `>=`) on a class whose `__lt__`/`__le__` raises (a naive `datetime` against an
 aware one): stamp `_dunder_class` and `effect_mode: except` so codegen calls and awaits the method. -/
@@ -638,7 +662,7 @@ partial def markBoxIndices (sigs : Sigs) (env : Env) (json : Json) : Json :=
   else
     let json := if nodeTypeOf json == some "Subscript" then markBoxIndex sigs env json
       else if nodeTypeOf json == some "BinOp" then markEffectfulOperator sigs env json
-      else if nodeTypeOf json == some "Call" then markReceiverClass sigs env json
+      else if nodeTypeOf json == some "Call" then markBoxDefault sigs env (markReceiverClass sigs env json)
       else if nodeTypeOf json == some "UnaryOp" then markEffectfulUnary sigs env json
       else if nodeTypeOf json == some "BoolOp" then markOrElse sigs env json
       else if nodeTypeOf json == some "Compare" then markEffectfulCompare sigs env json else json
@@ -673,7 +697,7 @@ partial def markOptAttrs (sigs : Sigs) (env : Env) (noneTested : Std.HashSet Str
       -- does not re-wrap it in `some`, which would nest to `Option (Option _)`.
       else if nodeTypeOf json == some "Subscript" then markBoxIndex sigs env json
       else if nodeTypeOf json == some "BinOp" then markEffectfulOperator sigs env json
-      else if nodeTypeOf json == some "Call" then markReceiverClass sigs env json
+      else if nodeTypeOf json == some "Call" then markBoxDefault sigs env (markReceiverClass sigs env json)
       else if nodeTypeOf json == some "UnaryOp" then markEffectfulUnary sigs env json
       else if nodeTypeOf json == some "BoolOp" then markOrElse sigs env json
       -- `if x is not None:` on an `Option`-typed `x` the branch does not rebind: mark `_unwrap_some`

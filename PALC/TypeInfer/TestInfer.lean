@@ -159,3 +159,22 @@ private def dictAnn (k v : Json) : Json := subscript (name "Dict") (tupleOf [k, 
 #guard (PyType.opt (.dict .str .any)).needsAscription == true
 #guard (PyType.opt .any).needsAscription == false
 #guard (PyType.opt (.dict .str .int)).needsAscription == true
+
+/-! ### Box markers — a subscript or `get` over a container of dynamic values -/
+
+private def sliceFlag (stamped : Json) (field : String) : Bool :=
+  ((getField stamped "slice").bind (getField · field)) == some (Json.bool true)
+
+private def boxEnv : Env := envOf [("p", .dict .str .any), ("m", .dict .str (.dict .str .int))]
+
+-- The first level into a `dict[str, Any]` keeps its key and boxes the stored value.
+#guard sliceFlag (markBoxIndex {} boxEnv (subscript (name "p") (const (.str "a")))) "_box_value"
+#guard !sliceFlag (markBoxIndex {} boxEnv (subscript (name "p") (const (.str "a")))) "_box_index"
+-- The next level reads a boxed `PyAny`, so its index boxes too.
+#guard sliceFlag (markBoxIndex {} boxEnv (subscript (subscript (name "p") (const (.str "a"))) (const (.str "b")))) "_box_index"
+-- A typed container of concrete values boxes nothing.
+#guard !sliceFlag (markBoxIndex {} boxEnv (subscript (subscript (name "m") (const (.str "a"))) (const (.str "b")))) "_box_index"
+#guard !sliceFlag (markBoxIndex {} boxEnv (subscript (name "m") (const (.str "a")))) "_box_value"
+-- A two-argument `get` on a `dict[str, Any]` boxes its default; one on a concrete dict does not.
+#guard ((markBoxDefault {} boxEnv (call (attr (name "p") "get") [const (.str "k"), const .null])).getObjValAs? Bool "_box_default").toOption == some true
+#guard ((markBoxDefault {} boxEnv (call (attr (name "m") "get") [const (.str "k"), const .null])).getObjValAs? Bool "_box_default").toOption != some true

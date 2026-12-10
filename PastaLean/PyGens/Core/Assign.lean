@@ -335,10 +335,12 @@ partial def nestedSubscriptSetDoElem? (target : Json) (value : TSyntax `term) :
   -- `d[i, j] = v` on a dict is a single tuple-KEY write; otherwise each level is a plain index.
   -- A level into a boxed `PyAny` container (`_box_index`) boxes its index, and the last one the value.
   let boxed := fun (s : Json) => s.getObjValAs? Bool "_box_index" == .ok true
+  -- A typed container of dynamic values (`_box_value`) keeps its index but boxes the stored value too.
+  let boxedValue := fun (s : Json) => boxed s || s.getObjValAs? Bool "_box_value" == .ok true
   let idxTerms ← slices.mapM fun s => do
     let t := (← dictTupleKeyTerm? s).getD (← getCode s `term)
     if boxed s then `(($t : PastaLean.PyAny)) else pure t
-  let value ← if slices.back?.any boxed then `(($value : PastaLean.PyAny)) else pure value
+  let value ← if slices.back?.any boxedValue then `(($value : PastaLean.PyAny)) else pure value
   match jsonNodeType? root with
   | some "Name" =>
       let rootIdent ← getCode root `ident
@@ -665,7 +667,13 @@ def assignSyntax : (kind : SyntaxNodeKind) → Json →
                   pure valueStx
             let annTy := (((jsonFieldOption json "annotation").orElse fun _ => jsonFieldOption json "_decl_ty").map
               (TypeInfer.ofAnnotation · (anyDynamic := true))).getD .unknown
-            let rhs ← if TypeInfer.PyType.boxesAny annTy then lowerAgainstType lowerRhs value annTy else lowerRhs value
+            -- A `None` or a display stored into a container of dynamic values (`d["note"] = None`) lowers as `Any`;
+            -- any other stored value is boxed by the store itself.
+            let boxedStore := jsonNodeType? target == some "Subscript" && ((target.getObjVal? "slice").toOption.any fun s =>
+              s.getObjValAs? Bool "_box_index" == .ok true || s.getObjValAs? Bool "_box_value" == .ok true)
+              && (isNoneConstantJson value || jsonNodeType? value == some "Dict" || jsonNodeType? value == some "List")
+            let rhs ← if boxedStore then lowerAgainstType lowerRhs value .any
+              else if TypeInfer.PyType.boxesAny annTy then lowerAgainstType lowerRhs value annTy else lowerRhs value
             -- `node = node.children[idx]`: TypeInfer marked the `Option[Node]` value `_narrow` (the
             -- cursor var is a bare node, and the value is guarded non-`None`). Unwrap it (`.get!`).
             let rhs ← if value.getObjValAs? Bool "_narrow" == .ok true then `(($rhs).get!) else pure rhs
