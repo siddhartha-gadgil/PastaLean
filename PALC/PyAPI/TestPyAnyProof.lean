@@ -29,3 +29,9 @@ example (a b : PyAny) : a -ₚ b -ₚ b = a -ₚ (b +ₚ b) := by
 -- value could dynamically be — the whole point of proving over a boxed (un-inferred) slot.
 example (x : PyAny) : (x +ₚ x) +ₚ x = x +ₚ (x +ₚ x) := by
   pyany_cases x <;> grind
+
+-- `taste?` after a tactic that already closed the goal has nothing to do; it must not fail on the
+-- missing goal (the `taste?` that follows an `mvcgen` which discharged every condition).
+example : True := by
+  exact True.intro
+  taste?
