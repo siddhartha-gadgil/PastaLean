@@ -48,8 +48,8 @@ instance : PyPop (List α) Int α where
 /-! Python `pop` removes an element *and* returns it. Since the runtime containers are
 immutable values, codegen splits this into two independent reads of the original container:
 `pyPopValue` (the returned element) and `pyPopRest` (the container with that element removed).
-The index defaults to `-1` (the last element), matching `list.pop()`; `set.pop()` removes an
-arbitrary element, and "the last" is an acceptable arbitrary choice for the list-backed set. -/
+The index defaults to `-1` (the last element), matching `list.pop()`. `set.pop()` takes no index: the
+`PySet` instances remove the first element of the set's iteration order, as CPython does. -/
 
 /-- Normalize a possibly-negative `pop` index against a length; out-of-range stays out of range. -/
 def pyPopIndex (len : Nat) (idx : Int) : Int :=
