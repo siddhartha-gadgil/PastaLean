@@ -15,6 +15,7 @@ import PastaLean.PyAPI.Lists
 import PastaLean.PyAPI.CommonProtocols.Membership
 import PastaLean.PyAPI.CommonProtocols.Count
 import PastaLean.PyAPI.CommonProtocols.Sorting
+import PastaLean.PyAPI.Dicts
 
 /-!
 # `PyAny` — the dynamic-value fallback
@@ -446,6 +447,8 @@ instance : PyStringJoin PyAny where
   toJoinString | .str s => s | v => PyAny.toStr false v
 /-- A `PyAny` is `None` exactly when it carries the `none` tag. -/
 instance : PyIsNone PyAny where isNoneVal | .none => true | _ => false
+/-- `d.get(k)` on a `PyAny`-valued dict: a stored `None` and a missing key both read as `PyAny.none`. -/
+instance : PyDictGetResult PyAny PyAny := ⟨fun o => o.getD .none⟩
 instance : PyTruthy PyAny where
   truthy
     | .int n => n != 0

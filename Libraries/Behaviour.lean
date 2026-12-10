@@ -116,10 +116,13 @@ def dictItems  : Behaviour := { returns := fun as => .list (match arg as 0 with 
 /-- The receiver's value type: a dict's value, else the container's element (`d[k]`-style). -/
 private def valueOf (t : PyType) : PyType := match t with | .dict _ v => v | _ => t.elemType
 /-- `d.get(k)` → `Optional[V]`; `d.get(k, default)` → `V` joined with the default's type (arg 2, after
-the receiver). -/
+the receiver). A stored `None` reads as a missing key, so an `Optional` value does not nest and an `Any`
+value stays `Any`. -/
 def getShape : Behaviour := { returns := fun as =>
   let v := valueOf (arg as 0)
-  match as[2]? with | some d => v.join d | none => .opt v }
+  match as[2]? with
+  | some d => v.join d
+  | none => match v with | .any => .any | .opt _ => v | _ => .opt v }
 /-- `d.pop(k)` / `xs.pop()` / `q.popleft()` / `d.setdefault(k)` → the receiver's value/element, joined
 with an optional default (arg 2). -/
 def popShape : Behaviour := { returns := fun as => (valueOf (arg as 0)).join ((as[2]?).getD .unknown) }

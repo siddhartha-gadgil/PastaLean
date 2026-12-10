@@ -90,3 +90,8 @@ private def itemStrings (m : Std.HashMap String Int) : List String :=
 #guard pyIsNone (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "k")
 #guard !pyIsNone (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "m")
 #guard pyIsNone (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "zz")
+-- The wrapper collapses: an `Option`-valued dict answers `Option T`, a `PyAny`-valued dict answers `PyAny`.
+#guard (pyGetOpt? (Std.HashMap.ofList [("a", (Option.none : Option String)), ("b", some "x")]) "b" : Option String) == some "x"
+#guard (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "m" : PyAny) == PyAny.int 3
+#guard (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "k" : PyAny) == PyAny.none
+#guard (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "zz" : PyAny) == PyAny.none
