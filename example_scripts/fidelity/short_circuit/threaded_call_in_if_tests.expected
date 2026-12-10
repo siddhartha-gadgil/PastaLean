@@ -1,0 +1,45 @@
+if_and -1 0
+if_and 0 0
+if_and 3 0
+if_and 12 1
+if_and [3, 12]
+if_or -1 1
+if_or 0 1
+if_or 3 0
+if_or 12 1
+if_or [3, 12]
+elif_and -1 2
+elif_and 0 2
+elif_and 3 2
+elif_and 12 1
+elif_and [3, 12]
+nested -1 0
+nested 0 0
+nested 3 1
+nested 12 1
+nested [12]
+mixed -1 1
+mixed 0 1
+mixed 3 0
+mixed 12 1
+mixed [12]
+three_and -1 0
+three_and 0 0
+three_and 3 0
+three_and 12 1
+three_and [12]
+three_or -1 1
+three_or 0 1
+three_or 3 1
+three_or 12 1
+three_or [0, 12]
+with_else -1 2
+with_else 0 2
+with_else 3 2
+with_else 12 1
+with_else [3, 12]
+negated -1 1
+negated 0 1
+negated 3 1
+negated 12 0
+negated [3, 12]

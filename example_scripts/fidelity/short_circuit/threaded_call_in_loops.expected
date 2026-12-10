@@ -1,0 +1,12 @@
+while_and 2 3
+while_and 3 0
+while_and [2, 2, 2, 3]
+while_or 3 3
+while_or 2 3
+while_or [3, 2, 3]
+while_else 2 103
+while_else 3 100
+while_else 4 2
+while_else [2, 2, 2, 3, 4, 4]
+while_plain 3 [0, 1, 2, 3]
+for_guard 18 [3, 12, 6]

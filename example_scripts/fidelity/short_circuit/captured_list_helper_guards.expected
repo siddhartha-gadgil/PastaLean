@@ -1,0 +1,5 @@
+guarded_if [12, 2]
+guarded_or [-1, 0, 12, 2]
+guarded_value [12, 2]
+guarded_while [2, 4, 6, 3]
+guarded_while [2, 2]
