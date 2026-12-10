@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 
@@ -145,7 +146,8 @@ def cmd_translate(args) -> int:
     # the proof search is skipped and the check stays fast. (--prove-asserts pre-solves `taste?` and
     # splices a concrete tactic, so its check runs the real proofs.)
     if not getattr(args, "prove_asserts", False) and "taste?" in (result.lean_code or ""):
-        check_code = (result.lean_code or "").replace("by taste?", "by sorry")
+        # `\s+`: the printer wraps a long statement so that `:= by` ends one line and `taste?` starts the next
+        check_code = re.sub(r"\bby(\s+)taste\?", r"by\1sorry", result.lean_code or "")
         print("note: proofs left as `:= by taste?` for interactive solving in your editor; "
               "compile-checked with `sorry` in their place (fast). Pass --prove-asserts to search "
               "and splice concrete proofs now.", file=sys.stderr)

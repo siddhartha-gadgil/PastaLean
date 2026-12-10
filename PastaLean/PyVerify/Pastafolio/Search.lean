@@ -20,20 +20,21 @@ etc. count). Rejects `sorry`-closures. Does not restore state — the caller own
 means "did nothing useful / failed / cheated with sorry / ran out of its `budget`". -/
 def runForProgress (budget : Nat) (tac : TSyntax `tactic) (before : List Expr)
     (beforeGoals : List MVarId) : TacticM (Option (List Expr)) := do
-  try
-    withBudget budget (withoutRecover (evalTactic tac))
-    let after ← goalTargets
-    let afterGoals ← getGoals
-    let madeProgress := before != after || beforeGoals.length != afterGoals.length
-    if !madeProgress then
-      return none
-    for g in beforeGoals do
-      unless afterGoals.contains g do
-        if (← instantiateMVars (mkMVar g)).hasSorry then
-          return none
-    return some after
-  catch _ =>
-    return none
+  -- a candidate that runs out of heartbeats is a failed candidate: plain `catch` lets that exception through
+  tryCatchRuntimeEx
+    (do
+      withBudget budget (withoutRecover (evalTactic tac))
+      let after ← goalTargets
+      let afterGoals ← getGoals
+      let madeProgress := before != after || beforeGoals.length != afterGoals.length
+      if !madeProgress then
+        return none
+      for g in beforeGoals do
+        unless afterGoals.contains g do
+          if (← instantiateMVars (mkMVar g)).hasSorry then
+            return none
+      return some after)
+    (fun _ => pure none)
 
 /-- Try a *simplifier*: commit on any progress to a goal-state not seen before (loop detection
 rejects churn that revisits a state). Returns the rendered tactic and the new state, or `none`. -/
@@ -57,21 +58,22 @@ later advances to the next — letting the close loop handle several goals as `c
 def tryCloser (budget : Nat) (tac : TSyntax `tactic) : TacticM (Option String) := do
   let beforeGoals ← getGoals
   let saved ← saveState
-  try
-    withBudget budget (withoutRecover (evalTactic tac))
-    let afterGoals ← getGoals
-    unless afterGoals.length < beforeGoals.length do
+  tryCatchRuntimeEx
+    (do
+      withBudget budget (withoutRecover (evalTactic tac))
+      let afterGoals ← getGoals
+      unless afterGoals.length < beforeGoals.length do
+        saved.restore
+        return none
+      for g in beforeGoals do
+        unless afterGoals.contains g do
+          if (← instantiateMVars (mkMVar g)).hasSorry then
+            saved.restore
+            return none
+      return some (← tacToString tac))
+    (fun _ => do
       saved.restore
-      return none
-    for g in beforeGoals do
-      unless afterGoals.contains g do
-        if (← instantiateMVars (mkMVar g)).hasSorry then
-          saved.restore
-          return none
-    return some (← tacToString tac)
-  catch _ =>
-    saved.restore
-    return none
+      return none)
 
 /-- Race simplifiers; first that reaches a new goal-state wins. -/
 def raceSimplifiers (visited : List (List Expr)) (budget : Nat) (cands : Array (TSyntax `tactic)) :
