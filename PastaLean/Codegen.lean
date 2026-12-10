@@ -148,6 +148,10 @@ structure State where
   operation). Set comparisons (`==`, `<=`, …) are order-independent, unlike the list-backed `==`/`≤`
   the same `List` value would otherwise use — see the `Compare` lowering. -/
   setVars : HashSet Name := HashSet.emptyWithCapacity 16
+  /-- Variables known to hold a dict `keys()`/`items()` view (assigned from such a call). Python
+  compares and combines views as SETS (`d.keys() <= e.keys()` is subset), but the runtime keeps a view
+  as a plain list, so the `Compare`/`BinOp` lowering wraps a view operand in `pySetFromList`. -/
+  keysViewVars : HashSet Name := HashSet.emptyWithCapacity 16
   /-- Variables holding a `sortedcontainers.SortedList` (assigned from `SortedList(...)`). Their
   `add`/`remove`/`discard` maintain sort order instead of set semantics; the value is a plain sorted
   `List`, so subscript/`len`/`in`/iteration use the ordinary list protocols. -/
@@ -297,6 +301,7 @@ def withRealIfMarked {α : Type} (json : Lean.Json) (x : PygenM α) : PygenM α 
 def withFixedVariables {α : Type} (x : PygenM α) : PygenM α := do
   withPygenStateField (·.varNames) (fun st varNames => { st with varNames := varNames }) (← get).varNames <|
     withPygenStateField (·.setVars) (fun st setVars => { st with setVars := setVars }) (← get).setVars <|
+     withPygenStateField (·.keysViewVars) (fun st keysViewVars => { st with keysViewVars := keysViewVars }) (← get).keysViewVars <|
      withPygenStateField (·.sortedVars) (fun st sortedVars => { st with sortedVars := sortedVars }) (← get).sortedVars <|
       withPygenStateField (·.libObjVars) (fun st libObjVars => { st with libObjVars := libObjVars }) (← get).libObjVars <|
       withPygenStateField (·.dictVars) (fun st dictVars => { st with dictVars := dictVars }) (← get).dictVars <|
@@ -407,6 +412,13 @@ def isSetVar (name : Name) : PygenM Bool := do
 def setSetVar (name : Name) (isSet : Bool) : PygenM Unit := do
   modify fun st => { st with setVars := if isSet then st.setVars.insert name else st.setVars.erase name }
 
+def isKeysViewVar (name : Name) : PygenM Bool := do
+  return (← get).keysViewVars.contains name
+
+/-- Mark (`isView := true`) or unmark a variable as holding a dict `keys()`/`items()` view. -/
+def setKeysViewVar (name : Name) (isView : Bool) : PygenM Unit := do
+  modify fun st => { st with keysViewVars := if isView then st.keysViewVars.insert name else st.keysViewVars.erase name }
+
 def isOptionVar (name : Name) : PygenM Bool := do
   return (← get).optionVars.contains name
 
@@ -452,6 +464,26 @@ partial def jsonIsSortedListExpr (json : Lean.Json) : PygenM Bool := do
                    | _ => pure false
   | _ => pure false
 
+/-- Whether `json` denotes a dict view, which Python treats as set-like: a no-argument `x.keys()` or
+`x.items()` call, or a `Name` already known to hold one. A call on a user-class instance (stamped
+`_receiver_class` / `_static_class`) is that class's own method, not a view. `values()` is not
+set-like, so it is left out. -/
+def jsonIsKeysViewExpr (json : Lean.Json) : PygenM Bool := do
+  match (json.getObjValAs? String "node_type").toOption with
+  | some "Name" => match json.getObjValAs? String "id" with
+                   | .ok id => isKeysViewVar id.toName
+                   | _ => pure false
+  | some "Call" =>
+      let isViewMethod := match json.getObjVal? "func" with
+        | .ok f => (f.getObjValAs? String "node_type") == .ok "Attribute"
+                    && ((f.getObjValAs? String "attr") == .ok "keys" || (f.getObjValAs? String "attr") == .ok "items")
+        | _ => false
+      let noArgs := ((json.getObjValAs? (Array Lean.Json) "args").toOption.getD #[]).isEmpty
+      let isPlainCall := (json.getObjValAs? String "_receiver_class").toOption.isNone
+        && (json.getObjValAs? String "_static_class").toOption.isNone
+      pure (isViewMethod && noArgs && isPlainCall)
+  | _ => pure false
+
 /-- Whether `json` denotes a Python `set`: a `set(...)` call, a `{…}` literal / set comprehension, a
 set operation (`&`/`|`/`^`/`-` on a set operand), or a `Name` already known to hold a set. Routes set
 comparisons (`==`, `<=`, …) to their order-independent runtime rather than the list-backed ones. -/
@@ -468,9 +500,12 @@ partial def jsonIsSetExpr (json : Lean.Json) : PygenM Bool := do
   | some "BinOp" =>
       let op := (json.getObjValAs? String "op").toOption.getD ""
       if op == "bitand" || op == "bitor" || op == "bitxor" || op == "sub" then do
-        let l ← match json.getObjVal? "left" with | .ok l => jsonIsSetExpr l | _ => pure false
+        -- A dict view is set-like too: `a.keys() & b.keys()` lowers to a set (see `binOpSyntax`).
+        let setLike (side : Lean.Json) : PygenM Bool := do
+          return (← jsonIsSetExpr side) || (← jsonIsKeysViewExpr side)
+        let l ← match json.getObjVal? "left" with | .ok l => setLike l | _ => pure false
         if l then pure true
-        else match json.getObjVal? "right" with | .ok r => jsonIsSetExpr r | _ => pure false
+        else match json.getObjVal? "right" with | .ok r => setLike r | _ => pure false
       else pure false
   | _ => pure false
 

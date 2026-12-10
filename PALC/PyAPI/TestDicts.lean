@@ -2,6 +2,7 @@ import PastaLean.PyAPI.Dicts
 import PastaLean.PyAPI.CommonProtocols.Length
 import PastaLean.PyAPI.CommonProtocols.Mapping
 import PastaLean.PyAPI.CommonProtocols.Pop
+import PastaLean.PyAPI.Sets
 
 open PastaLean
 
@@ -99,3 +100,14 @@ private def itemStrings (m : Std.HashMap String Int) : List String :=
 /-- info: some 99 -/
 #guard_msgs in
 #eval (pyDictSetdefaultRest (Std.HashMap.ofList [("apple", 10)] : Std.HashMap String Int) "pear" 99).get? "pear"
+
+-- `d.keys() <= e.keys()` compares the key SETS, not the insertion-ordered key lists.
+/-- info: true -/
+#guard_msgs in
+#eval pySetSubset (pySetFromList (pyKeys (Std.HashMap.ofList [("c", 3), ("b", 9)] : Std.HashMap String Int)))
+  (pySetFromList (pyKeys (Std.HashMap.ofList [("a", 1), ("b", 2), ("c", 3)] : Std.HashMap String Int)))
+
+/-- info: false -/
+#guard_msgs in
+#eval pySetSubset (pySetFromList (pyKeys (Std.HashMap.ofList [("d", 4), ("b", 9)] : Std.HashMap String Int)))
+  (pySetFromList (pyKeys (Std.HashMap.ofList [("a", 1), ("b", 2), ("c", 3)] : Std.HashMap String Int)))

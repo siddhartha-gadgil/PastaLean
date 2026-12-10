@@ -632,8 +632,17 @@ whose `outParam` element type pins the element from the container. -/
 def compareApplyTerm (op : String) (leftJson : Json) (leftCode rightCode : TSyntax `term)
     (rightJson : Option Json := none) (classCmp : Bool := false) : PygenM (TSyntax `term) := do
   -- Set comparisons are order-independent (subset / set-equality), unlike the list-backed `==`/`≤`
-  -- the same `List` value would otherwise select. Fires when either operand is statically a set.
-  if (← jsonIsSetExpr leftJson) || (← (rightJson.mapM jsonIsSetExpr).map (·.getD false)) then
+  -- the same `List` value would otherwise select. Fires when either operand is statically a set, or
+  -- when both are dict views (`d.keys() <= e.keys()`), which Python compares as sets too.
+  let lView ← jsonIsKeysViewExpr leftJson
+  let rView ← (rightJson.mapM jsonIsKeysViewExpr).map (·.getD false)
+  if (← jsonIsSetExpr leftJson) || (← (rightJson.mapM jsonIsSetExpr).map (·.getD false))
+      || (lView && rView) then
+    -- A view is a plain list at runtime: wrap it so the set comparators below receive a `PySet`.
+    -- These are new bindings local to this branch; `in`/`notin` fall through with the originals.
+    let fromListIdent := mkIdent ``PastaLean.pySetFromList
+    let leftCode ← if lView then `($fromListIdent $leftCode) else pure leftCode
+    let rightCode ← if rView then `($fromListIdent $rightCode) else pure rightCode
     let prop ← getPropCondition
     let call (fn : Name) (a b : TSyntax `term) : PygenM (TSyntax `term) := do
       let t ← `($(mkIdent fn) $a $b)
@@ -734,6 +743,20 @@ def binOpSyntax : (kind : SyntaxNodeKind) → Json →
         return ← `($repeatIdent $(← rawListOperand leftJson) $rightCode)
       else if rightJson.getObjValAs? String "node_type" == .ok "List" then
         return ← `($repeatIdent $(← rawListOperand rightJson) $leftCode)
+    -- `a.keys() & b.keys()` (and `|`, `^`, `-`): a dict view is set-like in Python but a plain list at
+    -- runtime, so wrap each view operand in `pySetFromList` and let the `PySet` operators combine them.
+    -- Only when both sides are set-like; a view against anything else keeps the plain lowering.
+    if op == "bitand" || op == "bitor" || op == "bitxor" || op == "sub" then
+      let lView ← jsonIsKeysViewExpr leftJson
+      let rView ← jsonIsKeysViewExpr rightJson
+      if lView || rView then
+        let lSetLike := lView || (← jsonIsSetExpr leftJson)
+        let rSetLike := rView || (← jsonIsSetExpr rightJson)
+        if lSetLike && rSetLike then
+          let fromListIdent := mkIdent ``PastaLean.pySetFromList
+          let l ← if lView then `($fromListIdent $leftCode) else pure leftCode
+          let r ← if rView then `($fromListIdent $rightCode) else pure rightCode
+          return ← binOpApplyTerm op l r
     binOpApplyTerm op leftCode rightCode
   | _, _ => throwError s!"Unsupported syntax category for BinOp node"
 

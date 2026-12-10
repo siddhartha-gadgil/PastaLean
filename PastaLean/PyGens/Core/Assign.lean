@@ -835,6 +835,7 @@ def assignSyntax : (kind : SyntaxNodeKind) → Json →
                   setSetVar fresh (← jsonIsSetExpr value)
                   setSortedVar fresh (← jsonIsSortedListExpr value)
                   setDictVar fresh (← jsonIsDictExpr value)
+                  setKeysViewVar fresh (← jsonIsKeysViewExpr value)
                   setLibObjVar fresh (← jsonLibObjectModule? value)
                   return ← `(doElem| let mut $(mkIdent fresh):ident := $rhs)
                 let shadow := conflicting && (← hasVar nameIdent.getId) && !(← isMutVar nameIdent.getId)
@@ -854,6 +855,7 @@ def assignSyntax : (kind : SyntaxNodeKind) → Json →
                 setSetVar nameIdent.getId (← jsonIsSetExpr value)
                 setSortedVar nameIdent.getId (← jsonIsSortedListExpr value)
                 setDictVar nameIdent.getId (← jsonIsDictExpr value)
+                setKeysViewVar nameIdent.getId (← jsonIsKeysViewExpr value)
                 setLibObjVar nameIdent.getId (← jsonLibObjectModule? value)
                 -- An `Option T` slot (`ans = None` then `ans = t`): remember it so an ordered `<`/`>`
                 -- comparison or the `X if ans is None else ans` return unwraps the `Option` (never
