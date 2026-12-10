@@ -2296,12 +2296,12 @@ def _target_in_place_roots(target):
     return roots
 
 
-def _body_in_place_mutations(fn, thread_table):
-    """Names `fn`'s own body mutates in place. `thread_table` maps a top-level function name to the
+def _nodes_in_place_mutations(nodes, thread_table):
+    """Names the IR `nodes` mutate in place. `thread_table` maps a top-level function name to the
     parameter positions it threads, so a call `g(xs, …)` to an already-threading `g` counts as
     mutating `xs` — this is what carries `_siftdown`'s mutation out through `heappush`."""
     mutated = set()
-    for node in _func_own_body_nodes(fn):
+    for node in nodes:
         node_type = node.get("node_type")
         if node_type in ("Assign", "AnnAssign", "AugAssign"):
             mutated |= _target_in_place_roots(node.get("target"))
@@ -2333,6 +2333,83 @@ def _body_in_place_mutations(fn, thread_table):
                         root = _target_root_name(args[pos])
                         if root:
                             mutated.add(root)
+    return mutated
+
+
+def _body_rebinds_name(nodes, name):
+    """Does any node rebind `name` with a plain `name = …`? Twin of `bodyReboundsName`
+    (`PyGens/UseCases/ControlFlow.lean`): a rebind gives a loop variable a fresh value, so the loop
+    writes nothing back."""
+    for node in nodes:
+        if node.get("node_type") != "Assign":
+            continue
+        targets = [node.get("target"), *(node.get("targets") or [])]
+        if any(_node_type(t) == "Name" and t.get("id") == name for t in targets):
+            return True
+    return False
+
+
+def _body_grows_name(nodes, name):
+    """Does any node grow the list `name` (`name.append(…)`, `name.extend(…)`, `name += …`)? Twin of
+    `bodyGrowsListVar` (`ControlFlow.lean`): a loop that grows the list it walks re-reads it each
+    step, so it has no element write-back."""
+    for node in nodes:
+        node_type = node.get("node_type")
+        if node_type == "AugAssign":
+            target = node.get("target")
+            if _node_type(target) == "Name" and target.get("id") == name:
+                return True
+        elif node_type == "Call":
+            func = node.get("func")
+            if (
+                _node_type(func) == "Attribute"
+                and func.get("attr") in ("append", "extend")
+                and _node_type(func.get("value")) == "Name"
+                and func["value"].get("id") == name
+            ):
+                return True
+    return False
+
+
+def _body_has_loop_exit(nodes):
+    """Does any node `break` or `continue`? Twin of the `Break`/`Continue` guard in
+    `forElemWriteback?` (`ControlFlow.lean`)."""
+    return any(node.get("node_type") in ("Break", "Continue") for node in nodes)
+
+
+def _loop_write_back_roots(loop, thread_table):
+    """Containers a `for` loop writes its mutated elements back into. Value semantics hands the loop
+    body a copy of each element, so `for e in xs: stamp(e, 7)` stores the changed `e` back into `xs`
+    (`forElemWriteback?` in `ControlFlow.lean`) — which makes the loop a mutation of `xs`, and of the
+    caller's list when `xs` is a parameter. Same shape and guards as that predicate: the target and the
+    iterable are plain names, the body mutates the target in place without rebinding it, has no
+    `break`/`continue`, and does not grow the iterable."""
+    target, iterable = loop.get("target"), loop.get("iter")
+    if _node_type(target) != "Name" or _node_type(iterable) != "Name":
+        return set()
+    element, container = target.get("id"), iterable.get("id")
+    body = [
+        node
+        for stmt in loop.get("body", [])
+        for node in _walk_json_nodes(stmt, skip_nested_function_bodies=True)
+    ]
+    if (
+        element not in _nodes_in_place_mutations(body, thread_table)
+        or _body_rebinds_name(body, element)
+        or _body_has_loop_exit(body)
+        or _body_grows_name(body, container)
+    ):
+        return set()
+    return {container}
+
+
+def _body_in_place_mutations(fn, thread_table):
+    """Names `fn`'s own body mutates in place: what its statements mutate directly, plus the
+    containers its `for` loops write mutated elements back into."""
+    mutated = _nodes_in_place_mutations(_func_own_body_nodes(fn), thread_table)
+    for node in _func_own_body_nodes(fn):
+        if node.get("node_type") == "For":
+            mutated |= _loop_write_back_roots(node, thread_table)
     return mutated
 
 
