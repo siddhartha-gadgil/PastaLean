@@ -3,11 +3,23 @@ import PastaLean.PyAPI.CommonProtocols.Iterable
 
 namespace PastaLean
 
-/-- Python `dict(pairs)`: build a hash map from an iterable of key/value pairs (e.g.
-`dict(zip(keys, values))`). Later duplicate keys overwrite earlier ones, matching Python. -/
-def pyDict {α β γ : Type} [PyIterable γ (α × β)] [BEq α] [Hashable α] (pairs : γ) :
+/-- What `dict(...)` and `dict.update(...)` accept: another mapping, or an iterable of key/value pairs
+(`[(k, v), …]`, `zip(ks, vs)`). The mapping instance is declared later and at default priority, so a
+dict whose keys are themselves pairs still copies as a mapping, not as its key iteration. -/
+class PyDictSource (γ : Type) (α β : outParam Type) where
+  toPairs : γ → List (α × β)
+
+instance (priority := low) {γ α β : Type} [PyIterable γ (α × β)] : PyDictSource γ α β where
+  toPairs src := pyIter src
+
+instance {α β : Type} [BEq α] [Hashable α] : PyDictSource (Std.HashMap α β) α β where
+  toPairs m := m.toList
+
+/-- Python `dict(source)`: build a hash map from a mapping (a copy) or from an iterable of key/value
+pairs (e.g. `dict(zip(keys, values))`). Later duplicate keys overwrite earlier ones, matching Python. -/
+def pyDict {γ α β : Type} [PyDictSource γ α β] [BEq α] [Hashable α] (src : γ) :
     Std.HashMap α β :=
-  Std.HashMap.ofList (pyIter pairs)
+  Std.HashMap.ofList (PyDictSource.toPairs src)
 
 /-- Concrete dictionary implementation for Python-style `items()`. -/
 def pyDictItems [BEq α] [Hashable α] : Std.HashMap α β → List (α × β)
@@ -44,9 +56,11 @@ def pyDictSetdefaultRest [BEq α] [Hashable α] (m : Std.HashMap α β) (key : �
   | some _ => m
   | none => m.insert key default
 
-/-- Public runtime surface for Python `update()`. -/
-def pyUpdate [BEq α] [Hashable α] (m : Std.HashMap α β) (updates : List (α × β)) : Std.HashMap α β :=
-  pyDictUpdate m updates
+/-- Public runtime surface for Python `update()`: the pairs of a mapping or of an iterable of pairs are
+inserted in order, later keys winning. -/
+def pyUpdate {γ α β : Type} [BEq α] [Hashable α] [PyDictSource γ α β] (m : Std.HashMap α β)
+    (updates : γ) : Std.HashMap α β :=
+  pyDictUpdate m (PyDictSource.toPairs updates)
 
 
 /--

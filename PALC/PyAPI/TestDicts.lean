@@ -46,6 +46,24 @@ private def itemStrings (m : Std.HashMap String Int) : List String :=
 #guard_msgs in
 #eval itemStrings <| pyUpdate (Std.HashMap.ofList [("left", 1)] : Std.HashMap String Int) [("right", 2), ("up", 3)]
 
+/-- info: ["left=1", "right=2"] -/
+#guard_msgs in
+#eval itemStrings <| pyUpdate (Std.HashMap.ofList [("left", 1)] : Std.HashMap String Int)
+  (Std.HashMap.ofList [("right", 2)] : Std.HashMap String Int)
+
+/-- info: ["a=1", "b=2"] -/
+#guard_msgs in
+#eval itemStrings <| pyDict (Std.HashMap.ofList [("b", 2), ("a", 1)] : Std.HashMap String Int)
+
+/-- info: ["a=1", "b=2"] -/
+#guard_msgs in
+#eval itemStrings <| pyDict ([("b", 2), ("a", 1)] : List (String × Int))
+
+-- A dict whose keys are pairs is copied as a mapping (key type `Int × Int`), not read as a list of pairs.
+/-- info: some "x" -/
+#guard_msgs in
+#eval (pyDict (Std.HashMap.ofList [((1, 2), "x")] : Std.HashMap (Int × Int) String)).get? ((1, 2) : Int × Int)
+
 /-- info: some 10 -/
 #guard_msgs in
 #eval pyGetOpt? (Std.HashMap.ofList [("apple", 10), ("banana", 20)] : Std.HashMap String Int) "apple"

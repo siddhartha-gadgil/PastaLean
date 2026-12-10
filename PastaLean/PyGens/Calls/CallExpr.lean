@@ -848,6 +848,12 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
                 return ← `((← $t:term))
               funcIdent := ctorId
             | none =>
+            -- `dict(a=1)` is a literal by now (node_visitor), so keywords left here come with `**` or a positional arg.
+            if funcName == "dict" && !keyWordsMap.isEmpty then
+              throwError "dict() with **kwargs or with both a positional argument and keywords is not \
+                supported; pass a mapping or an iterable of pairs."
+            if funcName == "dict" && argsArray.size > 1 then
+              throwError "dict() expects at most one positional argument."
             -- Variadic builtins that fold a binary runtime function over their args (e.g. `zip`)
             -- are handled generically from the `variadicFoldBuiltin?` registry — one handler for
             -- all of them, so a new such builtin is a registry row, not a branch here.
@@ -1043,6 +1049,25 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
               return ← `(doElem| let _ ← $t:term)
             else
               return ← `(doElem| let _ := $t)
+
+        -- `d.update(k=v, …)` / `d.update(m, k=v)`: the keywords join as string keys, later wins. A keyword
+        -- named `null` is the IR's folding of `**mapping` (see `visit_Call`), so it is refused.
+        if attr == "update" && !keyWordsMap.isEmpty && argsArray.size ≤ 1
+            && (← resolveReceiverClass? valueJson attr).isNone then
+          for (kwName, _) in keyWordsMap.toList do
+            if kwName == "null" then
+              throwError "update(**mapping) is not supported; pass the mapping positionally."
+          let kwPairs ← keyWordsMap.toList.toArray.mapM fun (n, v) => do
+            `(($(Syntax.mkStrLit n), $(← inlineEffectfulTerm v)))
+          let argCodes ← argsArray.mapM inlineEffectfulTerm
+          let updateIdent := mkIdent ``PastaLean.pyUpdate
+          -- The keyword pairs go through the list form, so their literals take the dict's value type.
+          let pairsUpdateIdent := mkIdent ``PastaLean.pyDictUpdate
+          return ← mutatingMethodDoElem valueJson fun recv => do
+            let base ← match argCodes[0]? with
+              | some a => `($updateIdent $recv $a)
+              | none => pure recv
+            `($pairsUpdateIdent $base [$kwPairs,*])
 
         -- Any in-place mutating method as a bare statement (`stk.pop()`, `xs.append(v)`, `s.add(x)`,
         -- `xs.insert(i, v)`, …): rebuild the receiver and drop the return value. One path for all;

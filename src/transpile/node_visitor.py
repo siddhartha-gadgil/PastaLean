@@ -670,6 +670,22 @@ class ASTToJsonLeanVisitorBase:
             and not keywords_json
         ):
             return {"node_type": "Dict", "entries": []}
+        # `dict(a=1, b=2)` (keywords only) is the literal `{"a": 1, "b": 2}`. A `**spread` has a `None`
+        # keyword name and stays a call, which the backend rejects with a message.
+        if (
+            func_json.get("node_type") == "Name"
+            and func_json.get("id") == "dict"
+            and not args_json
+            and keywords_json
+            and None not in keywords_json
+        ):
+            return {
+                "node_type": "Dict",
+                "entries": [
+                    {"key": {"node_type": "Constant", "value": name}, "value": value}
+                    for name, value in keywords_json.items()
+                ],
+            }
         return {
             "node_type": "Call",
             "func": func_json,
