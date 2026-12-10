@@ -2,7 +2,7 @@
 from typing import List
 
 
-def at(i: int) -> str:
+def pick(i: int) -> str:
     xs: List[str] = ["p", "q", "r"]
     try:
         v = xs[i]
@@ -13,7 +13,7 @@ def at(i: int) -> str:
 
 def main():
     for i in [0, 1, 2, 3, -1, -3, -4, 5]:
-        print(i, at(i))
+        print(i, pick(i))
 
 
 if __name__ == "__main__":
