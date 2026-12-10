@@ -2378,27 +2378,39 @@ def _body_has_loop_exit(nodes):
 
 
 def _loop_write_back_shape(loop):
-    """`(element, container, dict_view)` for a `for` loop of a shape the code generator writes
-    elements back from, else `None`: `for e in xs:` (`forElemWriteback?`), `for v in d.values():` and
-    `for k, v in d.items():` (`forDictWriteback?`, which names the value variable `v`). Twins of those
-    predicates' shape checks, in `PyGens/UseCases/ControlFlow.lean`."""
+    """`(pairs, kind)` for a `for` loop of a shape the code generator writes elements back from, else
+    `None`. `pairs` lists `(element name, container name)`; `kind` is `"list"` for `for e in xs:`
+    (`forElemWriteback?`), `"dict"` for `for v in d.values():` and `for k, v in d.items():`
+    (`forDictWriteback?`, which names the value variable `v`), and `"pair"` for `for a, e in zip(xs, ys):`
+    and `for i, e in enumerate(xs):` (`forPairWriteback?`). Twins of those predicates' shape checks, in
+    `PyGens/UseCases/ControlFlow.lean`."""
     target, iterable = loop.get("target"), loop.get("iter")
     if _node_type(iterable) == "Name":
         if _node_type(target) == "Name":
-            return target.get("id"), iterable.get("id"), False
+            return [(target["id"], iterable["id"])], "list"
         return None
-    if _node_type(iterable) != "Call" or iterable.get("args"):
+    if _node_type(iterable) != "Call":
         return None
-    func = iterable.get("func")
-    if _node_type(func) != "Attribute" or _node_type(func.get("value")) != "Name":
+    func, args = iterable.get("func"), iterable.get("args") or []
+    if _node_type(func) == "Attribute":
+        if args or _node_type(func.get("value")) != "Name":
+            return None
+        container = func["value"]["id"]
+        if func.get("attr") == "values" and _node_type(target) == "Name":
+            return [(target["id"], container)], "dict"
+        elts = target.get("elts") or [] if _node_type(target) == "Tuple" else []
+        if func.get("attr") == "items" and len(elts) == 2 and all(_node_type(e) == "Name" for e in elts):
+            return [(elts[1]["id"], container)], "dict"
         return None
-    container = func["value"].get("id")
-    if func.get("attr") == "values" and _node_type(target) == "Name":
-        return target.get("id"), container, True
-    if func.get("attr") == "items" and _node_type(target) == "Tuple":
-        elts = target.get("elts") or []
-        if len(elts) == 2 and all(_node_type(elt) == "Name" for elt in elts):
-            return elts[1].get("id"), container, True
+    if _node_type(func) == "Name" and func.get("id") in ("zip", "enumerate"):
+        elts = target.get("elts") or [] if _node_type(target) == "Tuple" else []
+        if not all(_node_type(node) == "Name" for node in (*args, *elts)):
+            return None
+        names, sources = [elt["id"] for elt in elts], [arg["id"] for arg in args]
+        if func["id"] == "zip" and len(sources) >= 2 and len(sources) == len(names):
+            return list(zip(names, sources)), "pair"
+        if func["id"] == "enumerate" and len(sources) == 1 and len(names) == 2:
+            return [(names[1], sources[0])], "pair"
     return None
 
 
@@ -2408,25 +2420,34 @@ def _loop_write_back_roots(loop, thread_table):
     (`forElemWriteback?` in `ControlFlow.lean`) — which makes the loop a mutation of `xs`, and of the
     caller's list when `xs` is a parameter. Same shapes and guards as the generator's predicates: the
     body mutates the element in place without rebinding it and has no `break`/`continue`; a list loop
-    does not grow the list it walks, and a dict loop does not change the dict itself."""
+    does not grow the list it walks; a dict or pair loop does not change a container it stores into
+    directly, and a pair loop does not grow any container it walks or name one twice."""
     shape = _loop_write_back_shape(loop)
     if shape is None:
         return set()
-    element, container, dict_view = shape
+    pairs, kind = shape
     body = [
         node
         for stmt in loop.get("body", [])
         for node in _walk_json_nodes(stmt, skip_nested_function_bodies=True)
     ]
     mutated = _nodes_in_place_mutations(body, thread_table)
+    writes = [
+        (element, container)
+        for element, container in pairs
+        if element in mutated and not _body_rebinds_name(body, element)
+    ]
+    containers = [container for _, container in pairs]
     if (
-        element not in mutated
-        or _body_rebinds_name(body, element)
+        not writes
         or _body_has_loop_exit(body)
-        or (container in mutated if dict_view else _body_grows_name(body, container))
+        or (kind == "list" and _body_grows_name(body, containers[0]))
+        or (kind != "list" and any(container in mutated for _, container in writes))
+        or (kind == "pair" and any(_body_grows_name(body, c) for c in containers))
+        or (kind == "pair" and len(set(containers)) != len(containers))
     ):
         return set()
-    return {container}
+    return {container for _, container in writes}
 
 
 def _body_in_place_mutations(fn, thread_table):

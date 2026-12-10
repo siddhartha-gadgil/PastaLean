@@ -390,6 +390,54 @@ def forEnumerateContainerMut? (iterJson : Json) (bodyElems : Array Json) : Optio
   guard (!bodyElems.any (jsonContainsNodeType · ["Break", "Continue"]))
   pure cName
 
+/-- The names a `for a, b in zip(xs, ys):` or `for i, e in enumerate(xs):` loop takes from plain-name
+containers, as `(name, container)` pairs: every name of a `zip` over plain names (one name per source),
+the second name of an `enumerate` over one plain name. `none` for any other iterable or target. -/
+def pairLoopSources? (iterJson targetJson : Json) : Option (Array (String × String)) := do
+  guard (jsonNodeType? iterJson == some "Call")
+  let f ← (iterJson.getObjVal? "func").toOption
+  guard (jsonNodeType? f == some "Name")
+  let fname ← (f.getObjValAs? String "id").toOption
+  let args ← (iterJson.getObjValAs? (Array Json) "args").toOption
+  guard (args.all (jsonNodeType? · == some "Name"))
+  guard (jsonNodeType? targetJson == some "Tuple")
+  let elts ← (targetJson.getObjValAs? (Array Json) "elts").toOption
+  guard (elts.all (jsonNodeType? · == some "Name"))
+  let sources ← args.mapM (·.getObjValAs? String "id" |>.toOption)
+  let names ← elts.mapM (·.getObjValAs? String "id" |>.toOption)
+  if fname == "zip" then
+    guard (sources.size ≥ 2)
+    guard (sources.size == names.size)
+    pure (names.zip sources)
+  else if fname == "enumerate" then
+    guard (sources.size == 1)
+    guard (names.size == 2)
+    pure #[(names[1]!, sources[0]!)]
+  else none
+
+/-- `for a, e in zip(xs, ys):` / `for i, e in enumerate(xs):` whose body mutates `e` in place. The pair
+walk hands the body a copy of each element, so the mutation is lost unless the loop stores `e` back into
+the container it came from. Returns the `(name, container)` pairs to store back, one per mutated name
+that the body does not rebind to a fresh value. The other guards of `forElemWriteback?` apply (no
+break/continue, no growing of a walked container), and no stored container may be changed directly in
+the body, nor appear twice (`zip(xs, xs)` names one list twice). -/
+def forPairWriteback? (iterJson targetJson : Json) (bodyElems : Array Json) :
+    Option (Array (String × String)) := do
+  let sources ← pairLoopSources? iterJson targetJson
+  let writes := sources.filter fun (name, _) =>
+    bodyElems.any (bodyMutatesElemStrict name) && !bodyElems.any (bodyReboundsName name)
+  guard (!writes.isEmpty)
+  guard (!bodyElems.any (jsonContainsNodeType · ["Break", "Continue"]))
+  guard (sources.all fun (_, c) => !bodyElems.any (bodyGrowsListVar c))
+  guard (writes.all fun (_, c) => !bodyElems.any (bodyMutatesElemInPlace c))
+  guard (sources.all fun (_, c) => (sources.filter fun (_, other) => other == c).size == 1)
+  pure writes
+
+/-- The identifier a plain variable name lowers to at this point of generation, with the SSA rename of a
+rebound name applied. -/
+def plainNameIdent (name : String) : PygenM (TSyntax `ident) :=
+  getCode (Json.mkObj [("node_type", "Name"), ("id", name)]) `ident
+
 /-- Lower a for-loop target into a binder and optional destructuring prelude. A target name the
 `bodyElems` reassign gets a mutable shadow (`let mut`) instead of an immutable binder, so the
 reassignment sticks and the `if` lowering doesn't pre-declare a `let mut … := default` shadowing it. -/
@@ -825,8 +873,9 @@ def forSyntax : (kind : SyntaxNodeKind) → Json →
               let getId := mkIdent ``PastaLean.pyGetItem
               let setId := mkIdent ``PastaLean.pySetItem
               match growVar?, forElemWriteback? iterJson targetJson bodyElems,
-                  forDictWriteback? iterJson targetJson bodyElems with
-              | some _, _, _ =>
+                  forDictWriteback? iterJson targetJson bodyElems,
+                  forPairWriteback? iterJson targetJson bodyElems with
+              | some _, _, _, _ =>
                   let qIdent ← getCode iterJson `term
                   let idx := mkIdent (← freshName `__fi')
                   let seed ← `(doElem| let mut $idx:ident : Int := -1)
@@ -836,7 +885,7 @@ def forSyntax : (kind : SyntaxNodeKind) → Json →
                       let $targetIdent:ident := $getId $qIdent $idx
                       $[$bodyStxArray:doElem]*)
                   pure #[seed, whileLoop]
-              | none, some _, _ =>
+              | none, some _, _, _ =>
                   -- `for row in C: <mutate row in place>` — bind each element, run the body (its prelude
                   -- shadows `row` as a `let mut`), then WRITE the mutated `row` back into `C[idx]`, since
                   -- our loop var is a value copy. `C` is made mutable by `jsonMutatesName` recognising
@@ -852,17 +901,18 @@ def forSyntax : (kind : SyntaxNodeKind) → Json →
                       $[$bodyStxArray:doElem]*
                       $cIdent:ident := $setId $cIdent $idx $rowIdent)
                   pure #[seed, whileLoop]
-              | none, none, some dName =>
+              | none, none, some dName, _ =>
                   -- `for v in d.values():` / `for k, v in d.items():` whose body mutates `v` in place —
                   -- walk the `(key, value)` pairs, run the body on the copy `v`, then STORE `v` back into
                   -- `d` under its key. The key is read from the pair, so the body cannot redirect the
                   -- store by rebinding the key variable. `d` is made mutable by `jsonMutatesName`.
-                  let dIdent := mkIdent dName.toName
+                  let dIdent ← plainNameIdent dName
                   let pairsTerm ← `($(mkIdent ``pyIter) ($(mkIdent ``PastaLean.pyItems) $dIdent))
                   if jsonNodeType? targetJson == some "Tuple" then
                     -- `items`: `targetIdent` is the pair binder, and `bodyStxArray` already unpacks it.
                     let elts := (targetJson.getObjValAs? (Array Json) "elts").toOption.getD #[]
-                    let valueIdent ← getCode elts[1]! `ident
+                    let valueElt := elts[1]!
+                    let valueIdent ← getCode valueElt `ident
                     let keyTerm ← tupleAccessTerm targetIdent 0 2
                     let forLoop ← `(doElem| for $targetIdent:ident in ($pairsTerm) do
                         $[$bodyStxArray:doElem]*
@@ -880,7 +930,28 @@ def forSyntax : (kind : SyntaxNodeKind) → Json →
                         $[$loopBody:doElem]*
                         $dIdent:ident := $setId $dIdent $keyTerm $valueIdent)
                     pure #[forLoop]
-              | none, none, none =>
+              | none, none, none, some writes =>
+                  -- `for a, e in zip(xs, ys):` / `for i, e in enumerate(xs):` whose body mutates `e` in
+                  -- place — keep the pair iteration and its unpacking prelude as they are, count the
+                  -- iterations, and STORE each mutated name back into the container it came from.
+                  -- Each container is made mutable by `jsonMutatesName`. The counter is named after the
+                  -- pair binder, which was reserved before the body was lowered: a counter taken now
+                  -- could repeat the name of one a nested loop took inside the body, and that one would
+                  -- shadow it at the store.
+                  let idx := mkIdent (targetIdent.getId.appendAfter "_idx")
+                  let seed ← `(doElem| let mut $idx:ident : Int := -1)
+                  let bump ← `(doElem| $idx:ident := $idx +ₚ (1 : Int))
+                  let iterCode ← rangeIterSyntax iterJson
+                  let mut stores : Array (TSyntax `doElem) := #[]
+                  for (elem, container) in writes do
+                    let elemIdent ← plainNameIdent elem
+                    let cIdent ← plainNameIdent container
+                    stores := stores.push (← `(doElem| $cIdent:ident := $setId $cIdent $idx $elemIdent))
+                  let loopBody := #[bump] ++ bodyStxArray ++ stores
+                  let forLoop ← `(doElem| for $targetIdent:ident in ($iterCode) do
+                      $[$loopBody:doElem]*)
+                  pure #[seed, forLoop]
+              | none, none, none, none =>
                   match forEnumerateContainerMut? iterJson bodyElems with
                   | some cName =>
                       -- `for i, x in enumerate(C): <mutate C[...]>` — re-read `C[i]` each iteration so a
