@@ -769,6 +769,25 @@ def threadedTargetsFor (threaded origParams : Array String) (callArgs : Array Js
         | none => nameNode name
     | none => nameNode name
 
+/-- The plain names a threaded call hands back into: its `Name` arguments at the threaded parameter
+positions. Rebinding one of them (`stamp(e, 7)` becomes `e = stamp(e, 7)`) changes the object the name
+holds, which a `for` loop over a container has to write back. -/
+def threadedReboundNames (threaded origParams : Array String) (callArgs : Array Json) : Array String :=
+  threaded.filterMap fun name =>
+    match origParams.findIdx? (· == name) with
+    | some i =>
+        match callArgs[i]? with
+        | some arg =>
+            if jsonNodeType? arg == some "Name" then (arg.getObjValAs? String "id").toOption else none
+        | none => none
+    | none => none
+
+/-- Mark the rebinding `Assign` that a threaded call became with the names it hands back into, as read
+by `bodyMutatesElemInPlace` (`ControlFlow.lean`). -/
+private def markThreadRebound (assign : Json) (names : Array String) : Json :=
+  if names.isEmpty then assign
+  else assign.setObjVal! "_thread_rebound" (Json.arr (names.map Json.str))
+
 mutual
 
 /-- Replace each threaded call inside an expression with a temporary, returning the assignments
@@ -789,7 +808,9 @@ partial def hoistThreadedCalls (old new : String) (captures threaded origParams 
     let n ← counter.modifyGet (fun n => (n, n + 1))
     let temp := s!"p'_thread_t{n + 1}"
     let target := tupleNode (#[nameNode temp] ++ threadedTargetsFor threaded origParams rewrittenArgs)
-    return (nameNode temp, prelude.push (assignNode target call))
+    let assign := markThreadRebound (assignNode target call)
+      (threadedReboundNames threaded origParams rewrittenArgs)
+    return (nameNode temp, prelude.push assign)
   match expr with
   | .arr elems =>
       let mut out := #[]
@@ -876,7 +897,8 @@ partial def rewriteThreadedStmts (old new : String) (captures threaded origParam
               let n ← counter.modifyGet (fun n => (n, n + 1))
               pure (#[nameNode s!"p'_thread_t{n + 1}"] ++ threadedNodes)
             else pure threadedNodes
-          out := out.push (assignNode (tupleNode targets) call)
+          out := out.push (markThreadRebound (assignNode (tupleNode targets) call)
+            (threadedReboundNames threaded origParams args))
           continue
     -- `x = dfs(i, j)`: bind the value and the threaded names together.
     if jsonNodeType? stmt == some "Assign" then
@@ -895,7 +917,8 @@ partial def rewriteThreadedStmts (old new : String) (captures threaded origParam
           -- with `Prod` at every level; `_thread_unpack` tells codegen to use `Prod`, not list access.
           let tgt := (tupleNode (#[target] ++ threadedNodes)).setObjVal! "_thread_unpack" (Json.bool true)
           out := out ++ tgtPre
-          out := out.push (assignNode tgt call)
+          out := out.push (markThreadRebound (assignNode tgt call)
+            (threadedReboundNames threaded origParams args))
           continue
 
     -- Anywhere else the call sits inside an expression: hoist it to a temporary first.

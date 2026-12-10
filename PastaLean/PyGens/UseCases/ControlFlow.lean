@@ -199,9 +199,19 @@ private def targetHitsName (target : String) (t : Json) : Bool :=
   || (jsonNodeType? t == some "Subscript" && (t.getObjVal? "value").toOption.any
         (fun v => jsonNodeType? v == some "Name" && v.getObjValAs? String "id" == .ok target))
 
+/-- Is `json` the rebinding `Assign` that a threaded helper call became — `stamp(e, 7)` rewritten to
+`e = stamp(e, 7)` by `Transform/ClosureConvert.lean`, which records the plain names the call hands back
+into under `_thread_rebound` — with `name` among them? The helper changed the object `name` holds, so the
+statement counts as an in-place mutation of `name`, never as a rebind to a fresh value. -/
+private def assignThreadsName (name : String) (json : Json) : Bool :=
+  jsonNodeType? json == some "Assign"
+    && (json.getObjValAs? (Array String) "_thread_rebound").toOption.any (·.contains name)
+
 /-- Does any statement in `json` reassign `target` — an `Assign`/`AugAssign`/`AnnAssign` to the name
 or to `target[i]`, or an in-place mutating method `target.sort()` / `.append(…)` (which lowers to a
-reassignment)? Searches nested `if`/`for`/`while`/`try` bodies but not nested `def`s. -/
+reassignment)? Searches nested `if`/`for`/`while`/`try` bodies but not nested `def`s. A threaded helper
+call that hands `target` back (`(r, e) = helper(e, v)`) reassigns it too, even when `target` is only one
+element of a tuple target. -/
 partial def bodyReassignsName (target : String) (json : Json) : Bool :=
   match jsonNodeType? json with
   | some "FunctionDef" => false
@@ -209,6 +219,7 @@ partial def bodyReassignsName (target : String) (json : Json) : Bool :=
       (match json.getObjVal? "target" with
        | .ok t => targetHitsName target t
        | _ => false)
+      || assignThreadsName target json
       || (json.getObjVal? "value" |>.toOption |>.any (bodyReassignsName target))
   | some "Call" =>
       (match json.getObjVal? "func" with
@@ -251,7 +262,9 @@ partial def targetRootName? (t : Json) : Option String :=
   | some "Subscript" | some "Attribute" => (t.getObjVal? "value").toOption.bind targetRootName?
   | _ => none
 
-/-- Does `json` MUTATE `name` in place — `name[i] = v`, `name.sort()`/`.append(x)`/…, `name += xs`?
+/-- Does `json` MUTATE `name` in place — `name[i] = v`, `name.sort()`/`.append(x)`/…, `name += xs`, or a
+call to a helper that mutates its parameter (`stamp(name, v)`, which `ClosureConvert` rewrote to
+`name = stamp(name, v)` and marked with `_thread_rebound`)?
 A `for x in container` whose body mutates `x` in place loses the mutation under value semantics (the
 loop var is a copy), so it must write the element back into `container`. A plain rebind (`x = …`) is
 NOT an in-place mutation. -/
@@ -261,10 +274,12 @@ partial def bodyMutatesElemInPlace (name : String) (json : Json) : Bool :=
   let here :=
     match jsonNodeType? json with
     | some "Assign" =>
-        -- `name[i] = v` (subscript/attribute target rooted at `name`); a plain `name = …` is a rebind.
-        (json.getObjVal? "target").toOption.any fun t =>
+        -- `name[i] = v` (subscript/attribute target rooted at `name`); a plain `name = …` is a rebind,
+        -- unless it is the rebind a threaded helper call became, which changed the object `name` holds.
+        ((json.getObjVal? "target").toOption.any fun t =>
           (jsonNodeType? t == some "Subscript" || jsonNodeType? t == some "Attribute")
-            && targetRootName? t == some name
+            && targetRootName? t == some name)
+          || assignThreadsName name json
     | some "AugAssign" =>
         (json.getObjVal? "target").toOption.any (targetRootName? · == some name)
     | some "Call" =>
@@ -280,11 +295,15 @@ partial def bodyMutatesElemInPlace (name : String) (json : Json) : Bool :=
 
 /-- Does the body REBIND `name` with a plain `name = …` (a `Name`-target assign, not a subscript/
 attribute/aug mutation)? Such a rebind gives the loop variable a fresh (possibly differently-typed)
-value, so it is NOT an in-place element mutation — writing it back into the container is wrong. -/
+value, so it is NOT an in-place element mutation — writing it back into the container is wrong. The
+rebind a threaded helper call became (`e = stamp(e, 7)`) is not a fresh value: it carries the mutated
+object, so it does not count. -/
 partial def bodyReboundsName (name : String) (json : Json) : Bool :=
   let here := match jsonNodeType? json with
-    | some "Assign" => (json.getObjVal? "target").toOption.any fun t =>
-        jsonNodeType? t == some "Name" && (t.getObjValAs? String "id").toOption == some name
+    | some "Assign" =>
+        !assignThreadsName name json
+          && ((json.getObjVal? "target").toOption.any fun t =>
+            jsonNodeType? t == some "Name" && (t.getObjValAs? String "id").toOption == some name)
     | _ => false
   here || (match json with
     | .arr xs => xs.any (bodyReboundsName name)
