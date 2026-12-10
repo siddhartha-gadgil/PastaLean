@@ -96,6 +96,13 @@ private def constReturnBuiltins : List (String × PyType) :=
     ("any", .bool), ("all", .bool), ("isinstance", .bool), ("issubclass", .bool),
     ("callable", .bool), ("id", .int), ("repr", .str), ("ascii", .str), ("format", .str) ]
 
+/-- A `Name` read stamped `_not_none` (`stampNotNoneReads`, `Solve/Fixpoint.lean`) sits under its own
+`is not None` guard, so an `Optional` read there has the payload type. -/
+private def unwrapGuardedRead (e : Json) (t : PyType) : PyType :=
+  match t with
+  | .opt inner => if (e.getObjValAs? Bool "_not_none").toOption == some true then inner else t
+  | _ => t
+
 mutual
 
 /-- The type of an expression under the current environment. `sigs` gives user functions' return
@@ -106,7 +113,7 @@ partial def typeOfExpr (sigs : Sigs) (env : Env) (e : Json) : PyType :=
       match (e.getObjValAs? String "id").toOption with
       | some id =>
           match env.get? id with
-          | some t => t
+          | some t => unwrapGuardedRead e t
           -- A bare reference to a user function is a callable returning that function's inferred type,
           -- so passing it (`f(g)`) lets a higher-order body's `g()` resolve to `g`'s return.
           | none => match sigs.get? id with

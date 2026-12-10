@@ -559,7 +559,7 @@ partial def assignsTo (key : String) (j : Json) : Bool :=
 /-- Narrowing by short-circuit: an `Optional` expression `e` read where the program only gets after
 testing it (`e is not None and … e …`, `e is None or … e …`, the body of `if e is not None:`, a
 conditional expression's matching branch) is stamped `_or_default`, so codegen reads its payload. Names in
-an `if` are left to `_unwrap_some`, which binds them. -/
+the body of an `if` are left to `_unwrap_some`, which binds them. -/
 partial def markNarrowed (sigs : Sigs) (env : Env) (json : Json) : Json :=
   if nodeTypeOf json == some "FunctionDef" then json else
   let optional (e : Json) : Bool := match typeOfExpr sigs env e with | .opt _ => true | _ => false
@@ -581,7 +581,7 @@ partial def markNarrowed (sigs : Sigs) (env : Env) (json : Json) : Json :=
         let narrow (field : String) (e : Json) (j : Json) : Json :=
           let key := exprKey e
           let isName := nodeTypeOf e == some "Name"
-          if !optional e || (isName && nodeTypeOf json == some "If") then j
+          if !optional e || (isName && nodeTypeOf json == some "If" && field == "body") then j
           else match getField j field with
             | some b => if assignsTo key b then j else j.setObjVal! field (markOccurrences key b)
             | none => j
