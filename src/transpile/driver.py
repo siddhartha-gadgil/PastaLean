@@ -744,6 +744,22 @@ def _function_has_ref_param(fn, class_names):
     return False
 
 
+_CONTRACT_MARKERS = frozenset({"Requires", "Ensures", "Assume", "Assert", "Invariant", "Decreases"})
+
+
+def _body_has_contract_call(fn):
+    """Does the function's own body (not a nested def's) call a contract marker such as `Ensures`?"""
+    for stmt in fn.get("body", []):
+        for node in _walk_json_nodes(stmt, skip_nested_function_bodies=True):
+            if _node_type(node) != "Call":
+                continue
+            func = node.get("func")
+            if (isinstance(func, dict) and func.get("library_module") == "passta"
+                    and func.get("library_member") in _CONTRACT_MARKERS):
+                return True
+    return False
+
+
 def annotate_heap_effects(module_json):
     """Under `--heap`, mark calls to heap-effectful user functions with `_heap_call` (interprocedural
     fixpoint, mirroring `annotate_io_effects`): a function is heap-effectful if its body directly uses
@@ -777,6 +793,11 @@ def annotate_heap_effects(module_json):
                     changed = True
 
         heap_names = {name for name, is_effectful in heap_effectful.items() if is_effectful}
+        for name in sorted(heap_names):
+            if _body_has_contract_call(local_functions[name]):
+                logger.warning(
+                    "'%s' has a contract and runs on the heap (--heap): no theorem is generated for it, "
+                    "and its Ensures clauses are not checked.", name)
         for fn in local_functions.values():
             _annotate_heap_calls(fn.get("body", []), heap_names)
         _annotate_heap_calls(body, heap_names)

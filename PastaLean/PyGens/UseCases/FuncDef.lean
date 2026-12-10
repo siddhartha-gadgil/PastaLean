@@ -1276,7 +1276,13 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
         -- Reference the function by name in its `_spec`/`_correct` UNLESS the name is a Python builtin
         -- (`sum`, `max`, …), where a `Call` would dispatch to the builtin, not the user def — inline there.
         let refFn := (← builtinMappedName? name).isNone
-        if let some (cleanBody, letJsons, hypJsons, conclJsons) := contractShape? name refFn paramNames bodyArr substantive then
+        -- Under `--heap` a function in the heap tier (the generic emitter's own test below) takes its
+        -- containers by reference and runs in `HeapM`, which has no Hoare logic yet: it gets no contract
+        -- theorem (tracks P and M skip it) and the generic emitter builds it, `Requires` as checkpoints.
+        let heapTier := (← getHeapMode) && ((← needsHeapMonad (stripResultMarkers substantive)) ||
+          !(← functionHeapRefParams json).isEmpty || !(← functionHeapCellParams json).isEmpty)
+        if let some (cleanBody, letJsons, hypJsons, conclJsons) :=
+            (if heapTier then none else contractShape? name refFn paramNames bodyArr substantive) then
           let argInfos ← functionArgInfos json
           -- A `float`-annotated contracted body whose `return` mixes `int` and true-division
           -- (`median`) needs its result ascribed to `ℚ`/`Float` so the `int` branch coerces — same
@@ -1328,7 +1334,7 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
         -- monad, which this `Id`-typed mvcgen track cannot host — its awaited sub-actions would not
         -- sequence. Skip the strict spec for it and fall through to the generic emitter, which emits a
         -- compiling monadic `def` (contracts kept as runtime checkpoints) for hand-written proofs.
-        if (← getNumericMode) == .exact && !(bodyNeedsIOMonad substantive) then
+        if (← getNumericMode) == .exact && !(bodyNeedsIOMonad substantive) && !heapTier then
           -- the parameters this function hands back (`threadTopLevelParams`): its result is `(value, them…)`
           let threadedRet := (json.getObjValAs? (Array String) "_threaded_return").toOption.getD #[]
           let threadedHasValue := (json.getObjValAs? Bool "_threaded_return_has_value").toOption.getD true
