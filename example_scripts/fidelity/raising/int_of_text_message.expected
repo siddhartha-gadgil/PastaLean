@@ -1,0 +1,6 @@
+0 ok 12
+1 invalid literal for int() with base 10: 'abc'
+2 invalid literal for int() with base 10: ''
+3 invalid literal for int() with base 10: '1.5'
+4 ok 7
+5 invalid literal for int() with base 10: 'x1'
