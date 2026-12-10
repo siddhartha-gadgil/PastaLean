@@ -411,8 +411,8 @@ def defaultLiteralSeed (sigs : Sigs) (fn : Json) : Env := Id.run do
 Local types come from a flow-insensitive join, so `s = x` under `if x is not None:` would type `s` by the
 `Optional` `x`. `stampNotNoneReads` marks each `Name` read that sits where a None test has already passed
 (`_not_none`), and `typeOfExpr` types it by the payload. The regions are the ones `markOptAttrs` and
-`markNarrowed` (Stamp.lean) read through in codegen: an `if x is not None:` body, the `else` of `if x is None:`,
-the matching branch of a conditional expression, and the operands after the test in `and`/`or`. -/
+`markNarrowed` (Stamp.lean) read through in codegen: an `if x is not None:` body, the matching branch of a
+conditional expression, and the operands after the test in `and`/`or`. -/
 
 /-- `x` when `t` tests the bare name `x` against `None`: `x is not None` / `not (x is None)` when `positive`,
 `x is None` / `not (x is not None)` otherwise. -/
@@ -466,16 +466,13 @@ private def nnMarkRegion (x : String) (region : Json) : Json :=
   if nnBinds x region then region else nnMark x region
 
 /-- `if x is not None:` stamps its body (only the direct comparison: that is what codegen unwraps with
-`_unwrap_some`); `if x is None: … else: …` stamps its `else`. -/
+`_unwrap_some`). The `else` of `if x is None:` is left alone: codegen reads a bare name there as the `Optional`. -/
 private def nnGuardIf (j : Json) : Json :=
   let test := (getField j "test").getD Json.null
   let stamp (field x : String) (j : Json) : Json :=
     (getField j field).elim j fun r => j.setObjVal! field (nnMarkRegion x r)
-  let j := match noneTestName? true test with
-    | some x => if nodeTypeOf test == some "Compare" then stamp "body" x j else j
-    | none => j
-  match noneTestName? false test with
-  | some x => stamp "orelse" x j
+  match noneTestName? true test with
+  | some x => if nodeTypeOf test == some "Compare" then stamp "body" x j else j
   | none => j
 
 /-- `v if x is not None else w` (also under an `and` chain) stamps `v`; `v if x is None else w` stamps `w`. -/

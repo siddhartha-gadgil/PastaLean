@@ -559,7 +559,7 @@ partial def assignsTo (key : String) (j : Json) : Bool :=
 /-- Narrowing by short-circuit: an `Optional` expression `e` read where the program only gets after
 testing it (`e is not None and … e …`, `e is None or … e …`, the body of `if e is not None:`, a
 conditional expression's matching branch) is stamped `_or_default`, so codegen reads its payload. Names in
-the body of an `if` are left to `_unwrap_some`, which binds them. -/
+an `if` are left to `_unwrap_some`, which binds them. -/
 partial def markNarrowed (sigs : Sigs) (env : Env) (json : Json) : Json :=
   if nodeTypeOf json == some "FunctionDef" then json else
   let optional (e : Json) : Bool := match typeOfExpr sigs env e with | .opt _ => true | _ => false
@@ -581,7 +581,7 @@ partial def markNarrowed (sigs : Sigs) (env : Env) (json : Json) : Json :=
         let narrow (field : String) (e : Json) (j : Json) : Json :=
           let key := exprKey e
           let isName := nodeTypeOf e == some "Name"
-          if !optional e || (isName && nodeTypeOf json == some "If" && field == "body") then j
+          if !optional e || (isName && nodeTypeOf json == some "If") then j
           else match getField j field with
             | some b => if assignsTo key b then j else j.setObjVal! field (markOccurrences key b)
             | none => j
@@ -962,7 +962,8 @@ mutual
 `v[a:b]`, or for a nested `v` (list depth `depth`) a row `v[i]`, that is passed on, returned or stored meets
 a `List` there: parameters are never array-backed. Iterating a chain, `len`/`sum`/`min`/`max` of it and
 writing through it are polymorphic over the backing, so they are not escapes; `t = v[a:b]` is not one here
-either, and `arrayEligibleVars` checks that `t` is array-backed too. -/
+either, and `arrayEligibleVars` checks that `t` is array-backed too. The variable of `for t in v` holds a row
+of `v` and is read the same way. -/
 partial def listValueEscapes (v : String) (depth : Nat) (json : Json) : Bool :=
   -- an expression consumed in place: only what is inside its indices can escape
   let inner (e : Json) : Bool :=
@@ -985,7 +986,18 @@ partial def listValueEscapes (v : String) (depth : Nat) (json : Json) : Bool :=
       let iter := (getField json "iter").getD Json.null
       let body := (json.getObjValAs? (Array Json) "body").toOption.getD #[]
       let orelse := (json.getObjValAs? (Array Json) "orelse").toOption.getD #[]
-      inner iter || body.any (listValueEscapes v depth) || orelse.any (listValueEscapes v depth)
+      -- `for t in v` binds `t` to an element of `v`. While those elements are lists, `t` is an `Array` when
+      -- `v` is array-backed, so a use of `t` that the backing cannot follow is an escape of `v`'s rows.
+      let rowDepth :=
+        if nameId? iter == some v then depth - 1
+        else match vSubscriptChain? v iter with
+          | some (k, _, _) => depth - k - 1
+          | none => 0
+      let targetEscapes := match (getField json "target").bind nameId? with
+        | some t =>
+            0 < rowDepth && (body ++ orelse).any (fun s => !listUsePorted t false s || listValueEscapes t rowDepth s)
+        | none => false
+      inner iter || targetEscapes || body.any (listValueEscapes v depth) || orelse.any (listValueEscapes v depth)
   | some "Assign" | some "AnnAssign" | some "AugAssign" =>
       let tgt := (getField json "target").getD Json.null
       let value := (getField json "value").getD Json.null
@@ -1129,8 +1141,9 @@ def arrayEligibleVars (env : Env) (fn : Json) : Std.HashSet String := Id.run do
         result := result.insert name; changed := true
     unless changed do break
   -- Shrink: `t = v[a:b]` is an `Array` only if `t` is array-backed too, and a slice-backed var needs its
-  -- source to still be in the set. Drop the members that fail either, to a bounded fixpoint.
-  for _ in [0:4] do
+  -- source to still be in the set. Drop the members that fail either until nothing changes. A round that
+  -- changes anything drops a member, so `result.size + 1` rounds are enough.
+  for _ in [0:result.size + 1] do
     let mut changed := false
     for name in result.toList do
       let ty := (env.get? name).getD .unknown
