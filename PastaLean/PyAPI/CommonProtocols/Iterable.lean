@@ -21,6 +21,11 @@ def pyIter {α β : Type} [inst : PyIterable α β] (value : α) : List β :=
 for each class base). -/
 instance (priority := low) {α β : Type} [Coe α β] : CoeTail (List α) (List β) := ⟨List.map (fun a => ↑a)⟩
 
+/-- A homogeneous tuple where a `List` is expected: a `tuple[T, ...]` parameter lowers to `List T`, and
+the tuple display passed to it (`f(("a", "bc"))`) is the product `T × T`. -/
+instance (priority := low) {α β : Type} [PyIterable (α × β) α] : CoeTail (α × β) (List α) :=
+  ⟨fun p => pyIter p⟩
+
 /-- `next(iter(xs))`: the first element, `StopIteration` when there is none. -/
 def pyFirst {α β : Type} [PyIterable α β] [Inhabited β] (value : α) : β :=
   match pyIter value with

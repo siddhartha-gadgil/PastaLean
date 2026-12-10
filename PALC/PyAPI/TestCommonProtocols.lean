@@ -170,6 +170,11 @@ whole, never the characters of the last one. Tuples order lexicographically, as 
 #guard pyGetItem (("ab", "cd") : String × String) (-1 : Int) == "cd"
 #guard pyIter (pyReversed (("a", "bc") : String × String)) == ["bc", "a"]
 
+-- A homogeneous tuple coerces to the list that a `Tuple[T, ...]` parameter lowers to.
+#guard ((("a", "bc") : String × String) : List String) == ["a", "bc"]
+#guard ((("a", "bc", "def") : String × String × String) : List String) == ["a", "bc", "def"]
+#guard (((1, 2) : Int × Int) : List Int) == ([1, 2] : List Int)
+
 -- Python: (2, 0) >= (1, 7) is True, since the first members already differ.
 #guard decide ((((2 : Int), (0 : Int)) : Int × Int) ≥ ((1 : Int), (7 : Int)))
 #guard decide ((((1 : Int), (7 : Int)) : Int × Int) ≤ ((2 : Int), (0 : Int)))

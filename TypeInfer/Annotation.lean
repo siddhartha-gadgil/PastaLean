@@ -57,6 +57,17 @@ private def containerOf (name : String) (args : List PyType) : Option PyType :=
   | "Union", es => some (PyType.joinAll es)
   | _, _ => none
 
+/-- The `T` of a variadic tuple slice `T, ...`: a two-element tuple whose second element is `...`. -/
+private def variadicElem? (slice : Json) : Option Json :=
+  if nodeType? slice == some "Tuple" then
+    match (slice.getObjValAs? (Array Json) "elts").toOption.getD #[] with
+    | #[elem, ellipsis] =>
+        if nodeType? ellipsis == some "Constant"
+            && (ellipsis.getObjValAs? String "python_literal_kind").toOption == some "ellipsis"
+        then some elem else none
+    | _ => none
+  else none
+
 /-- Read a Python type annotation. Unrecognised shapes are `unknown`, never an error. `anyDynamic`
 reads an explicit `Any`/`object` as the dynamic `.any` (a declared return or variable whose values
 really are heterogeneous) instead of the gradual "no info" `.unknown`. -/
@@ -119,9 +130,14 @@ partial def ofAnnotation (json : Json) (anyDynamic : Bool := false) : PyType :=
                 ((slice.getObjValAs? (Array Json) "elts").toOption.getD #[]).toList.map (ofAnnotation · anyDynamic)
               else [ofAnnotation slice anyDynamic]
           | _ => []
-        match name with
-        | some n => (containerOf (canonical n) args).getD .unknown
-        | none => .unknown
+        -- `tuple[T, ...]` is a tuple of any length: a sequence of `T`, read like `list[T]`.
+        let variadic := match name, (json.getObjVal? "slice").toOption.bind variadicElem? with
+          | some n, some elem => if canonical n == "tuple" then some elem else none
+          | _, _ => none
+        match name, variadic with
+        | _, some elem => (containerOf "list" [ofAnnotation elem anyDynamic]).getD .unknown
+        | some n, none => (containerOf (canonical n) args).getD .unknown
+        | none, none => .unknown
   | _ => .unknown
 
 private def nameAnn (id : String) : Json :=
