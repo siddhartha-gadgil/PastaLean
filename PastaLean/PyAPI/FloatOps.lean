@@ -219,15 +219,15 @@ def pyFloatPow (a b : Float) : Float :=
       if v.isInf then pyPanic "OverflowError: (34, 'Numerical result out of range')" else v
 
 /-- Python `float(s)`: decimal syntax (underscores between digits, `inf`/`infinity`/`nan` in any case,
-optional sign and surrounding whitespace), correctly rounded; `ValueError` otherwise. -/
-def pyParseFloat (s : String) : Float :=
+optional sign and surrounding whitespace), correctly rounded; `none` where Python raises `ValueError`. -/
+def pyParseFloat? (s : String) : Option Float :=
   let t := s.trimAscii.toString
   let (neg, body) :=
     if t.startsWith "-" then (true, (t.drop 1).toString)
     else if t.startsWith "+" then (false, (t.drop 1).toString) else (false, t)
   let lower := body.toLower
-  if lower == "inf" || lower == "infinity" then (if neg then -1.0 else 1.0) / 0.0
-  else if lower == "nan" then (0.0 : Float) / 0.0
+  if lower == "inf" || lower == "infinity" then some ((if neg then -1.0 else 1.0) / 0.0 : Float)
+  else if lower == "nan" then some ((0.0 : Float) / 0.0)
   else
     let digitsOk (u : String) : Bool :=
       !u.isEmpty && !u.startsWith "_" && !u.endsWith "_" && (u.splitOn "__").length == 1
@@ -247,7 +247,7 @@ def pyParseFloat (s : String) : Float :=
         digitsOk x'
       | none => false
     if !exOk || (ip.isEmpty && fp.isEmpty) || (!ip.isEmpty && !digitsOk ip) || (!fp.isEmpty && !digitsOk fp)
-    then pyPanic s!"ValueError: could not convert string to float: '{s}'"
+    then none
     else
       let digits := clean ip ++ clean fp
       let exDigits := clean (ex.getD "0")
@@ -260,6 +260,12 @@ def pyParseFloat (s : String) : Float :=
         else if mag > 330 then (1.0 : Float) / 0.0
         else if mag < -345 then 0.0
         else ratToFloatRound (if e10 ≥ 0 then ((m * 10 ^ e10.toNat : Nat) : ℚ) else (m : ℚ) / ((10 ^ (-e10).toNat : Nat) : ℚ))
-      if neg then -r else r
+      some (if neg then -r else r)
+
+/-- Python `float(s)`: `pyParseFloat?`, with `ValueError` as a `pyPanic` (logically `0.0`). -/
+def pyParseFloat (s : String) : Float :=
+  match pyParseFloat? s with
+  | some r => r
+  | none => pyPanic s!"ValueError: could not convert string to float: '{s}'"
 
 end PastaLean

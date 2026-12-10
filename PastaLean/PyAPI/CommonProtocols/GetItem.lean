@@ -1,6 +1,7 @@
 import PastaLean.PyAPI.PyPanic
 import PastaLean.Imports
 import PastaLean.PyAPI.Core
+import PastaLean.PyAPI.PyPrint
 import PastaLean.PyAPI.CommonProtocols.Iterable
 
 namespace PastaLean
@@ -61,5 +62,45 @@ instance {κ ν : Type} [BEq κ] [Hashable κ] [Inhabited ν] : PyGetItem (Std.H
     match m.get? k with
     | some v => v
     | none => PastaLean.pyPanic "KeyError"
+
+/--
+The raising form of `PyGetItem`: the same container, index and value types, but a read that Python
+rejects is an `Except.error` carrying the exception (`IndexError`, `KeyError`, `TypeError`) instead of a
+`pyPanic` default. Codegen emits it only where the program can observe the exception (inside a `try`
+body, or in a function it calls). The `outParam`s mirror `PyGetItem` for the same reason.
+-/
+class PyGetItemE (α : Type) (ι : outParam Type) (β : outParam Type) where
+  getItemE : α → ι → Except PyException β
+
+/-- A container that only has the total instance reads as before and never raises. Low priority, so
+every raising instance below wins. -/
+instance (priority := low) {α ι β : Type} [PyGetItem α ι β] : PyGetItemE α ι β where
+  getItemE c i := .ok (pyGetItem c i)
+
+/-- `container[index]`, raising through the surrounding exception monad. -/
+def pyGetItemE {α ι β : Type} {m : Type → Type} [PyGetItemE α ι β] [Monad m]
+    [MonadExcept PyException m] (c : α) (i : ι) : m β :=
+  match PyGetItemE.getItemE c i with
+  | .ok v => pure v
+  | .error e => throw e
+
+instance {β : Type} : PyGetItemE (List β) Int β where
+  getItemE xs i :=
+    match pyListGetItem? xs i with
+    | some v => .ok v
+    | none => .error (PyException.Raise "IndexError" "list index out of range")
+
+instance : PyGetItemE String Int String where
+  getItemE s i :=
+    match pyStringGetItem s i with
+    | some c => .ok c.toString
+    | none => .error (PyException.Raise "IndexError" "string index out of range")
+
+/-- A missing key raises `KeyError` whose message is the key's `repr`, as in Python. -/
+instance {κ ν : Type} [BEq κ] [Hashable κ] [PyPrintable κ] : PyGetItemE (Std.HashMap κ ν) κ ν where
+  getItemE m k :=
+    match m.get? k with
+    | some v => .ok v
+    | none => .error (PyException.Raise "KeyError" (pyReprify k))
 
 end PastaLean

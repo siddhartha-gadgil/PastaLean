@@ -373,6 +373,13 @@ instance : PyFloatCast PyAny where
     | some (.inr q) => q.toFloat
     | Option.none => 0.0
 
+/-- A boxed divisor of `0`, `False` or `0.0` is what the raising division forms test for. -/
+instance : PyIsZero PyAny where
+  isZero v := match PyAny.asNum v with
+    | some (.inl n) => n == 0
+    | some (.inr q) => q == 0
+    | Option.none => false
+
 /-! ### Container protocols — delegate to the boxed value's own instance
 
 A boxed slot that is indexed, iterated, or `len`-ed dispatches on the runtime tag and reuses the
@@ -414,6 +421,69 @@ instance : PyGetItem PyAny PyAny PyAny where
 instance; any other index yields the empty string. -/
 instance : PyGetItem String PyAny String where
   getItem s i := match i with | .int n => pyStringGetItemStr s n | _ => ""
+
+/-! #### Raising forms
+
+`PyGetItemE` twins of the instances above, for reads the program can observe: what CPython rejects
+raises instead of defaulting. -/
+
+/-- `d[k]` on a boxed dict as an `Option`: `none` when no key is equal. -/
+def PyAny.dictGet? (kvs : List (PyAny × PyAny)) (k : PyAny) : Option PyAny :=
+  (kvs.find? (fun (k', _) => PyAny.beq k k')).map (·.2)
+
+/-- The Python type name of a boxed value, as `TypeError` messages spell it. -/
+def PyAny.typeName : PyAny → String
+  | .int _ => "int"
+  | .bool _ => "bool"
+  | .str _ => "str"
+  | .float _ => "float"
+  | .list _ => "list"
+  | .dict _ => "dict"
+  | .none => "NoneType"
+
+/-- `v[i]` on boxed values as CPython evaluates it: `IndexError` past the end of a list or string,
+`KeyError` (message: the key's `repr`) for a missing dict key, `TypeError` for a bad index type or a
+value that is not subscriptable. -/
+def PyAny.getItemE (v i : PyAny) : Except PyException PyAny :=
+  match v, i with
+  | .list xs, .int n =>
+      match pyListGetItem? xs n with
+      | some x => .ok x
+      | Option.none => .error (PyException.Raise "IndexError" "list index out of range")
+  | .str s, .int n =>
+      match pyStringGetItem s n with
+      | some c => .ok (.str c.toString)
+      | Option.none => .error (PyException.Raise "IndexError" "string index out of range")
+  | .dict kvs, k =>
+      match PyAny.dictGet? kvs k with
+      | some x => .ok x
+      | Option.none => .error (PyException.Raise "KeyError" (PyAny.toStr true k))
+  | .list _, k =>
+      .error (PyException.Raise "TypeError" s!"list indices must be integers or slices, not {k.typeName}")
+  | .str _, k =>
+      .error (PyException.Raise "TypeError" s!"string indices must be integers, not '{k.typeName}'")
+  | v, _ => .error (PyException.Raise "TypeError" s!"'{v.typeName}' object is not subscriptable")
+
+instance : PyGetItemE PyAny PyAny PyAny where
+  getItemE := PyAny.getItemE
+
+instance {α : Type} : PyGetItemE (List α) PyAny α where
+  getItemE xs i :=
+    match i with
+    | .int n =>
+        match pyListGetItem? xs n with
+        | some x => .ok x
+        | Option.none => .error (PyException.Raise "IndexError" "list index out of range")
+    | k => .error (PyException.Raise "TypeError" s!"list indices must be integers or slices, not {k.typeName}")
+
+instance : PyGetItemE String PyAny String where
+  getItemE s i :=
+    match i with
+    | .int n =>
+        match pyStringGetItem s n with
+        | some c => .ok c.toString
+        | Option.none => .error (PyException.Raise "IndexError" "string index out of range")
+    | k => .error (PyException.Raise "TypeError" s!"string indices must be integers, not '{k.typeName}'")
 
 instance : PySetItem PyAny PyAny PyAny where
   setItem v k x :=

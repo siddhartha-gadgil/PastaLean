@@ -1,5 +1,6 @@
 import PastaLean.Imports
 import PastaLean.PyAPI.PyPanic
+import PastaLean.PyAPI.Core
 import PastaLean.PyAPI.FloatOps
 import PastaLean.PyAPI.TasteIngr
 
@@ -484,6 +485,44 @@ instance : PyFloorDiv Int Nat Int where floorDiv a b := if b == 0 then a else In
 -- Bool coerces to int (`True // 2 = 0`).
 instance : PyFloorDiv Bool Int Int where floorDiv a b := if b == 0 then pyBoolToInt a else Int.fdiv (pyBoolToInt a) b
 instance : PyFloorDiv Int Bool Int where floorDiv a b := if pyBoolToInt b == 0 then a else Int.fdiv a (pyBoolToInt b)
+
+/-! The raising forms of `/`, `//` and `%`: a zero divisor raises `ZeroDivisionError` through the
+surrounding exception monad instead of the total operator's `pyPanic` default. Codegen emits them only
+where the program can observe the exception (inside a `try` body, or in a function it calls). -/
+
+/-- Is this divisor zero, as Python decides when it raises `ZeroDivisionError`? -/
+class PyIsZero (β : Type) where
+  isZero : β → Bool
+
+instance : PyIsZero Int := ⟨fun b => b == 0⟩
+instance : PyIsZero Nat := ⟨fun b => b == 0⟩
+instance : PyIsZero Rat := ⟨fun b => b == 0⟩
+instance : PyIsZero Float := ⟨fun b => b == 0.0⟩
+instance : PyIsZero Bool := ⟨fun b => b == false⟩
+-- A type with no instance of its own never reports a zero divisor, so the raising forms then act
+-- like the total ones.
+instance (priority := low) {β : Type} : PyIsZero β := ⟨fun _ => false⟩
+
+/-- `a // b`, raising `ZeroDivisionError` on a zero divisor. -/
+def pyFloorDivE {α β γ : Type} {m : Type → Type} [PyFloorDiv α β γ] [PyIsZero β] [Monad m]
+    [MonadExcept PyException m] (a : α) (b : β) : m γ :=
+  if PyIsZero.isZero b then
+    throw (PyException.Raise "ZeroDivisionError" "integer division or modulo by zero")
+  else pure (pyFloorDiv a b)
+
+/-- `a % b`, raising `ZeroDivisionError` on a zero divisor. -/
+def pyModE {α β γ : Type} {m : Type → Type} [PyModulo α β γ] [PyIsZero β] [Monad m]
+    [MonadExcept PyException m] (a : α) (b : β) : m γ :=
+  if PyIsZero.isZero b then
+    throw (PyException.Raise "ZeroDivisionError" "integer modulo by zero")
+  else pure (a %ₚ b)
+
+/-- `a / b` (exact twin), raising `ZeroDivisionError` on a zero divisor. -/
+def pyDivE {α β γ : Type} {m : Type → Type} [PyHDiv α β γ] [PyIsZero β] [Monad m]
+    [MonadExcept PyException m] (a : α) (b : β) : m γ :=
+  if PyIsZero.isZero b then
+    throw (PyException.Raise "ZeroDivisionError" "division by zero")
+  else pure (a /ₚ b)
 
 /-!
 Python-style integer bitwise operators, modelling Python's infinite two's-complement (`-1 & 15 = 15`,

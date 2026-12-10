@@ -1,4 +1,5 @@
 import PastaLean.PyAPI.PyPanic
+import PastaLean.PyAPI.Core
 import PastaLean.Imports
 
 namespace PastaLean
@@ -26,6 +27,14 @@ def pyFirst {α β : Type} [PyIterable α β] [Inhabited β] (value : α) : β :
   match pyIter value with
   | x :: _ => x
   | [] => pyPanic "StopIteration"
+
+/-- `next(iter(xs))`, raising `StopIteration` through the surrounding exception monad when `xs` is
+empty. Codegen emits it only where the program can observe the exception. -/
+def pyFirstE {α β : Type} {m : Type → Type} [PyIterable α β] [Monad m]
+    [MonadExcept PyException m] (value : α) : m β :=
+  match pyIter value with
+  | x :: _ => pure x
+  | [] => throw (PyException.Raise "StopIteration" "")
 
 /-- `next(iter(xs), default)`. -/
 def pyFirstOr {α β : Type} [PyIterable α β] (value : α) (default : β) : β :=
