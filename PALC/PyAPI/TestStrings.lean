@@ -180,6 +180,15 @@ open PastaLean
 #guard pyFmtApply "o" "8" == "10"
 #guard pyFmtApply "b" "5" == "101"
 
+-- A bare `0` flag zero-pads after the sign (Python's `=` alignment); an explicit align wins.
+#guard pyFmtApply "05d" "-5" == "-0005"
+#guard pyFmtApply "05d" "42" == "00042"
+#guard pyFmtApply "02d" "-42" == "-42"
+#guard pyFmtApply ">05d" "-42" == "00-42"
+#guard pyFmtApply "06x" "-42" == "-0002a"
+#guard pyFmtApply "=6d" "-42" == "-" ++ String.ofList (List.replicate 3 ' ') ++ "42"
+#guard pyFmtApply "x=6d" "-42" == "-xxx42"
+
 -- `str.index(sub, start)` searches from `start` (Python's optional 2nd arg).
 #guard pyIndex "ababab" "ab" (2 : Int) == 2
 #guard pyIndex "abcabc" "bc" (2 : Int) == 4
