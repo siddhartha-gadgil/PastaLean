@@ -581,7 +581,7 @@ def functionValueSyntax (argInfos : Array (TSyntax `ident × Option (TSyntax `te
     (retAscription : Option (TSyntax `term) := none)
     (effRetTy? : Option (TSyntax `term) := none)
     (binderArgInfos : Array (TSyntax `ident × Option (TSyntax `term)) := #[]) :
-    PygenM (TSyntax `term) := withFreshVariables do
+    PygenM (TSyntax `term) := withFreshVariables <| withParamNames ((argInfos ++ binderArgInfos).map (·.1.getId)) do
   -- Postcondition markers (`Ensures`, `Result()`-bearing `Assert`) are verification-only and have no
   -- runtime lowering, so they must never reach the emitted body — the spec theorem is built
   -- separately from the unstripped source. Strip here so EVERY monad path (pure or effectful) is
@@ -819,7 +819,7 @@ def functionCommandWithEffectSignature? (nameIdent : TSyntax `ident)
   let isRec := match json.getObjValAs? String "name" with
     | .ok n => bodyElems.any (jsonReferencesName · n)
     | .error _ => false
-  let mkDefFor : TSyntax `term → PygenM (Option (TSyntax `command)) := fun codomain => do
+  let mkDefFor : TSyntax `term → PygenM (Option (TSyntax `command)) := fun codomain => withParamNames (argInfos.map (·.1.getId)) do
     match binders? with
     | some binders =>
         let prelude ← mutatedParamPrelude argInfos bodyElems
@@ -1159,7 +1159,8 @@ def memoizedRunCommand? (json : Json) (nameIdent : TSyntax `ident) (baseName : S
       addVar argIdent.getId
       setMutVar argIdent.getId
       paramPrelude := paramPrelude.push (← `(doElem| let mut $argIdent:ident := $argIdent))
-  let bodyDoElems ← withMemoizeSelf (some (baseName, worker.getId)) (monadicFunctionBodySyntax bodyElems)
+  let bodyDoElems ← withParamNames (argInfos.map (·.1.getId)) <|
+    withMemoizeSelf (some (baseName, worker.getId)) (monadicFunctionBodySyntax bodyElems)
   -- Ascribe the inner do to `StateM … retTy` so mixed int/float returns coerce up (else the first
   -- `return` pins the block's type). `int(i<=n)` [ℤ] with `…/maxPts` [float] in a float DP.
   let stateTy ← `(StateM (Std.HashMap $keyTy $retTy) $retTy)
@@ -1346,7 +1347,7 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
               json.getObjValAs? Bool "_real_fn" != .ok true
             -- returns that disagree in type (`return None` / `return a` with `a : PyAny`) box to `PyAny`
             let boxReturnM := json.getObjValAs? Bool "_box_return" == .ok true
-            let valueStx ← withBoxReturnContext boxReturnM <| withRetFloatContext retFloatM <| withFreshVariables do
+            let valueStx ← withBoxReturnContext boxReturnM <| withRetFloatContext retFloatM <| withFreshVariables <| withParamNames (argInfos.map (·.1.getId)) do
               -- Shadow any mutated parameter with `let mut p := p` (as the runnable twin does via
               -- `functionValueSyntax`); without it a contracted `while n: … n >>= 1` reassigns the
               -- immutable binder `n` and fails to elaborate.

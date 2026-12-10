@@ -144,6 +144,10 @@ namespace PyGen
 
 structure State where
   varNames : HashSet Name := HashSet.emptyWithCapacity 100
+  /-- Parameter names of the function, method or lambda bodies being lowered. Read only by the
+  builtin-shadowing checks (`pyNameIsLocal`); kept apart from `varNames` so the `let mut`-vs-reassign
+  decisions that read `varNames` are unchanged. Scoped by `withParamNames`. -/
+  paramNames : HashSet Name := HashSet.emptyWithCapacity 16
   /-- Variables known to hold a Python `set` (assigned from `set(...)`, a `{…}` literal, or a set
   operation). Set comparisons (`==`, `<=`, …) are order-independent, unlike the list-backed `==`/`≤`
   the same `List` value would otherwise use — see the `Compare` lowering. -/
@@ -324,6 +328,19 @@ def hasVar (usedName : Name) : PygenM Bool := do
 
 def addVar (usedName : Name) : PygenM Unit := do
   modify fun st => { st with varNames := st.varNames.insert usedName }
+
+/-- Run `x` with `names` added to the parameter names in scope, restoring the enclosing set afterwards. -/
+def withParamNames {α : Type} (names : Array Name) (x : PygenM α) : PygenM α := do
+  let mut params := (← get).paramNames
+  for n in names do params := params.insert n
+  withPygenStateField (·.paramNames) (fun st v => { st with paramNames := v }) params x
+
+/-- Python name resolution for a bare identifier: `true` when the user bound it in the current scope (a
+parameter, a local bound so far, or its SSA rename), so it can never mean a builtin. -/
+def pyNameIsLocal (name : String) : PygenM Bool := do
+  let n := name.toName
+  let st ← get
+  return st.paramNames.contains n || st.varNames.contains n || st.varNames.contains (st.renames.getD n n)
 
 /-- Whether `self` is currently a `Ref C` (a `--heap` method body) rather than a plain value. -/
 def getHeapSelfRef : PygenM Bool := do

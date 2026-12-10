@@ -54,7 +54,8 @@ def lambdaStx : (kind : SyntaxNodeKind) → Json →
         let .ok body := json.getObjValAs? Json "body" | throwError
           s!"Lambda node does not have a 'body' field or it is not a JSON value: {json}"
         let argInfos ← functionArgInfos json
-        let bodyStx ← getCode body `term
+        let paramIds := argInfos.map (·.1.getId)
+        let bodyStx ← withParamNames paramIds (getCode body `term)
         -- `lambda i=i: …` — every parameter has a default. This is the early-binding capture idiom
         -- (`for i in …: fs.append(lambda i=i: …)`), and such closures are called with no args
         -- (`func()`), so lower them to a 0-arg thunk that binds each parameter to its default at
@@ -82,7 +83,8 @@ def lambdaStx : (kind : SyntaxNodeKind) → Json →
               -- its `p[0]`/`p[1]` projected statically (`Prod.fst`/`Prod.snd`) — `PyGetItem (_ × _)`
               -- doesn't exist — while keeping the concrete `ty` so `-p[1]` isn't stuck on `Neg β`.
               if json.getObjValAs? Bool "_pair_param" == .ok true then
-                let pairBodyStx ← getCode (markPairSubscripts body argIdent.getId.toString) `term
+                let pairBodyStx ← withParamNames paramIds
+                  (getCode (markPairSubscripts body argIdent.getId.toString) `term)
                 `(fun ($argIdent : $ty) ↦ $pairBodyStx)
               else
                 `(fun ($argIdent : $ty) ↦ $bodyStx)
@@ -90,7 +92,7 @@ def lambdaStx : (kind : SyntaxNodeKind) → Json →
               let argName := argIdent.getId.toString
               if lambdaUsesPairSubscript body argName then
                 -- Re-lower the body with `pair[0]`/`pair[1]` marked so they emit `Prod.fst`/`Prod.snd`.
-                let pairBodyStx ← getCode (markPairSubscripts body argName) `term
+                let pairBodyStx ← withParamNames paramIds (getCode (markPairSubscripts body argName) `term)
                 let alphaIdent := mkIdent `α
                 let betaIdent := mkIdent `β
                 let toStringIdent := mkIdent ``ToString
