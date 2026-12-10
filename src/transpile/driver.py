@@ -1437,6 +1437,11 @@ _PY_BUILTIN_SHADOW_RENAMES = frozenset(
     and not (isinstance(getattr(builtins, n), type) and issubclass(getattr(builtins, n), BaseException))
 )
 
+# Names that are valid Python identifiers but reserved tokens in Lean source. A local of such a name is
+# written as `let rec := …`, which Lean reads as the start of a recursive `let`. `rec` is the one name
+# known to break the generated code; add another only once a local of that name fails to parse.
+_LEAN_KEYWORD_LOCALS = frozenset({"rec"})
+
 
 def _scope_binds_name(funcdef, name):
     """Does this function scope bind `name` locally (a param, or an assignment/for-target anywhere in
@@ -1475,8 +1480,9 @@ def _rename_name_refs(node, old, new):
 
 def rename_reserved_shadows(module_json):
     """Rename top-level user functions and classes whose name shadows a Lean/Mathlib global (`max`,
-    `min`, …) or a Python builtin (`sum`, `filter`, …) so every reference is unambiguous and never
-    lowered as the builtin. Only fires when the module actually defines such a function or class."""
+    `min`, …), a Python builtin (`sum`, `filter`, …) or a Lean reserved token (`rec`) so every
+    reference is unambiguous and never lowered as the builtin. Only fires when the module actually
+    defines such a function or class."""
     if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
         return
     body = module_json.get("body", [])
@@ -1484,7 +1490,8 @@ def rename_reserved_shadows(module_json):
         stmt["name"]: stmt for stmt in body
         if isinstance(stmt, dict)
         and stmt.get("node_type") in ("FunctionDef", "AsyncFunctionDef", "ClassDef")
-        and (stmt.get("name") in _RESERVED_LEAN_GLOBALS or stmt.get("name") in _PY_BUILTIN_SHADOW_RENAMES)
+        and (stmt.get("name") in _RESERVED_LEAN_GLOBALS or stmt.get("name") in _PY_BUILTIN_SHADOW_RENAMES
+             or stmt.get("name") in _LEAN_KEYWORD_LOCALS)
     }
     for old in targets:
         new = f"{old}'usr"
@@ -1493,6 +1500,75 @@ def rename_reserved_shadows(module_json):
         # those. The def's own `name` is not a `Name` node, so rename it explicitly.
         targets[old]["name"] = new
         _rename_name_refs(body, old, new)
+
+
+def _module_imports_name(nodes, name):
+    """Does an `import` or `from … import` in the module bind `name`?"""
+    for node in nodes:
+        if node.get("node_type") not in ("Import", "ImportFrom"):
+            continue
+        for alias in node.get("names") or []:
+            if isinstance(alias, dict):
+                bound = alias.get("asname") or str(alias.get("name") or "").split(".")[0]
+                if bound == name:
+                    return True
+    return False
+
+
+def rename_lean_keyword_locals(module_json):
+    """Rename a variable, parameter or nested function whose name is a Lean reserved token (`rec`) to
+    `<name>'kw`, at every place the name is bound or read, so the generated `let` does not open a
+    recursive let. Every spelling changes at once, so the program keeps its meaning; a `'` cannot occur
+    in a Python identifier, so the new name cannot collide with a user name. Attribute, method and field
+    names are a separate namespace and stay, and so does a name an import binds. A call that passes the
+    renamed parameter by keyword is re-keyed when its callee is a function or class of the module."""
+    if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
+        return
+    nodes = list(_walk_json_nodes(module_json))
+    method_ids = {
+        id(m) for n in nodes if n.get("node_type") == "ClassDef" for m in n.get("methods") or []
+    }
+    for old in sorted(_LEAN_KEYWORD_LOCALS):
+        new = f"{old}'kw"
+        if _module_imports_name(nodes, old):
+            continue
+        # Callees with a parameter named `old`: a keyword `old=` at a call of one of them names that
+        # parameter. A class is called through its `__init__`, a method through an attribute.
+        by_name, by_attr = set(), set()
+        for n in nodes:
+            node_type = n.get("node_type")
+            if node_type == "ClassDef":
+                for m in n.get("methods") or []:
+                    if old in _function_arg_names(m):
+                        if m.get("name") == "__init__":
+                            by_name.add(n.get("name"))
+                        else:
+                            by_attr.add(m.get("name"))
+            elif node_type in ("FunctionDef", "AsyncFunctionDef") and id(n) not in method_ids \
+                    and old in _function_arg_names(n):
+                by_name.add(n.get("name"))
+        for n in nodes:
+            node_type = n.get("node_type")
+            if node_type == "Name" and n.get("id") == old:
+                n["id"] = new
+            elif node_type == "arg" and n.get("arg") == old:
+                n["arg"] = new
+            elif node_type in ("FunctionDef", "AsyncFunctionDef", "ClassDef") \
+                    and n.get("name") == old and id(n) not in method_ids:
+                n["name"] = new
+            elif node_type == "ExceptHandler" and n.get("name") == old:
+                n["name"] = new
+            elif node_type in ("Global", "Nonlocal"):
+                n["names"] = [new if x == old else x for x in n.get("names") or []]
+            elif node_type in ("MatchAs", "MatchStar") and n.get("name") == old:
+                n["name"] = new
+            elif node_type == "MatchMapping" and n.get("rest") == old:
+                n["rest"] = new
+            elif node_type == "Call" and isinstance(n.get("keywords"), dict) and old in n["keywords"]:
+                func = n.get("func") or {}
+                if (func.get("node_type") == "Name" and func.get("id") in by_name) or (
+                        func.get("node_type") == "Attribute" and func.get("attr") in by_attr):
+                    n["keywords"] = {(new if k == old else k): v for k, v in n["keywords"].items()}
 
 
 def _erase_type_variables(ast_tree):
@@ -1881,6 +1957,7 @@ def translate_to_json(source_code, filepath=None, best_effort=False, infer_only=
         for src in translator.unsupported_log:
             logger.warning("  unsupported: %s", src)
     rename_reserved_shadows(data)
+    rename_lean_keyword_locals(data)
     annotate_library_imports(data)          # inference reads library_module/member
     annotate_threaded_params(data)          # a top-level mutator hands its parameter back
     if not infer_only:
