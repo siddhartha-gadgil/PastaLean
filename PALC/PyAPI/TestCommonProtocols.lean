@@ -175,6 +175,10 @@ whole, never the characters of the last one. Tuples order lexicographically, as 
 #guard ((("a", "bc", "def") : String × String × String) : List String) == ["a", "bc", "def"]
 #guard (((1, 2) : Int × Int) : List Int) == ([1, 2] : List Int)
 
+-- A one-element unpack target `(a,) = xs` binds the single item.
+#guard pyUnpack1 (["only"] : List String) == "only"
+#guard pyUnpack1 ([7] : List Int) == (7 : Int)
+
 -- Python: (2, 0) >= (1, 7) is True, since the first members already differ.
 #guard decide ((((2 : Int), (0 : Int)) : Int × Int) ≥ ((1 : Int), (7 : Int)))
 #guard decide ((((1 : Int), (7 : Int)) : Int × Int) ≤ ((2 : Int), (0 : Int)))

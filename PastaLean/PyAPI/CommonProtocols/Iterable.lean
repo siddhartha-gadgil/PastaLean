@@ -37,6 +37,18 @@ def pyFirstOr {α β : Type} [PyIterable α β] (value : α) (default : β) : β
   (pyIter value).headD default
 
 /--
+Unpack exactly one element from a Python-style iterable.
+
+This matches the one-element target `(a,) = value` / `[a] = value` and raises a runtime-style
+error when the iterable length is not exactly one.
+-/
+def pyUnpack1 {α β : Type} [inst : PyIterable α β] [Inhabited β] (value : α) : β :=
+  match pyIter value with
+  | [only] => only
+  | [] => PastaLean.pyPanic "ValueError: not enough values to unpack (expected 1, got 0)"
+  | _ => PastaLean.pyPanic "ValueError: too many values to unpack (expected 1)"
+
+/--
 Unpack exactly two elements from a Python-style iterable.
 
 This matches the common tuple-assignment shape `a, b = value` and raises a runtime-style

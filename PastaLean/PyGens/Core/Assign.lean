@@ -47,14 +47,14 @@ partial def heapElemTypeSyntax (t : TypeInfer.PyType) : PygenM (TSyntax `term) :
   | _ => heapTypeSyntax t
 end
 
-/-- Read all Name idents from a tuple assignment target (any arity ≥ 2). -/
+/-- Read all Name idents from a tuple or list assignment target (any arity ≥ 1). -/
 def tupleAssignTargetNames? (target : Json) : PygenM (Option (Array (TSyntax `ident))) := do
-  unless jsonNodeType? target == some "Tuple" do
+  unless jsonNodeType? target == some "Tuple" || jsonNodeType? target == some "List" do
     return none
   let .ok elts := target.getObjValAs? (Array Json) "elts" | throwError
     s!"Tuple assignment target does not have an 'elts' field or it is not a JSON value: {target}"
-  if elts.size < 2 then
-    throwError "Tuple assignment target must have at least two elements."
+  if elts.isEmpty then
+    throwError "An empty unpack target `() = ...` is not supported: it has no names to bind."
   let mut idents := #[]
   for elt in elts do
     unless jsonNodeType? elt == some "Name" do
@@ -62,16 +62,16 @@ def tupleAssignTargetNames? (target : Json) : PygenM (Option (Array (TSyntax `id
     idents := idents.push (← getCode elt `ident)
   return some idents
 
-/-- The elements of a tuple-assignment target (arity ≥ 2), or `none` if it is not a `Tuple`.
+/-- The elements of a tuple- or list-assignment target (arity ≥ 1), or `none` if it is neither.
 Unlike `tupleAssignTargetNames?`, elements may be any target shape — e.g. the `Subscript`s in
 `a[i], a[j] = a[j], a[i]`. -/
 def tupleTargetElts? (target : Json) : PygenM (Option (Array Json)) := do
-  unless jsonNodeType? target == some "Tuple" do
+  unless jsonNodeType? target == some "Tuple" || jsonNodeType? target == some "List" do
     return none
   let .ok elts := target.getObjValAs? (Array Json) "elts" | throwError
     s!"Tuple assignment target does not have an 'elts' field or it is not a JSON value: {target}"
-  if elts.size < 2 then
-    throwError "Tuple assignment target must have at least two elements."
+  if elts.isEmpty then
+    throwError "An empty unpack target `() = ...` is not supported: it has no names to bind."
   return some elts
 
 /-- Build the accessor term to reach element `idx` of an N-element right-nested pair `pairIdent`.
@@ -99,9 +99,11 @@ while anything else (a `list`, a `map(...)`/`split()` result, a variable) is a `
 with `pyListGetItem`). `isTuple` selects which. -/
 def unpackAccessTerm (isTuple : Bool) (sourceIdent : TSyntax `ident) (idx n : Nat) :
     PygenM (TSyntax `term) := do
-  -- A one-element source is a list (a `(x,)` display lowers to `[x]`), so it is indexed even when its
-  -- siblings are products.
-  if isTuple && n != 1 then
+  -- A one-element source is a list (a `(x,)` display lowers to `[x]`) even when its siblings are
+  -- products, and `pyUnpack1` also checks that it holds exactly one item.
+  if n == 1 then
+    `($(mkIdent ``PastaLean.pyUnpack1) $sourceIdent)
+  else if isTuple then
     tupleAccessTerm sourceIdent idx n
   else
     let getIdent := mkIdent ``PastaLean.pyListGetItem
