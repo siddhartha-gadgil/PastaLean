@@ -5,14 +5,16 @@ import PastaLean.PyAPI.CommonProtocols.Iterable
 
 namespace PastaLean
 
-/-- Python's whitespace set for `str.split()`/`strip()` — ASCII space/tab/newline/CR plus vertical
-tab (`\v`), form feed (`\f`), and the common Unicode blanks NEL (U+0085) and NBSP (U+00A0), so a
-`str.split()` on `"a\xa0b"` (a non-breaking space) drops it as CPython does. -/
+/-- Python's whitespace set for `str.split()`/`strip()`/`isspace()`: CPython's 29 code points (ASCII
+blanks, U+001C-U+001F, NEL, NBSP, OGHAM SPACE MARK, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F and
+IDEOGRAPHIC SPACE). Zero-width and format characters (U+200B, U+FEFF, U+00AD) are not whitespace. -/
 private def isPyWhitespace (c : Char) : Bool :=
   c = ' ' || c = '\t' || c = '\n' || c = '\r'
     || c.val == 0x0b || c.val == 0x0c || c.val == 0x1c || c.val == 0x1d
     || c.val == 0x1e || c.val == 0x1f || c.val == 0x85 || c.val == 0xa0
-    || c.val == 0x2028 || c.val == 0x2029
+    || c.val == 0x1680 || (0x2000 ≤ c.val && c.val ≤ 0x200a)
+    || c.val == 0x2028 || c.val == 0x2029 || c.val == 0x202f || c.val == 0x205f
+    || c.val == 0x3000
 
 /-- Helper used by `strip` to remove matching characters from the left. -/
 private def stripLeftBy (p : Char → Bool) : List Char → List Char

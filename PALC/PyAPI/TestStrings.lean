@@ -132,6 +132,18 @@ open PastaLean
 #guard pyStringSplit "a  b" " " == ["a", "", "b"]             -- explicit " ": literal, keeps empties
 #guard pyStringSplit "\n\n123 456\n789\n" " " == ["\n\n123", "456\n789\n"]  -- keeps \n inside words
 
+-- CPython's whitespace set: Unicode space separators count for strip/split()/isspace;
+-- zero-width and format characters do not.
+#guard pyStringStrip (String.ofList [Char.ofNat 0x2003, 'r', Char.ofNat 0x3000]) == "r"
+#guard pyStringLstrip (String.ofList [Char.ofNat 0x3000, 'r', Char.ofNat 0x3000])
+  == String.ofList ['r', Char.ofNat 0x3000]
+#guard pyStringRstrip (String.ofList [Char.ofNat 0x3000, 'r', Char.ofNat 0x3000])
+  == String.ofList [Char.ofNat 0x3000, 'r']
+#guard pyIsWhitespace (String.ofList [Char.ofNat 0x1680]) == true
+#guard pyIsWhitespace (String.ofList [Char.ofNat 0x202f, Char.ofNat 0x205f]) == true
+#guard pyIsWhitespace (String.ofList [Char.ofNat 0x200b]) == false
+#guard pyStringSplit (String.ofList ['a', Char.ofNat 0x2000, 'b']) == ["a", "b"]
+
 -- `{:02x}` / `{:X}` / `{:o}` / `{:b}` format specs convert an integer to that radix (shared by
 -- `str.format` and f-strings via `pyFmtApply`).
 #guard pyFmtApply "02x" "153" == "99"
