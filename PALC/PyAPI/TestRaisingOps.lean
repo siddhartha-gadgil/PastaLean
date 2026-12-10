@@ -108,7 +108,8 @@ private def boxedList : PyAny := PyAny.list [PyAny.int 1, PyAny.int 2]
 #guard ["1.5", " 2 ", "1e3", "abc", "", "inf", "-0.25", "3.", "1_000.5", "12x", "1__0", ".5", "5.",
     "1e", "e3", "--1"].all fun t => (pyParseFloat? t).isSome == (pyParseRat? t).isSome
 
--- The total forms keep their values (a `pyPanic` default on bad text).
+-- The total forms keep their values (a `pyPanic` default on bad text). `pastalean run` sets
+-- `PASTALEAN_PANIC_EXIT` so that a panic ends the program; these guards run with it unset.
 #guard pyFloat "oops" == (0.0 : Float)
 #guard pyRat "1.5" == (3 / 2 : Rat)
 #guard pyRat "oops" == (0 : Rat)
