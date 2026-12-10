@@ -702,6 +702,11 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
             -- `int(a > b)` casts a VALUE, so its argument is `Bool`, not `Prop`, even inside an `if`
             -- test (`if int(cmp):`) — re-lower in value context so a comparison becomes `Bool`.
             let intArgsCodes ← withPropCondition false (argsArray.mapM (getCode · `term))
+            -- An `int(x)` the driver marked `_raising_op` is the raising cast: an action that the
+            -- consumer awaits, so it is built as an action rather than as a pure application.
+            if isRaisingOpJson json && argsArray.size == 1 then
+              return ← buildIOActionApplicationFromArgs argsArray intArgsCodes fun resolvedArgs =>
+                `($(mkIdent ``PastaLean.pyIntE) $(resolvedArgs[0]!))
             return ← buildIOPureApplicationFromArgs argsArray intArgsCodes fun resolvedArgs => do
               -- `int(s, base)` parses a string in the given radix; `int(x)` is the plain cast.
               if resolvedArgs.size == 2 then
@@ -867,7 +872,7 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
               argsCodes ← derefBuiltinArgCodes argsArray argsCodes
               return ← buildIOPureApplicationFromArgs argsArray argsCodes fun resolvedArgs => do
                 foldBinaryOverArgs foldIdent dir resolvedArgs
-            else match ← builtinMappedName? funcName with
+            else match ← builtinCallName? json funcName with
             | some mappedName =>
                 -- A mapped builtin (`sum`, `reversed`, `enumerate`, …) consumes its iterable by value;
                 -- deref container-ref args so it sees contents, not the `Ref` (a user call keeps the
@@ -926,7 +931,10 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
       mkAppNamed funcIdent resolvedArgs named
 
     let applied ← if allArgJsons.toList.any basicJsonUsesIOEffect then
-        buildIOPureApplicationFromArgs allArgJsons allArgs buildApplied
+        -- A call the driver marked `_raising_op` is itself an action: sequence it after its `IO`
+        -- arguments instead of returning it from the pure application.
+        if isRaisingOpJson json then buildIOActionApplicationFromArgs allArgJsons allArgs buildApplied
+        else buildIOPureApplicationFromArgs allArgJsons allArgs buildApplied
       else buildApplied allArgs
     let applied ← match funcJson.getObjValAs? String "id" with
       | .ok nm => if (← getNumericMode) == .exact && (← idDefRegistry.get).contains nm
@@ -1214,6 +1222,12 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
               throwError "int() keyword arguments are not supported yet."
             unless argsArray.size == 1 || argsArray.size == 2 do
               throwError "int() expects one or two positional arguments."
+            -- A bare `int(x)` statement the driver marked `_raising_op` still raises `ValueError`:
+            -- run the raising cast.
+            if isRaisingOpJson json && argsArray.size == 1 then
+              let t ← buildIOActionApplicationFromArgs argsArray argsCodes fun resolvedArgs =>
+                `($(mkIdent ``PastaLean.pyIntE) $(resolvedArgs[0]!))
+              return ← `(doElem| let _ ← $t:term)
             let t ← buildIOPureApplicationFromArgs argsArray argsCodes fun resolvedArgs => do
               if resolvedArgs.size == 2 then
                 `($(mkIdent ``pyIntBase) $(resolvedArgs[0]!) $(resolvedArgs[1]!))
@@ -1303,7 +1317,7 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
                 return ← `(doElem| let _ ← $t:term)
               funcIdent := ctorId
             | none =>
-            match ← builtinMappedName? funcName with
+            match ← builtinCallName? json funcName with
             | some mappedName =>
                 -- Deref container-ref args for a mapped builtin (consumed by value); see the term
                 -- handler above. No-op off `--heap` / for non-container args.
@@ -1373,7 +1387,8 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
           return t
 
     if allArgJsons.toList.any basicJsonUsesIOEffect then
-      let t ← buildIOPureApplicationFromArgs allArgJsons allArgs buildApplied
+      let t ← if isRaisingOpJson json then buildIOActionApplicationFromArgs allArgJsons allArgs buildApplied
+        else buildIOPureApplicationFromArgs allArgJsons allArgs buildApplied
       `(doElem| let _ ← $t:term)
     else
       let t ← buildApplied allArgs

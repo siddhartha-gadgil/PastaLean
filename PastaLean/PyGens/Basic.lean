@@ -197,6 +197,31 @@ def builtinMappedName? (name : String) : PygenM (Option Lean.Name) := do
   else
     return pythonBuiltinMap? name <|> registered
 
+/-- Did the driver mark this node as a partial operation whose exception the program can observe
+(`_raising_op`)? Codegen then emits the raising form of the operation, an action that the consumer
+awaits like any other stamped node. -/
+def isRaisingOpJson (json : Json) : Bool :=
+  json.getObjValAs? Bool "_raising_op" == .ok true
+
+/-- The runtime name of the raising form of a builtin the driver can mark `_raising_op`: the cast
+`int(x)`, the cast `float(x)` (`pyRat` in the exact twin, `pyFloat` in the run twin, as in
+`builtinMappedName?`) and `next(iter(xs))`, which the driver rewrites to `__pl_first`. -/
+def builtinRaisingName? (name : String) : PygenM (Option Lean.Name) := do
+  match name with
+  | "int" => return some ``PastaLean.pyIntE
+  | "float" =>
+      if (← getNumericMode) == .exact then return some ``PastaLean.pyRatE
+      else return some ``PastaLean.pyFloatE
+  | "__pl_first" => return some ``PastaLean.pyFirstE
+  | _ => return none
+
+/-- The runtime name a builtin call lowers to: the raising form when the call node is marked
+`_raising_op`, otherwise the plain mapping of `builtinMappedName?`. -/
+def builtinCallName? (json : Json) (name : String) : PygenM (Option Lean.Name) := do
+  if isRaisingOpJson json then
+    if let some raising ← builtinRaisingName? name then return some raising
+  builtinMappedName? name
+
 /-- The literal of a non-finite `float('inf')` / `float('-inf')` / `float('nan')` call. -/
 def nonFiniteFloatLiteral? (funcJson : Json) (argsArray : Array Json) : Option String := do
   guard (funcJson.getObjValAs? String "node_type" == .ok "Name")
@@ -519,6 +544,23 @@ def binOpApplyTerm (op : String) (leftCode rightCode : TSyntax `term) :
   | "rshift" => `($(mkIdent ``PastaLean.pyShiftRight) $leftCode $rightCode)
   | _ => throwError s!"Unsupported binary operator: {op}"
 
+/-- `a // b`, `a % b` and `a / b` on a node marked `_raising_op`: the raising form, which throws
+`ZeroDivisionError` through the surrounding exception monad where the total operator returns a default.
+A node that also carries `_dunder_class` is an operator on a user class, which has its own effect
+lowering, so it is left to `binOpApplyTerm`. -/
+def raisingBinOpTerm? (json : Json) (op : String) (leftCode rightCode : TSyntax `term) :
+    PygenM (Option (TSyntax `term)) := do
+  unless isRaisingOpJson json do return none
+  if (json.getObjValAs? String "_dunder_class").toOption.isSome then return none
+  match op with
+  | "floordiv" => return some (← `($(mkIdent ``PastaLean.pyFloorDivE) $leftCode $rightCode))
+  | "mod" => return some (← `($(mkIdent ``PastaLean.pyModE) $leftCode $rightCode))
+  | "div" =>
+      match ← getNumericMode with
+      | .approx => return some (← `($(mkIdent ``PastaLean.pyTrueDivE) $leftCode $rightCode))
+      | .exact => return some (← `($(mkIdent ``PastaLean.pyDivE) $leftCode $rightCode))
+  | _ => return none
+
 /-- Apply a Python unary operator to an already-lowered operand term. -/
 def unaryOpApplyTerm (op : String) (operandCode : TSyntax `term) :
     PygenM (TSyntax `term) := do
@@ -717,6 +759,9 @@ def binOpSyntax : (kind : SyntaxNodeKind) → Json →
         return ← `($repeatIdent $(← rawListOperand leftJson) $rightCode)
       else if rightJson.getObjValAs? String "node_type" == .ok "List" then
         return ← `($repeatIdent $(← rawListOperand rightJson) $leftCode)
+    -- A division the driver marked as observable (`_raising_op`) is the raising form, an action that
+    -- the consumer awaits; every other operator keeps the total term.
+    if let some t ← raisingBinOpTerm? json op leftCode rightCode then return t
     binOpApplyTerm op leftCode rightCode
   | _, _ => throwError s!"Unsupported syntax category for BinOp node"
 

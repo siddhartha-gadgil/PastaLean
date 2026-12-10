@@ -15,6 +15,7 @@ from .toplevel_state import (
     annotate_toplevel_state,
     annotate_if_assigned_names,
     _MUTATING_METHODS,
+    _is_main_guard_test,
 )
 from .contract_passta import CONTRACT_FUNCS as PASSTA_STAR_MEMBERS
 from ..backend import LeanBackendClient
@@ -287,6 +288,9 @@ def _body_has_direct_exception_syntax(body):
                 return True
             if _node_type(node) == "Call" and _is_raising_library_call(node.get("func")):
                 return True
+            # An operation `annotate_raising_operations` marked raises like a `raise` statement does.
+            if node.get("_raising_op"):
+                return True
     return False
 
 
@@ -428,6 +432,320 @@ def _annotate_direct_io_calls(node):
     elif isinstance(node, list):
         for item in node:
             _annotate_direct_io_calls(item)
+
+
+#: Partial operations that the runtime evaluates as total functions: where Python raises they return a
+#: default value and log a line, so a `try` around one never sees the exception. A program can tell the
+#: difference only where something observes the exception, so `annotate_raising_operations` marks these
+#: operations there and code generation emits their raising forms.
+_RAISING_BINOPS = frozenset({"floordiv", "mod", "div"})
+_RAISING_AUGOPS = frozenset({"floordiv", "mod"})
+_RAISING_CASTS = frozenset({"int", "float", "__pl_first"})
+
+#: Calls whose lowering awaits an argument in place, so an operation marked inside such an argument is
+#: awaited where the program evaluates it: the builtins that lower to one runtime function applied to
+#: their arguments, and the statement methods that rebuild their receiver.
+_AWAITING_CALLEES = frozenset({"print", "len", "str", "abs"}) | _RAISING_CASTS
+_AWAITING_METHODS = frozenset({"append", "add"})
+
+
+def _is_string_format(binop):
+    """`"%d items" % n`: `%` on a string literal formats, it never takes a remainder."""
+    left = binop.get("left")
+    return isinstance(left, dict) and (
+        left.get("node_type") == "JoinedStr"
+        or (left.get("node_type") == "Constant" and isinstance(left.get("value"), str))
+    )
+
+
+def _is_non_finite_float_literal(call):
+    """`float("inf")` and the like: code generation lowers them to a constant, so there is no parse
+    that could fail. Mirrors `nonFiniteFloatLiteral?` in `PyGens/Basic.lean`."""
+    func = call.get("func")
+    args = call.get("args") or []
+    if not (isinstance(func, dict) and func.get("id") == "float" and args):
+        return False
+    arg = args[0]
+    if not (isinstance(arg, dict) and arg.get("node_type") == "Constant"
+            and isinstance(arg.get("value"), str)):
+        return False
+    text = arg["value"].lower().strip()
+    if text.startswith(("+", "-")):
+        text = text[1:]
+    return text in {"inf", "infinity", "nan"}
+
+
+def _user_calls(node, names):
+    """The module-scope functions in `names` that are called anywhere under `node`."""
+    found = set()
+    for sub in _walk_json_nodes(node):
+        if sub.get("node_type") == "Call":
+            func = sub.get("func")
+            if isinstance(func, dict) and func.get("node_type") == "Name" and func.get("id") in names:
+                found.add(func["id"])
+    return found
+
+
+def _raising_unit_ok(fn):
+    """Whether `annotate_raising_operations` may mark operations in `fn`. Decorated functions (memoized,
+    properties, ...), generators, closures that rebind outer variables and functions with contracts keep
+    their total operations: each has its own lowering that a monadic body would break."""
+    if fn.get("decorator_list"):
+        return False
+    for node in _walk_json_nodes(fn.get("body", []), skip_nested_function_bodies=True):
+        kind = node.get("node_type")
+        if kind in {"Yield", "YieldFrom", "Await", "Nonlocal"}:
+            return False
+        if kind == "Call":
+            func = node.get("func")
+            if (isinstance(func, dict) and func.get("node_type") == "Name"
+                    and func.get("id") in PASSTA_STAR_MEMBERS):
+                return False
+    return True
+
+
+class _RaisingScan:
+    """The operations one function body (or the `__main__` guard) lets the driver mark as raising.
+
+    `block` walks the statements, and `expr` the expressions that code generation awaits in place: the
+    value of an assignment or `return`, an expression statement, a condition, and what those hold
+    through operators, comparisons, subscripts, attributes, f-strings and the arguments of calls that
+    await their arguments. An operation anywhere else (a lambda, a comprehension, an `if` expression, a
+    later operand of `and`/`or`, an index, a loop iterable) is not recorded: its consumer cannot await it.
+
+    The same walk records which calls of module-scope functions sit where they are awaited. A function
+    that starts to raise is awaited at every call, so one called anywhere else keeps its total operations."""
+
+    def __init__(self, user_functions):
+        self.user_functions = user_functions
+        #: `(node, lexically inside a try body)` for each operation that has a raising form
+        self.ops = []
+        #: `id()` of each call of a module-scope function that code generation awaits in place
+        self.awaited_calls = set()
+        #: module-scope functions called somewhere inside a `try` body
+        self.called_in_try = set()
+
+    def block(self, stmts, in_try):
+        for stmt in stmts or []:
+            self.stmt(stmt, in_try)
+
+    def stmt(self, stmt, in_try):
+        if not isinstance(stmt, dict):
+            return
+        kind = stmt.get("node_type")
+        if kind == "Try":
+            self.called_in_try |= _user_calls(stmt.get("body"), self.user_functions)
+            self.block(stmt.get("body"), True)
+            # A handler, the `else` and the `finally` of a `try` are outside its handlers' reach.
+            for handler in stmt.get("handlers") or []:
+                if isinstance(handler, dict):
+                    self.block(handler.get("body"), in_try)
+            self.block(stmt.get("orelse"), in_try)
+            self.block(stmt.get("finalbody"), in_try)
+        elif kind in {"Assign", "AugAssign"}:
+            target = stmt.get("target")
+            if isinstance(target, dict) and target.get("node_type") in {"Name", "Subscript", "Attribute"}:
+                if kind == "AugAssign" and stmt.get("op") in _RAISING_AUGOPS:
+                    self.ops.append((stmt, in_try))
+                self.expr(stmt.get("value"), in_try)
+        elif kind in {"Return", "Expr"}:
+            self.expr(stmt.get("value"), in_try)
+        elif kind in {"If", "While"}:
+            self.expr(stmt.get("test"), in_try, condition=True)
+            self.block(stmt.get("body"), in_try)
+            self.block(stmt.get("orelse"), in_try)
+        elif kind == "For":
+            self.block(stmt.get("body"), in_try)
+            self.block(stmt.get("orelse"), in_try)
+        elif kind == "With":
+            self.block(stmt.get("body"), in_try)
+
+    def expr(self, node, in_try, condition=False):
+        if not isinstance(node, dict):
+            return
+        kind = node.get("node_type")
+        if kind == "BinOp":
+            if node.get("op") in _RAISING_BINOPS and not _is_string_format(node):
+                self.ops.append((node, in_try))
+            self.expr(node.get("left"), in_try)
+            self.expr(node.get("right"), in_try)
+        elif kind == "UnaryOp":
+            operand = node.get("operand")
+            if node.get("op") != "not":
+                self.expr(operand, in_try)
+            elif isinstance(operand, dict) and operand.get("node_type") in {"Compare", "BoolOp"}:
+                self.expr(operand, in_try, condition=True)
+        elif kind == "Compare":
+            self.expr(node.get("left"), in_try)
+            self.expr(node.get("right"), in_try)
+        elif kind == "BoolOp":
+            # Only a condition keeps the `and`/`or` connective, and only its first operand runs
+            # unconditionally; a later one is evaluated when the earlier ones allow it.
+            values = node.get("values")
+            if condition and isinstance(values, list) and values:
+                self.expr(values[0], in_try, condition=True)
+        elif kind == "Call":
+            self.call(node, in_try)
+        elif kind == "Subscript":
+            index = node.get("slice")
+            # A slice clamps instead of raising, and a tuple index is a multi-dimensional read.
+            if isinstance(index, dict) and index.get("node_type") not in {"Slice", "Tuple"}:
+                self.ops.append((node, in_try))
+            self.expr(node.get("value"), in_try)
+        elif kind == "Attribute":
+            self.expr(node.get("value"), in_try)
+        elif kind == "JoinedStr":
+            for part in node.get("values") or []:
+                self.expr(part, in_try)
+        elif kind == "FormattedValue":
+            self.expr(node.get("value"), in_try)
+
+    def call(self, node, in_try):
+        func = node.get("func")
+        args = node.get("args") or []
+        name = func.get("id") if isinstance(func, dict) and func.get("node_type") == "Name" else None
+        if name in self.user_functions:
+            self.awaited_calls.add(id(node))
+        starred = any(isinstance(arg, dict) and arg.get("node_type") == "Starred" for arg in args)
+        if (name in _RAISING_CASTS and len(args) == 1 and not node.get("keywords") and not starred
+                and not _is_non_finite_float_literal(node)):
+            self.ops.append((node, in_try))
+        awaits_arguments = (
+            name in self.user_functions
+            or name in _AWAITING_CALLEES
+            or (isinstance(func, dict) and func.get("node_type") == "Attribute"
+                and func.get("attr") in _AWAITING_METHODS)
+        )
+        if awaits_arguments:
+            for arg in args:
+                if not (isinstance(arg, dict) and arg.get("node_type") == "Starred"):
+                    self.expr(arg, in_try)
+
+
+def annotate_raising_operations(module_json):
+    """Mark the partial operations that a `try` can observe raising: `x[i]` and `d[k]` (`IndexError`,
+    `KeyError`), `a // b`, `a % b` and `a / b` (`ZeroDivisionError`), `int(s)` and `float(s)`
+    (`ValueError`) and `next(iter(xs))` (`StopIteration`).
+
+    The runtime evaluates each of these as a total function that returns a default where Python
+    raises, which keeps pure code pure and provable but means a handler never runs. An operation that
+    sits in a `try` body, or in a function that a `try` body calls (directly or through other
+    functions), gets `effect_mode: "except"` and `_raising_op: true`. The exception fixpoint that runs
+    next then makes its function exception-effectful and every call to it awaited, and code generation
+    emits the raising form of the operation. Operations that no handler can observe keep their total
+    form, so a function with no `try` anywhere above it translates exactly as before.
+
+    An operation is marked only where code generation awaits it in place (see `_RaisingScan`), and a
+    function only if every call of it sits in such a place: a function whose calls or operations would
+    land somewhere an await cannot go keeps its total form instead of failing to translate. Class
+    methods, top-level statements outside the `__main__` guard, decorated functions, generators, closures
+    and functions with contracts are not touched."""
+    if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
+        return
+    body = module_json.get("body", [])
+    defs = [fn for fn in _collect_scope_function_defs(body) if isinstance(fn.get("name"), str)]
+    copies = {}
+    for fn in defs:
+        copies[fn["name"]] = copies.get(fn["name"], 0) + 1
+    functions = {
+        fn["name"]: fn for fn in defs if copies[fn["name"]] == 1 and _raising_unit_ok(fn)
+    }
+    names = frozenset(functions)
+    guards = [
+        stmt for stmt in body
+        if isinstance(stmt, dict) and stmt.get("node_type") == "If"
+        and _is_main_guard_test(stmt.get("test"))
+    ]
+
+    scans = {}
+    for name, fn in functions.items():
+        scan = _RaisingScan(names)
+        scan.block(fn.get("body"), False)
+        scans[name] = scan
+    guard_scans = []
+    for guard in guards:
+        scan = _RaisingScan(names)
+        scan.block(guard.get("body"), False)
+        guard_scans.append(scan)
+    all_scans = list(scans.values()) + guard_scans
+
+    # The observable region: functions a `try` body calls, and everything they call in turn.
+    seeds = set()
+    for scan in all_scans:
+        seeds |= scan.called_in_try
+    if not seeds and not any(in_try for scan in all_scans for _, in_try in scan.ops):
+        return
+    calls = {name: _user_calls(fn.get("body"), names) for name, fn in functions.items()}
+    region = set()
+    todo = list(seeds)
+    while todo:
+        name = todo.pop()
+        if name not in region:
+            region.add(name)
+            todo.extend(calls[name])
+
+    active = {}
+    for name, scan in scans.items():
+        ops = [node for node, in_try in scan.ops if in_try or name in region]
+        if ops:
+            active[name] = ops
+    guard_ops = [node for scan in guard_scans for node, in_try in scan.ops if in_try]
+
+    # Every call of a module-scope function that code generation does not await in place, and every
+    # use of one as a value (`map(f, xs)`, a decorator), would break if that function started to raise.
+    awaited = set()
+    for scan in all_scans:
+        awaited |= scan.awaited_calls
+    callee_ids = set()
+    awkward = set()
+    for node in _walk_json_nodes(module_json):
+        if node.get("node_type") == "Call":
+            func = node.get("func")
+            if isinstance(func, dict) and func.get("node_type") == "Name":
+                callee_ids.add(id(func))
+                if func.get("id") in names and id(node) not in awaited:
+                    awkward.add(func["id"])
+    for node in _walk_json_nodes(module_json):
+        if (node.get("node_type") == "Name" and node.get("id") in names
+                and id(node) not in callee_ids):
+            awkward.add(node["id"])
+
+    # A function that gets an operation to mark, and every function that calls it, becomes
+    # exception-effectful. Drop the operations of any function whose effect would reach an awkward call.
+    callers = {name: set() for name in functions}
+    for caller, called in calls.items():
+        for callee in called:
+            callers[callee].add(caller)
+
+    def upward(seed):
+        reached = set(seed)
+        pending = list(seed)
+        while pending:
+            for caller in callers[pending.pop()]:
+                if caller not in reached:
+                    reached.add(caller)
+                    pending.append(caller)
+        return reached
+
+    direct = {
+        name for name, fn in functions.items()
+        if _body_has_direct_exception_syntax(fn.get("body", []))
+    }
+    already = upward(direct)
+    marked = set(active)
+    while True:
+        bad = (upward(direct | marked) - already) & awkward
+        if not bad:
+            break
+        marked = {name for name in marked if not (upward({name}) & bad)}
+
+    for name in marked:
+        for node in active[name]:
+            node["effect_mode"] = "except"
+            node["_raising_op"] = True
+    for node in guard_ops:
+        node["effect_mode"] = "except"
+        node["_raising_op"] = True
 
 
 def annotate_exception_effects(module_json):
@@ -1806,7 +2124,7 @@ def resolve_local_imports(source_code, module_dir, as_tree=False):
 
 
 def translate_to_json(source_code, filepath=None, best_effort=False, infer_only=False,
-                      resolve_imports=True):
+                      resolve_imports=True, raising_ops=True):
     """
     Parses Python source code and translates it to a JSON IR.
     If `filepath` is provided, it first runs the annotator code to add type annotations,
@@ -1814,6 +2132,10 @@ def translate_to_json(source_code, filepath=None, best_effort=False, infer_only=
 
     `infer_only` skips the codegen-only effect passes (exception/IO effects, real-flow, main-guard)
     for the `inferTypes` task, which reads none of them — a ~30% IR-build speedup for the benchmark.
+
+    `raising_ops` lets the exception-effect pass mark the partial operations that a `try` can observe
+    (`annotate_raising_operations`); `--heap` translation turns it off, since the heap monads have no
+    raising forms of those operations yet.
 
     When `best_effort` is set, unsupported statements (foreign libraries, unhandled syntax) are
     replaced by `pyUnsupported(...)` placeholders instead of aborting; dropped lines are logged
@@ -1874,6 +2196,8 @@ def translate_to_json(source_code, filepath=None, best_effort=False, infer_only=
     annotate_library_imports(data)          # inference reads library_module/member
     annotate_threaded_params(data)          # a top-level mutator hands its parameter back
     if not infer_only:
+        if raising_ops:
+            annotate_raising_operations(data)   # seeds the exception fixpoint below
         annotate_exception_effects(data)    # codegen effects only — the inferTypes task ignores them
         annotate_io_effects(data)
         annotate_real_flow(data)
@@ -2645,7 +2969,7 @@ def translate_to_lean(source_code, target="term", filepath = None, imports_add =
     client = client or _LEAN_BACKEND
     # Library facts (raising / IO members) drive the effect passes inside `translate_to_json`.
     refresh_library_info(client)
-    json_ir = translate_to_json(source_code, filepath, best_effort=best_effort)
+    json_ir = translate_to_json(source_code, filepath, best_effort=best_effort, raising_ops=not heap)
     ast_json = json.loads(json_ir)
     # Reference (`--heap`) semantics are opt-in only. `_module_needs_heap` is kept as a discovery tool
     # (a caller/harness can pass `heap=True` for the trie/linked-list problems it flags), but it never
