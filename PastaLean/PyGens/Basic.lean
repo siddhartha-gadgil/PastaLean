@@ -215,11 +215,12 @@ def builtinRaisingName? (name : String) : PygenM (Option Lean.Name) := do
   | "__pl_first" => return some ``PastaLean.pyFirstE
   | _ => return none
 
-/-- The runtime name a builtin call lowers to: the raising form when the call node is marked
-`_raising_op`, otherwise the plain mapping of `builtinMappedName?`. -/
-def builtinCallName? (json : Json) (name : String) : PygenM (Option Lean.Name) := do
-  if isRaisingOpJson json then
-    if let some raising ← builtinRaisingName? name then return some raising
+/-- The runtime name a builtin call lowers to: the raising form when `raising` holds (the call node is
+marked `_raising_op` and is lowered to an action that its consumer awaits), otherwise the plain mapping
+of `builtinMappedName?`. -/
+def builtinCallName? (raising : Bool) (name : String) : PygenM (Option Lean.Name) := do
+  if raising then
+    if let some r ← builtinRaisingName? name then return some r
   builtinMappedName? name
 
 /-- The literal of a non-finite `float('inf')` / `float('-inf')` / `float('nan')` call. -/

@@ -444,8 +444,9 @@ _RAISING_CASTS = frozenset({"int", "float", "__pl_first"})
 
 #: Calls whose lowering awaits an argument in place, so an operation marked inside such an argument is
 #: awaited where the program evaluates it: the builtins that lower to one runtime function applied to
-#: their arguments, and the statement methods that rebuild their receiver.
-_AWAITING_CALLEES = frozenset({"print", "len", "str", "abs"}) | _RAISING_CASTS
+#: their arguments, and the statement methods that rebuild their receiver. `str(...)` is left out: its
+#: lowering binds an argument that carries an effect a second time.
+_AWAITING_CALLEES = frozenset({"print", "len", "abs"}) | _RAISING_CASTS
 _AWAITING_METHODS = frozenset({"append", "add"})
 
 
@@ -475,6 +476,25 @@ def _is_non_finite_float_literal(call):
     return text in {"inf", "infinity", "nan"}
 
 
+def _numeric_literal(node):
+    """The value of a numeric literal, or `None`. A sign is a `UnaryOp` over the literal in the IR, and
+    `True`/`False` are not numbers here."""
+    if isinstance(node, dict) and node.get("node_type") == "UnaryOp" and node.get("op") in {"neg", "pos"}:
+        node = node.get("operand")
+    if isinstance(node, dict) and node.get("node_type") == "Constant":
+        value = node.get("value")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return value
+    return None
+
+
+def _divides_by_nonzero_literal(right):
+    """`n // 2`, `x % 10`, `t / 0.5`: a divisor that is a nonzero literal cannot raise
+    `ZeroDivisionError`, so the operation stays on its total form."""
+    value = _numeric_literal(right)
+    return value is not None and value != 0
+
+
 def _user_calls(node, names):
     """The module-scope functions in `names` that are called anywhere under `node`."""
     found = set()
@@ -488,13 +508,14 @@ def _user_calls(node, names):
 
 def _raising_unit_ok(fn):
     """Whether `annotate_raising_operations` may mark operations in `fn`. Decorated functions (memoized,
-    properties, ...), generators, closures that rebind outer variables and functions with contracts keep
-    their total operations: each has its own lowering that a monadic body would break."""
+    properties, ...), generators, functions that define a function or a class inside themselves (closures
+    that rebind outer variables included) and functions with contracts keep their total operations: each
+    has its own lowering that a monadic body would break."""
     if fn.get("decorator_list"):
         return False
     for node in _walk_json_nodes(fn.get("body", []), skip_nested_function_bodies=True):
         kind = node.get("node_type")
-        if kind in {"Yield", "YieldFrom", "Await", "Nonlocal"}:
+        if kind in {"Yield", "YieldFrom", "Await", "Nonlocal", "FunctionDef", "AsyncFunctionDef", "ClassDef"}:
             return False
         if kind == "Call":
             func = node.get("func")
@@ -509,9 +530,10 @@ class _RaisingScan:
 
     `block` walks the statements, and `expr` the expressions that code generation awaits in place: the
     value of an assignment or `return`, an expression statement, a condition, and what those hold
-    through operators, comparisons, subscripts, attributes, f-strings and the arguments of calls that
-    await their arguments. An operation anywhere else (a lambda, a comprehension, an `if` expression, a
-    later operand of `and`/`or`, an index, a loop iterable) is not recorded: its consumer cannot await it.
+    through operators, comparisons, subscripts, f-strings and the arguments of calls that await their
+    arguments. An operation anywhere else (a lambda, a comprehension, an `if` expression, an `and`/`or`
+    operand, an attribute receiver, an index, a loop iterable) is not recorded: its consumer cannot
+    await it, or lowers it in a way that does not.
 
     The same walk records which calls of module-scope functions sit where they are awaited. A function
     that starts to raise is awaited at every call, so one called anywhere else keeps its total operations."""
@@ -545,13 +567,14 @@ class _RaisingScan:
         elif kind in {"Assign", "AugAssign"}:
             target = stmt.get("target")
             if isinstance(target, dict) and target.get("node_type") in {"Name", "Subscript", "Attribute"}:
-                if kind == "AugAssign" and stmt.get("op") in _RAISING_AUGOPS:
+                if (kind == "AugAssign" and stmt.get("op") in _RAISING_AUGOPS
+                        and not _divides_by_nonzero_literal(stmt.get("value"))):
                     self.ops.append((stmt, in_try))
                 self.expr(stmt.get("value"), in_try)
         elif kind in {"Return", "Expr"}:
             self.expr(stmt.get("value"), in_try)
         elif kind in {"If", "While"}:
-            self.expr(stmt.get("test"), in_try, condition=True)
+            self.expr(stmt.get("test"), in_try)
             self.block(stmt.get("body"), in_try)
             self.block(stmt.get("orelse"), in_try)
         elif kind == "For":
@@ -560,30 +583,25 @@ class _RaisingScan:
         elif kind == "With":
             self.block(stmt.get("body"), in_try)
 
-    def expr(self, node, in_try, condition=False):
+    def expr(self, node, in_try):
         if not isinstance(node, dict):
             return
         kind = node.get("node_type")
         if kind == "BinOp":
-            if node.get("op") in _RAISING_BINOPS and not _is_string_format(node):
+            if (node.get("op") in _RAISING_BINOPS and not _is_string_format(node)
+                    and not _divides_by_nonzero_literal(node.get("right"))):
                 self.ops.append((node, in_try))
             self.expr(node.get("left"), in_try)
             self.expr(node.get("right"), in_try)
         elif kind == "UnaryOp":
             operand = node.get("operand")
-            if node.get("op") != "not":
+            # `not x` on anything but a comparison goes through a truthiness conversion that the
+            # awaiting lowering does not apply.
+            if node.get("op") != "not" or (isinstance(operand, dict) and operand.get("node_type") == "Compare"):
                 self.expr(operand, in_try)
-            elif isinstance(operand, dict) and operand.get("node_type") in {"Compare", "BoolOp"}:
-                self.expr(operand, in_try, condition=True)
         elif kind == "Compare":
             self.expr(node.get("left"), in_try)
             self.expr(node.get("right"), in_try)
-        elif kind == "BoolOp":
-            # Only a condition keeps the `and`/`or` connective, and only its first operand runs
-            # unconditionally; a later one is evaluated when the earlier ones allow it.
-            values = node.get("values")
-            if condition and isinstance(values, list) and values:
-                self.expr(values[0], in_try, condition=True)
         elif kind == "Call":
             self.call(node, in_try)
         elif kind == "Subscript":
@@ -591,8 +609,6 @@ class _RaisingScan:
             # A slice clamps instead of raising, and a tuple index is a multi-dimensional read.
             if isinstance(index, dict) and index.get("node_type") not in {"Slice", "Tuple"}:
                 self.ops.append((node, in_try))
-            self.expr(node.get("value"), in_try)
-        elif kind == "Attribute":
             self.expr(node.get("value"), in_try)
         elif kind == "JoinedStr":
             for part in node.get("values") or []:
@@ -604,11 +620,15 @@ class _RaisingScan:
         func = node.get("func")
         args = node.get("args") or []
         name = func.get("id") if isinstance(func, dict) and func.get("node_type") == "Name" else None
+        # A call that unpacks `*args` has its own lowering, which does not await in place: nothing in
+        # it is recorded, and a module-scope function called this way stays out of `awaited_calls`.
+        if any(isinstance(arg, dict) and arg.get("node_type") == "Starred" for arg in args):
+            return
         if name in self.user_functions:
             self.awaited_calls.add(id(node))
-        starred = any(isinstance(arg, dict) and arg.get("node_type") == "Starred" for arg in args)
-        if (name in _RAISING_CASTS and len(args) == 1 and not node.get("keywords") and not starred
-                and not _is_non_finite_float_literal(node)):
+        # `int(7)` and `float(2.5)` cannot fail, so they keep their total form.
+        if (name in _RAISING_CASTS and len(args) == 1 and not node.get("keywords")
+                and _numeric_literal(args[0]) is None and not _is_non_finite_float_literal(node)):
             self.ops.append((node, in_try))
         awaits_arguments = (
             name in self.user_functions
@@ -618,8 +638,7 @@ class _RaisingScan:
         )
         if awaits_arguments:
             for arg in args:
-                if not (isinstance(arg, dict) and arg.get("node_type") == "Starred"):
-                    self.expr(arg, in_try)
+                self.expr(arg, in_try)
 
 
 def annotate_raising_operations(module_json):
@@ -637,9 +656,11 @@ def annotate_raising_operations(module_json):
 
     An operation is marked only where code generation awaits it in place (see `_RaisingScan`), and a
     function only if every call of it sits in such a place: a function whose calls or operations would
-    land somewhere an await cannot go keeps its total form instead of failing to translate. Class
-    methods, top-level statements outside the `__main__` guard, decorated functions, generators, closures
-    and functions with contracts are not touched."""
+    land somewhere an await cannot go keeps its total form instead of failing to translate. A division
+    by a nonzero literal and a cast of a numeric literal cannot fail, so they keep their total form too.
+    Class methods, top-level statements outside the `__main__` guard, decorated functions, generators,
+    functions that define a function or a class inside themselves and functions with contracts are not
+    touched."""
     if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
         return
     body = module_json.get("body", [])

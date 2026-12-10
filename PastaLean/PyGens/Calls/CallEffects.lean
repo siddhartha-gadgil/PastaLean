@@ -242,7 +242,7 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
                 | none =>
                     -- `float(x)` and `next(iter(xs))` the driver marked `_raising_op` take their raising
                     -- form; the await below applies because the node is stamped.
-                    match ← builtinCallName? json funcName with
+                    match ← builtinCallName? (isRaisingOpJson json) funcName with
                     | some mappedName => funcTerm := (mkIdent mappedName : TSyntax `term)
                     | none =>
                         -- A user-function call: apply the run-twin suffix (`suffixIfUserName`) exactly
