@@ -729,9 +729,17 @@ def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable
     let readableConcl ← `(let $retBinder := $runResult; $post)
     let hpre := mkIdent `hpre
     let mut body : TSyntax `term := readableConcl
-    let proof ← if info.requires.isEmpty
-      then `(tactic| exact $thmName True.intro)
-      else `(tactic| exact $thmName $hpre)
+    let hArg : TSyntax `term ← if info.requires.isEmpty then `(True.intro) else pure (⟨hpre.raw⟩ : TSyntax `term)
+    -- A parameter that neither `Requires` nor `Ensures` mentions is not fixed by unification (nor by
+    -- the result, when `Ensures` ignores it), so the spec's auto-bound implicit for it is passed by name.
+    let usesResult := info.ensures.any fun e => jsonMentionsResult e || jsonRefsName e retId
+    let free : Array (TSyntax `ident) := if usesResult then #[] else paramIdents.filter fun p =>
+      !(info.requires.any (jsonRefsName · p.getId.toString)) && !(info.ensures.any (jsonRefsName · p.getId.toString))
+    let proof ← if free.isEmpty then `(tactic| exact $thmName $hArg) else do
+      let named ← free.mapM fun p => `(Lean.Parser.Term.namedArgument| ($p:ident := $p))
+      let app : TSyntax `term := ⟨Syntax.node .none ``Lean.Parser.Term.app
+        #[thmName.raw, mkNullNode (named.map (·.raw) ++ #[hArg.raw])]⟩
+      `(tactic| exact $app)
     if !info.requires.isEmpty then
       body ← `($pre → $body)
     let introTac ← if info.requires.isEmpty
