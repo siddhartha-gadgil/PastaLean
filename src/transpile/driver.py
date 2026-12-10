@@ -573,6 +573,10 @@ class _RaisingScan:
                 self.expr(stmt.get("value"), in_try)
         elif kind in {"Return", "Expr"}:
             self.expr(stmt.get("value"), in_try)
+        elif kind == "Assert":
+            # A failing assert throws `AssertionError` in the run twin. Its test and message are not
+            # scanned: the prove twin lowers the test as a proposition, which cannot hold an await.
+            self.ops.append((stmt, in_try))
         elif kind in {"If", "While"}:
             self.expr(stmt.get("test"), in_try)
             self.block(stmt.get("body"), in_try)
@@ -644,15 +648,16 @@ class _RaisingScan:
 def annotate_raising_operations(module_json):
     """Mark the partial operations that a `try` can observe raising: `x[i]` and `d[k]` (`IndexError`,
     `KeyError`), `a // b`, `a % b` and `a / b` (`ZeroDivisionError`), `int(s)` and `float(s)`
-    (`ValueError`) and `next(iter(xs))` (`StopIteration`).
+    (`ValueError`), `next(iter(xs))` (`StopIteration`) and `assert` (`AssertionError`).
 
     The runtime evaluates each of these as a total function that returns a default where Python
-    raises, which keeps pure code pure and provable but means a handler never runs. An operation that
-    sits in a `try` body, or in a function that a `try` body calls (directly or through other
-    functions), gets `effect_mode: "except"` and `_raising_op: true`. The exception fixpoint that runs
-    next then makes its function exception-effectful and every call to it awaited, and code generation
-    emits the raising form of the operation. Operations that no handler can observe keep their total
-    form, so a function with no `try` anywhere above it translates exactly as before.
+    raises (the run twin of an `assert` used to leave it out altogether), which keeps pure code pure
+    and provable but means a handler never runs. An operation that sits in a `try` body, or in a
+    function that a `try` body calls (directly or through other functions), gets `effect_mode:
+    "except"` and `_raising_op: true`. The exception fixpoint that runs next then makes its function
+    exception-effectful and every call to it awaited, and code generation emits the raising form of
+    the operation. Operations that no handler can observe keep their total form, so a function with
+    no `try` anywhere above it translates exactly as before.
 
     An operation is marked only where code generation awaits it in place (see `_RaisingScan`), and a
     function only if every call of it sits in such a place: a function whose calls or operations would
