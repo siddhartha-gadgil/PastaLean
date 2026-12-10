@@ -155,6 +155,31 @@ partial def lowerAgainstType (lower : Json → PygenM (TSyntax `term)) (value : 
       let es := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
       let xs ← es.mapM fun e => lowerAgainstType lower e .any
       `(([$xs,*] : List PastaLean.PyAny))
+  -- A list whose element has a dynamic part (`list[tuple[str, Any]]`): lower each element against it. Not
+  -- under `--heap`, where a list display is allocated by `listSyntax`.
+  | .list e => do
+      if !e.boxesAny || jsonNodeType? value != some "List" || (← getHeapMode) then return ← lower value
+      let es := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
+      let xs ← es.mapM fun elt => lowerAgainstType lower elt e
+      match ← runAwareTypeSyntax? e with
+      | some et => `(([$xs,*] : List $et))
+      | none => `([$xs,*])
+  -- A dict display with `Any` values: box each value (a `None` becomes `PyAny.none`) and ascribe
+  -- `Std.HashMap K PyAny`. An `Any` key, or `--heap`, keeps the plain lowering.
+  | .dict k .any => do
+      if jsonNodeType? value != some "Dict" || k == .any || (← getHeapMode) then return ← lower value
+      let entries := (value.getObjValAs? (Array Json) "entries").toOption.getD #[]
+      let dictTerm ← dictOfListTerm entries lower fun v => lowerAgainstType lower v .any
+      match ← pyTypeSyntax? k with
+      | some kTy => `(($dictTerm : Std.HashMap $kTy PastaLean.PyAny))
+      | none => pure dictTerm
+  -- `Optional[T]` where `T` has a dynamic part: a display is lowered against `T`, and the codomain's `some`
+  -- coercion wraps it. `None` and any other value (a name, a call) keep the plain lowering.
+  | .opt e => do
+      match jsonNodeType? value with
+      | some "Dict" | some "List" | some "Tuple" =>
+          if e != .any && e.boxesAny then lowerAgainstType lower value e else lower value
+      | _ => lower value
   | _ => lower value
 
 /-- Read the positional parameter names from a lambda node without depending on `FuncDef.lean`. -/

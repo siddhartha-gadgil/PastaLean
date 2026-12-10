@@ -400,40 +400,45 @@ def starredSyntax : (kind : SyntaxNodeKind) → Json →
     getCode valueJson `term
   | _, _ => throwError s!"Unsupported syntax category for Starred node"
 
+/-- The `Std.HashMap.ofList` term of a Dict node's `entries`. `lower` lowers each key and each `**spread`,
+`lowerValue` the value of each `key: value` entry. -/
+def dictOfListTerm (entries : Array Json) (lower lowerValue : Json → PygenM (TSyntax `term)) :
+    PygenM (TSyntax `term) := do
+  let ofListIdent := mkIdent ``Std.HashMap.ofList
+  -- `{**d1, 'k': v, **d2}`: each entry contributes a `List (κ × ν)` chunk — a singleton for a
+  -- `key: value` pair, the merged dict's `.toList` for a `**spread`. Concatenating in source
+  -- order and feeding `ofList` gives Python's "later wins" (ofList keeps the last dup key).
+  if entries.any (·.getObjVal? "spread" |>.toOption.isSome) then
+    let chunks ← entries.mapM fun entryJson => do
+      match entryJson.getObjVal? "spread" with
+      | .ok spreadJson => `($(mkIdent ``Std.HashMap.toList) $(← lower spreadJson))
+      | _ =>
+        let .ok keyJson := entryJson.getObjValAs? Json "key" | throwError
+          s!"Dict entry is missing a 'key' field: {entryJson}"
+        let .ok valueJson := entryJson.getObjValAs? Json "value" | throwError
+          s!"Dict entry is missing a 'value' field: {entryJson}"
+        `([($(← lower keyJson), $(← lowerValue valueJson))])
+    let mut joined := chunks[0]!
+    for chunk in chunks.toList.drop 1 do
+      joined ← `($joined ++ $chunk)
+    `($ofListIdent $joined)
+  else
+    let entryCodes ← entries.mapM fun entryJson => do
+      let .ok keyJson := entryJson.getObjValAs? Json "key" | throwError
+        s!"Dict entry is missing a 'key' field: {entryJson}"
+      let .ok valueJson := entryJson.getObjValAs? Json "value" | throwError
+        s!"Dict entry is missing a 'value' field: {entryJson}"
+      `(($(← lower keyJson), $(← lowerValue valueJson)))
+    `($ofListIdent [$entryCodes,*])
+
 @[pygen "Dict"]
 def dictSyntax : (kind : SyntaxNodeKind) → Json →
     PygenM (TSyntax kind)
   | `term, json => do
     let .ok entries := json.getObjValAs? (Array Json) "entries" | throwError
       s!"Dict node does not have an 'entries' field or it is not a JSON array: {json}"
-    let ofListIdent := mkIdent ``Std.HashMap.ofList
-    -- `{**d1, 'k': v, **d2}`: each entry contributes a `List (κ × ν)` chunk — a singleton for a
-    -- `key: value` pair, the merged dict's `.toList` for a `**spread`. Concatenating in source
-    -- order and feeding `ofList` gives Python's "later wins" (ofList keeps the last dup key).
-    if entries.any (·.getObjVal? "spread" |>.toOption.isSome) then
-      let chunks ← entries.mapM fun entryJson => do
-        match entryJson.getObjVal? "spread" with
-        | .ok spreadJson => `($(mkIdent ``Std.HashMap.toList) $(← getCode spreadJson `term))
-        | _ =>
-          let .ok keyJson := entryJson.getObjValAs? Json "key" | throwError
-            s!"Dict entry is missing a 'key' field: {entryJson}"
-          let .ok valueJson := entryJson.getObjValAs? Json "value" | throwError
-            s!"Dict entry is missing a 'value' field: {entryJson}"
-          `([($(← getCode keyJson `term), $(← getCode valueJson `term))])
-      let mut joined := chunks[0]!
-      for chunk in chunks.toList.drop 1 do
-        joined ← `($joined ++ $chunk)
-      let dictTerm ← `($ofListIdent $joined)
-      allocIfHeap dictTerm
-    else
-      let entryCodes ← entries.mapM fun entryJson => do
-        let .ok keyJson := entryJson.getObjValAs? Json "key" | throwError
-          s!"Dict entry is missing a 'key' field: {entryJson}"
-        let .ok valueJson := entryJson.getObjValAs? Json "value" | throwError
-          s!"Dict entry is missing a 'value' field: {entryJson}"
-        `(($(← getCode keyJson `term), $(← getCode valueJson `term)))
-      let dictTerm ← `($ofListIdent [$entryCodes,*])
-      allocIfHeap dictTerm
+    let lowerTerm (j : Json) : PygenM (TSyntax `term) := getCode j `term
+    allocIfHeap (← dictOfListTerm entries lowerTerm lowerTerm)
   | _, _ => throwError s!"Unsupported syntax category for Dict node"
 
 

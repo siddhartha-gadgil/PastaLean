@@ -1720,8 +1720,12 @@ def returnHeadSyntax : (kind : SyntaxNodeKind) → Json →
         -- `return a or b` returns the deciding *value* (`x or '0'` → the string), not a `Bool`.
         if jsonNodeType? value == some "BoolOp" then
           return ← withoutCheck do boolOpValueTerm value
+        -- A display returned under a declared type with a dynamic part (`-> Dict[str, Any]`) is lowered
+        -- against it, as the statement form of `return` does (`Core/Assign.lean`).
+        let retTy := ((← getReturnAnnotation).map (TypeInfer.ofAnnotation · (anyDynamic := true))).getD .unknown
         let valueStx ← withoutCheck do
-          getCode value `term
+          if displayNeedsDeclaredType value retTy then lowerAgainstType (getCode · `term) value retTy
+          else getCode value `term
         return valueStx
     | _, _ => throwError s!"Unsupported syntax category for Head_Return node"
 
