@@ -17,6 +17,7 @@ from .toplevel_state import (
     _MUTATING_METHODS,
 )
 from .contract_passta import CONTRACT_FUNCS as PASSTA_STAR_MEMBERS
+from .stateful_iter import rewrite_stateful_iterators, resolve_call_only_aliases
 from ..backend import LeanBackendClient
 from ..paths import LIBRARIES_DIR, REPO_ROOT
 from ..pysyntax import called_functions, strip_contract_decorators
@@ -1856,6 +1857,10 @@ def translate_to_json(source_code, filepath=None, best_effort=False, infer_only=
     _erase_type_variables(ast_tree)
     _inline_type_aliases(ast_tree)
     _rewrite_next_iter(ast_tree)
+    for _alias in resolve_call_only_aliases(ast_tree):
+        logger.debug("call-only alias: %r replaced by its callee", _alias)
+    for _cursor in rewrite_stateful_iterators(ast_tree):
+        logger.debug("stateful iterator: %r rewritten as a cursor", _cursor)
     strip_contract_decorators(ast_tree)
     _none_for_valueless_returns(ast_tree)
     _mark_called_functions(ast_tree)
@@ -2427,10 +2432,22 @@ def annotate_threaded_params(module_json):
     try:
         for name in sorted(threaded):
             if _name_used_as_value(module_json, name):
+                mutated = ", ".join(params[name][i] for i in threaded[name])
+                # Dropping the threading does not degrade to `pyUnsupported` — it emits
+                # `let _ := f xs v`, which COMPILES and silently discards the mutation. That is a
+                # wrong answer, not a missing feature, so strict mode refuses rather than warns.
+                if not _BEST_EFFORT:
+                    raise NotImplementedError(
+                        f"'{name}' mutates parameter(s) {mutated} but is also used as a value "
+                        f"(assigned, passed or returned), so the mutation cannot be threaded back "
+                        f"to its callers. Translating it anyway would silently drop the mutation. "
+                        f"Call '{name}' directly instead of binding it to a name."
+                    )
                 logger.warning(
                     "'%s' mutates parameter(s) %s but is also used as a value; leaving it "
-                    "unthreaded (the mutation will not reach its callers).",
-                    name, ", ".join(params[name][i] for i in threaded[name]),
+                    "unthreaded — THE GENERATED CODE WILL SILENTLY DROP THE MUTATION and is not a "
+                    "faithful translation. Re-run with --strict to refuse instead.",
+                    name, mutated,
                 )
                 del threaded[name]
     finally:
@@ -2879,7 +2896,10 @@ def translate_to_lean(source_code, target="term", filepath = None, imports_add =
                 # it lives inside `Libraries`, so importing `Libraries` (or the `PastaLean` root,
                 # which imports it) would be a cycle.
                 namespace = _LIBRARY_NAMESPACE or "PastaLean.User.Root"
-                runtime_imports = (["import PastaLean.PyAPI"] if _LIBRARY_NAMESPACE
+                # `passta` carries the contract markers a converted library's own `Invariant`
+                # lowers to, and depends on the runtime alone, so it is not part of the cycle.
+                runtime_imports = (["import PastaLean.PyAPI",
+                                    "import Libraries.passta.PasstaDef"] if _LIBRARY_NAMESPACE
                                    else ["import PastaLean", "import Libraries"])
                 runtime_opens = (["open PastaLean"] if _LIBRARY_NAMESPACE else
                                  ["open PastaLean", "open Libraries",
@@ -2910,9 +2930,14 @@ def translate_to_lean(source_code, target="term", filepath = None, imports_add =
                     # supplies its Python `<`; the scoped instance that derives `<` from `Ord` is
                     # opened here only, so no other module's comparisons change.
                     g = _GENERIC_ELEMENT
+                    # `PyLe` is BOUND, not derived from `Ord`: deriving it would give `PyAny` the
+                    # `Ord`-collapsed `≤` (incomparable tags compare `.eq`), making `1 <= "a"` true
+                    # inside the library while it is false everywhere else.
+                    # `DecidableEq` is what `x.count(v)` needs; Lean includes a `variable` only
+                    # where it is used, so a library without `count` is unaffected.
                     preamble_lines[-1:-1] = [
-                        f"variable {{{g} : Type}} [Ord {g}] [Inhabited {g}] "
-                        f"[PastaLean.Generic.PyOrd {g}]",
+                        f"variable {{{g} : Type}} [Ord {g}] [Inhabited {g}] [DecidableEq {g}] "
+                        f"[PastaLean.Generic.PyOrd {g}] [PastaLean.Generic.PyLe {g}]",
                         "",
                     ]
                     preamble_lines.insert(preamble_lines.index("open Std.Do") + 1,
