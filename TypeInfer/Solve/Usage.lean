@@ -115,7 +115,7 @@ partial def literalType? (e : Json) : Option PyType :=
   | some "Constant" => some (ofValue e)
   | some "List"  => some (.list  (PyType.joinAll (elts.filterMap literalType?)))
   | some "Set"   => some (.set   (PyType.joinAll (elts.filterMap literalType?)))
-  | some "Tuple" => some (.tuple (elts.map (fun x => (literalType? x).getD .unknown)))
+  | some "Tuple" => some (PyType.ofTupleElts (elts.map (fun x => (literalType? x).getD .unknown)))
   | _ => none
 
 /-- `side` is a subscript read `name[…]` (a direct element access of `name`). -/

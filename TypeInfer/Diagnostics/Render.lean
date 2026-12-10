@@ -43,7 +43,7 @@ partial def PyType.toLeanName (paren : Bool := false) : PyType → String
   | .tuple es =>
       match es with
       | [] => "Unit"
-      | [only] => toLeanName paren only
+      | [only] => wrap paren s!"List {toLeanName true only}"
       | es => wrap paren (String.intercalate " × " (es.map (toLeanName true)))
   | .fn as r =>
       let args := if as.isEmpty then ["Unit"] else as.map (toLeanName true)

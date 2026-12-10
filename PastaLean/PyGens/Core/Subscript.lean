@@ -37,10 +37,10 @@ def subscriptTermFromValue (valueJson sliceJson : Json) (valueCode : TSyntax `te
     -- `Name` bound to a tuple is stamped by TypeInfer (`_PastaLean_tuple_arity`, or the legacy
     -- `_PastaLean_pair` for the arity-2 case). A constant index into such a value lowers to a static
     -- `Prod` projection rather than the generic `pyGetItem` notation, which has no `PyGetItem`
-    -- instance for a heterogeneous product.
+    -- instance for a heterogeneous product. A one-element display is a list, so it is indexed.
     let tupleArity : Option Nat :=
       match valueJson.getObjValAs? String "node_type" with
-      | .ok "Tuple" => (valueJson.getObjValAs? (Array Json) "elts").toOption.map (·.size)
+      | .ok "Tuple" => ((valueJson.getObjValAs? (Array Json) "elts").toOption.map (·.size)).filter (· ≥ 2)
       | _ =>
         match valueJson.getObjValAs? Nat "_PastaLean_tuple_arity" with
         | .ok n => some n

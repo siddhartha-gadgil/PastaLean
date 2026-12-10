@@ -354,7 +354,7 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
       if nodeType == "List" then `([$codes,*])
       else match codes.toList with
         | [] => getCode json `term
-        | [c] => pure c
+        | [c] => `([$c])
         | cs => cs.dropLast.foldrM (fun c acc => `(($c, $acc))) cs.getLast!
   | _ =>
       -- No in-place lowering for this node: await it whole when it is itself an action.

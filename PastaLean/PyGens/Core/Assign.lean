@@ -99,7 +99,9 @@ while anything else (a `list`, a `map(...)`/`split()` result, a variable) is a `
 with `pyListGetItem`). `isTuple` selects which. -/
 def unpackAccessTerm (isTuple : Bool) (sourceIdent : TSyntax `ident) (idx n : Nat) :
     PygenM (TSyntax `term) := do
-  if isTuple then
+  -- A one-element source is a list (a `(x,)` display lowers to `[x]`), so it is indexed even when its
+  -- siblings are products.
+  if isTuple && n != 1 then
     tupleAccessTerm sourceIdent idx n
   else
     let getIdent := mkIdent ``PastaLean.pyListGetItem

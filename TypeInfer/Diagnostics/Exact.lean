@@ -519,7 +519,7 @@ partial def exactType? (c : Ctx) (e : Json) : Option PyType :=
   | some "JoinedStr" => some .str
   | some "List" => some (.list (joined (elts.map (exactType? c))))
   | some "Set" => some (.set (joined (elts.map (exactType? c))))
-  | some "Tuple" => some (.tuple (elts.map (fun x => (exactType? c x).getD .unknown)))
+  | some "Tuple" => some (PyType.ofTupleElts (elts.map (fun x => (exactType? c x).getD .unknown)))
   | some "Dict" => some (.dict .unknown .unknown)
   | some "ListComp" => some (.list .unknown)
   | some "SetComp" => some (.set .unknown)

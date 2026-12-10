@@ -29,6 +29,7 @@ def dictTupleKeyTerm? (sliceJson : Json) : PygenM (Option (TSyntax `term)) := do
     | .ok elts =>
         if elts.isEmpty then return none
         let keyTerms ← elts.mapM (fun e => getCode e `term)
+        if keyTerms.size == 1 then return some (← `([$(keyTerms[0]!)]))
         let mut key := keyTerms[keyTerms.size - 1]!
         for t in keyTerms.toList.dropLast.reverse do
           key ← `(($t, $key))
@@ -385,7 +386,10 @@ def tupleSyntax : (kind : SyntaxNodeKind) → Json →
       | first :: rest => do
           let restTuple ← buildTuple rest
           `(($first, $restTuple))
-    buildTuple eltCodes.toList
+    -- A one-element tuple is a one-item list; the bare `single` above is only the tail of a product.
+    match eltCodes.toList with
+    | [single] => `([$single])
+    | elts => buildTuple elts
   | _, _ => throwError s!"Unsupported syntax category for Tuple node"
 
 /-- `Starred` (`*iterable`) in a call lowers, in term position, to the iterable itself.
