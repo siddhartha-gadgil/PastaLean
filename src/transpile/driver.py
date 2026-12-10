@@ -2305,6 +2305,9 @@ def _body_in_place_mutations(fn, thread_table):
         node_type = node.get("node_type")
         if node_type in ("Assign", "AnnAssign", "AugAssign"):
             mutated |= _target_in_place_roots(node.get("target"))
+            # A chained assignment (`m = d[k] = v`) carries a `targets` list instead of one `target`.
+            for target in node.get("targets", []) or []:
+                mutated |= _target_in_place_roots(target)
         elif node_type == "Delete":
             # `del xs[0]` / `del d[k]` mutates the container through a subscript, exactly as an
             # indexed write does; `del x` on a bare name only unbinds a local.
