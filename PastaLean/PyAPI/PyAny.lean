@@ -401,6 +401,48 @@ repeated key keeps the position of its first occurrence and takes the value of i
 def PyAny.dictOfPairs (kvs : List (PyAny × PyAny)) : PyAny :=
   .dict (kvs.foldl (fun acc (k, v) => PyAny.dictSet acc k v) [])
 
+/-! ### Unboxing — read a boxed value back as a concrete type
+
+The coercions only box; nothing converts out of `PyAny`. A value read from a boxed slot into a local
+declared with a concrete type goes through `pyUnbox`, which converts by the runtime tag. A tag that does
+not fit is a `TypeError`: the annotation was wrong for that value. -/
+
+/-- The Python type name of a boxed value, for error messages. -/
+def PyAny.typeName : PyAny → String
+  | .int _ => "int" | .bool _ => "bool" | .str _ => "str" | .float _ => "float"
+  | .list _ => "list" | .dict _ => "dict" | .none => "NoneType"
+
+/-- Read a boxed value back as `α`, by its runtime tag. -/
+class PyUnbox (α : Type) where
+  unbox : PyAny → α
+
+def pyUnbox {α : Type} [PyUnbox α] (v : PyAny) : α := PyUnbox.unbox v
+
+private def unboxMismatch {α : Type} [Inhabited α] (want : String) (v : PyAny) : α :=
+  PastaLean.pyPanic s!"TypeError: expected {want}, got {v.typeName}"
+
+instance : PyUnbox PyAny := ⟨id⟩
+/-- An `int`; a boxed `bool` reads as `0`/`1`, as Python's arithmetic sees it. -/
+instance : PyUnbox Int where
+  unbox | .int n => n | .bool b => if b then 1 else 0 | v => unboxMismatch "int" v
+instance : PyUnbox Bool where
+  unbox | .bool b => b | v => unboxMismatch "bool" v
+instance : PyUnbox String where
+  unbox | .str s => s | v => unboxMismatch "str" v
+/-- A `float` is not widened from an `int`, so `1` never reads back as `1.0`. -/
+instance : PyUnbox Rat where
+  unbox | .float q => q | v => unboxMismatch "float" v
+instance : PyUnbox Float where
+  unbox | .float q => Rat.toFloat q | v => unboxMismatch "float" v
+instance {α : Type} [PyUnbox α] : PyUnbox (List α) where
+  unbox | .list xs => xs.map (fun x => pyUnbox x) | v => unboxMismatch "list" v
+instance {α : Type} [PyUnbox α] : PyUnbox (Option α) where
+  unbox | .none => none | v => some (pyUnbox v)
+instance {κ ν : Type} [BEq κ] [Hashable κ] [PyUnbox κ] [PyUnbox ν] : PyUnbox (Std.HashMap κ ν) where
+  unbox
+    | .dict kvs => Std.HashMap.ofList (kvs.map fun (k, v) => (pyUnbox k, pyUnbox v))
+    | v => unboxMismatch "dict" v
+
 /-- A *typed* list indexed by a *boxed* index (`xs[k]` where `k` is dynamic, e.g. a loop variable
 that stayed `PyAny`) — unbox an integer index and delegate to the list instance. -/
 instance {α : Type} [Inhabited α] : PyGetItem (List α) PyAny α where

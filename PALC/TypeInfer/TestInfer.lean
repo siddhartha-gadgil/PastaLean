@@ -178,3 +178,19 @@ private def boxEnv : Env := envOf [("p", .dict .str .any), ("m", .dict .str (.di
 -- A two-argument `get` on a `dict[str, Any]` boxes its default; one on a concrete dict does not.
 #guard ((markBoxDefault {} boxEnv (call (attr (name "p") "get") [const (.str "k"), const .null])).getObjValAs? Bool "_box_default").toOption == some true
 #guard ((markBoxDefault {} boxEnv (call (attr (name "m") "get") [const (.str "k"), const .null])).getObjValAs? Bool "_box_default").toOption != some true
+
+/-! ### `_unbox` — a concrete annotation on a read of a boxed value -/
+
+private def declAssign (target value ann : Json) : Json :=
+  Json.mkObj [("node_type", .str "Assign"), ("target", target), ("value", value), ("_decl_ty", ann)]
+private def unboxFlag (stmt : Json) : Bool :=
+  ((getField stmt "value").bind (getField · "_unbox")) == some (Json.bool true)
+private def optionalStr : Json :=
+  Json.mkObj [("node_type", .str "BinOp"), ("op", .str "bitor"), ("left", name "str"), ("right", const .null)]
+
+#guard unboxFlag (markUnbox {} boxEnv (declAssign (name "tags") (subscript (name "p") (const (.str "tags"))) (subscript (name "List") (name "str"))))
+#guard unboxFlag (markUnbox {} boxEnv (declAssign (name "inner") (subscript (name "p") (const (.str "a"))) (dictAnn (name "str") (name "Any"))))
+#guard unboxFlag (markUnbox {} boxEnv (declAssign (name "v") (call (attr (name "p") "get") [const (.str "name")]) optionalStr))
+-- A declared `Any`, or a read of a container of concrete values, is left alone.
+#guard !unboxFlag (markUnbox {} boxEnv (declAssign (name "w") (subscript (name "p") (const (.str "a"))) (name "Any")))
+#guard !unboxFlag (markUnbox {} boxEnv (declAssign (name "c") (subscript (name "m") (const (.str "a"))) (name "int")))

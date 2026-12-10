@@ -456,22 +456,27 @@ def markReceiverClass (sigs : Sigs) (env : Env) (json : Json) : Json :=
           | _, _ => json
     | none => json
 
+/-- A `dict[k, Any]` / `list[Any]` is emitted `… PyAny`, so reading through one yields a boxed value too. -/
+def anyValuedContainer (sigs : Sigs) (env : Env) (c : Json) : Bool :=
+  match typeOfExpr sigs env c with
+  | .dict _ v => v == .any
+  | .list e => e == .any
+  | _ => false
+
+/-- Is this container expression a boxed `PyAny`? Dynamic only when rooted at a boxed value: indexing a
+`PyAny` yields a `PyAny`, while an element TypeInfer merely failed to type (`cc[i]` of a list of counters)
+keeps its concrete Lean type. -/
+partial def boxedContainer (sigs : Sigs) (env : Env) (e : Json) : Bool :=
+  if nodeTypeOf e == some "Subscript" then
+    (getField e "value").any fun c => boxedContainer sigs env c || anyValuedContainer sigs env c
+  else typeOfExpr sigs env e == .any
+
 /-- `x[k]` on a dynamic (`PyAny`) container: mark the index `_box_index` so codegen boxes it (the
 container's `PyGetItem`/`PySetItem` index is the `outParam` `PyAny`). A typed container of dynamic values
 (`dict[k, Any]`, `list[Any]`) keeps its own index, but a value stored into it is boxed: `_box_value`. -/
-partial def markBoxIndex (sigs : Sigs) (env : Env) (json : Json) : Json :=
-  -- A `dict[k, Any]` / `list[Any]` is emitted `… PyAny`, so reading through one yields a boxed value too.
-  let anyValued (c : Json) : Bool := match typeOfExpr sigs env c with
-    | .dict _ v => v == .any
-    | .list e => e == .any
-    | _ => false
-  -- Dynamic only when rooted at a boxed value: indexing a `PyAny` yields a `PyAny`, while an element
-  -- TypeInfer merely failed to type (`cc[i]` of a list of counters) keeps its concrete Lean type.
-  let rec dynamic (e : Json) : Bool :=
-    if nodeTypeOf e == some "Subscript" then (getField e "value").any fun c => dynamic c || anyValued c
-    else typeOfExpr sigs env e == .any
-  let boxIndex := (getField json "value").any dynamic
-  let boxValue := (getField json "value").any anyValued
+def markBoxIndex (sigs : Sigs) (env : Env) (json : Json) : Json :=
+  let boxIndex := (getField json "value").any (boxedContainer sigs env)
+  let boxValue := (getField json "value").any (anyValuedContainer sigs env)
   if boxIndex || boxValue then
     match getField json "slice" with
     | some sl => if nodeTypeOf sl == some "Slice" then json
@@ -494,6 +499,30 @@ def markBoxDefault (sigs : Sigs) (env : Env) (json : Json) : Json :=
         | _ => json
       else json
   | none => json
+
+/-- `x: T = <a read of a boxed value>` with a concrete declared `T` (`tags: List[str] = p["tags"]`,
+`v: Optional[str] = p.get("name")`): nothing converts out of `PyAny`, so mark the value `_unbox` and
+codegen converts it by its runtime tag. Only a read through a container of dynamic values is marked, whose
+Lean type is `PyAny` by construction. -/
+def markUnbox (sigs : Sigs) (env : Env) (json : Json) : Json :=
+  match getField json "target", getField json "value",
+      (getField json "_decl_ty").map (ofAnnotation · (anyDynamic := true)) with
+  | some target, some value, some declared =>
+      let readsBoxed :=
+        match nodeTypeOf value with
+        | some "Subscript" =>
+            (getField value "slice").all (nodeTypeOf · != some "Slice")
+              && (getField value "value").any fun c => boxedContainer sigs env c || anyValuedContainer sigs env c
+        | some "Call" =>
+            (getField value "func").any fun f =>
+              nodeTypeOf f == some "Attribute" && (f.getObjValAs? String "attr").toOption == some "get"
+                && (getField f "value").any fun r =>
+                  (match typeOfExpr sigs env r with | .dict _ .any => true | _ => false)
+        | _ => false
+      if nodeTypeOf target == some "Name" && readsBoxed && declared != .any && declared.needsAscription then
+        json.setObjVal! "value" (value.setObjVal! "_unbox" (Json.bool true))
+      else json
+  | _, _, _ => json
 
 /-- `a < b` (`>`, `<=`, `>=`) on a class whose `__lt__`/`__le__` raises (a naive `datetime` against an
 aware one): stamp `_dunder_class` and `effect_mode: except` so codegen calls and awaits the method. -/
@@ -666,6 +695,7 @@ partial def markBoxIndices (sigs : Sigs) (env : Env) (json : Json) : Json :=
       else if nodeTypeOf json == some "UnaryOp" then markEffectfulUnary sigs env json
       else if nodeTypeOf json == some "BoolOp" then markOrElse sigs env json
       else if nodeTypeOf json == some "Compare" then markEffectfulCompare sigs env json else json
+    let json := if nodeTypeOf json == some "Assign" then markUnbox sigs env json else json
     match json with
     | .arr xs => Json.arr (xs.map (markBoxIndices sigs env))
     | .obj fs => Json.mkObj (fs.toList.map (fun (k, v) => (k, markBoxIndices sigs env v)))
@@ -769,6 +799,7 @@ partial def markOptAttrs (sigs : Sigs) (env : Env) (noneTested : Std.HashSet Str
             | _, _ => json
         | _, _ => json
       else json
+    let json := if nodeTypeOf json == some "Assign" then markUnbox sigs env json else json
     match json with
     | .arr xs => Json.arr (xs.map (markOptAttrs sigs env noneTested))
     | .obj fs => Json.mkObj (fs.toList.map (fun (k, v) => (k, markOptAttrs sigs env noneTested v)))

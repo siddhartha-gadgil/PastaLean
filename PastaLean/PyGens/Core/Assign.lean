@@ -677,6 +677,13 @@ def assignSyntax : (kind : SyntaxNodeKind) → Json →
             -- `node = node.children[idx]`: TypeInfer marked the `Option[Node]` value `_narrow` (the
             -- cursor var is a bare node, and the value is guarded non-`None`). Unwrap it (`.get!`).
             let rhs ← if value.getObjValAs? Bool "_narrow" == .ok true then `(($rhs).get!) else pure rhs
+            -- A concrete annotation on a read of a boxed value (`tags: List[str] = p["tags"]`): nothing
+            -- converts out of `PyAny`, so read it back by its runtime tag, as the declared type. A type that
+            -- does not emit leaves the boxed read as it was.
+            let unboxTy? ← if value.getObjValAs? Bool "_unbox" == .ok true then runAwareTypeSyntax? annTy else pure none
+            let rhs ← match unboxTy? with
+              | some tyStx => `(($(mkIdent ``PastaLean.pyUnbox) $rhs : $tyStx))
+              | none => pure rhs
             -- Ascribe to the value's inferred type when the inference pass stamped one (a `c[i] = v`
             -- into a float container: put an `Int` value into the container's `ℚ`/`Float` element).
             let rhs ← match ← stampedTypeSyntax? value with

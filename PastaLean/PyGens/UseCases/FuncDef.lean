@@ -1569,6 +1569,12 @@ def assignHeadSyntax : (kind : SyntaxNodeKind) → Json →
             let valueStx ← if displayNeedsDeclaredType value annTy
               then lowerAgainstType (getCode · `term) value annTy
               else getCode value `term
+            -- A concrete annotation on a read of a boxed value (`tags: List[str] = p["tags"]`) reads it back by
+            -- its runtime tag, as the statement form of the assignment does (`Core/Assign.lean`).
+            let unboxTy? ← if value.getObjValAs? Bool "_unbox" == .ok true then runAwareTypeSyntax? annTy else pure none
+            let valueStx ← match unboxTy? with
+              | some tyStx => `(($(mkIdent ``PastaLean.pyUnbox) $valueStx : $tyStx))
+              | none => pure valueStx
             -- Ascribe the inferred type when TypeInfer stamped one — the pure `let` mirror of the
             -- `let mut x : T` the monadic path emits. This is what lets a heterogeneous literal
             -- (`[1, "hi", [2]]` → `List PyAny`) box its elements instead of Lean pinning `List Int`
