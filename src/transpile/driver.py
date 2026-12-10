@@ -2459,6 +2459,982 @@ def _has_valued_return(fn):
             return True
     return False
 
+
+# --------------------------------------------------------------------------------------------
+# Aliasing under value semantics
+# --------------------------------------------------------------------------------------------
+# The default translation gives every binding its own copy, so a write through one name is not seen
+# through another name for the same Python object. `check_value_semantics_aliasing` finds the programs
+# whose output that changes and rejects them rather than translate them wrongly; `--heap` is the
+# reference-semantics mode for such programs.
+
+
+class _AliasError(Exception):
+    """A shape the value-semantics translation cannot carry. The message is the error the user sees."""
+
+
+_ALIAS_COPY_CALLS = {"list": "list", "sorted": "list", "dict": "dict", "set": "set", "tuple": "tuple"}
+_ALIAS_LIST_ANNS = frozenset({"list", "List", "MutableSequence", "deque", "Deque"})
+_ALIAS_DICT_ANNS = frozenset(
+    {"dict", "Dict", "MutableMapping", "defaultdict", "DefaultDict", "OrderedDict", "Counter"}
+)
+_ALIAS_SET_ANNS = frozenset({"set", "Set", "MutableSet"})
+_ALIAS_SCALAR_ANNS = frozenset({"int", "float", "str", "bool", "bytes", "complex"})
+_ALIAS_COMPS = ("ListComp", "SetComp", "DictComp", "GeneratorExp")
+_ALIAS_BLOCK_KEYS = frozenset({"body", "orelse", "finalbody", "handlers", "cases"})
+_ALIAS_ELEM_KEY = ("?", None, "...")  # any element of a container, such as the one a loop variable holds
+
+
+def _alias_head(line):
+    return f"line {line}: " if line else ""
+
+
+def _alias_annotation_flavor(ann, class_names):
+    """The kind of value an annotation names: list, dict, set, obj (a user class), scalar, or None."""
+    if isinstance(ann, dict) and ann.get("node_type") == "Subscript":
+        ann = ann.get("value")
+    if not isinstance(ann, dict):
+        return None
+    if ann.get("node_type") == "Name":
+        name = ann.get("id")
+    elif ann.get("node_type") == "Constant" and isinstance(ann.get("value"), str):
+        name = ann["value"]
+    else:
+        return None
+    if name in _ALIAS_LIST_ANNS:
+        return "list"
+    if name in _ALIAS_DICT_ANNS:
+        return "dict"
+    if name in _ALIAS_SET_ANNS:
+        return "set"
+    if name in class_names:
+        return "obj"
+    if name in _ALIAS_SCALAR_ANNS:
+        return "scalar"
+    return None
+
+
+def _alias_int(node):
+    """The value of an integer literal, or None."""
+    if isinstance(node, dict) and node.get("node_type") == "Constant":
+        value = node.get("value")
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return None
+
+
+def _alias_shift(node):
+    """`(name, offset)` for `i`, `i + 2` and `i - 1`, or None."""
+    if not isinstance(node, dict):
+        return None
+    if node.get("node_type") == "Name" and isinstance(node.get("id"), str):
+        return node["id"], 0
+    if node.get("node_type") == "BinOp" and node.get("op") in ("add", "sub"):
+        left, step = node.get("left"), _alias_int(node.get("right"))
+        if step is not None and isinstance(left, dict) and left.get("node_type") == "Name":
+            if isinstance(left.get("id"), str):
+                return left["id"], step if node["op"] == "add" else -step
+    return None
+
+
+def _alias_key(node, versions):
+    """A subscript as `(kind, value, text)`. Constants, and `i`, `i + 1`, `i - 1` of a name that was not
+    rebound in between (`versions` counts the rebinds of each name), can be told apart; any other subscript
+    could be any element."""
+    if isinstance(node, dict):
+        node_type = node.get("node_type")
+        value = node.get("value")
+        if node_type == "Constant" and isinstance(value, (int, str)) and not isinstance(value, bool):
+            return ("c", (type(value).__name__, value), json.dumps(value, ensure_ascii=False))
+        if node_type == "UnaryOp" and node.get("op") == "neg" and _alias_int(node.get("operand")) is not None:
+            number = -_alias_int(node.get("operand"))
+            return ("c", ("int", number), str(number))
+        shifted = _alias_shift(node)
+        if shifted is not None:
+            name, offset = shifted
+            text = name if offset == 0 else f"{name}{offset:+d}"
+            return ("v", (name, offset, versions.get(name, 0)), text)
+    return _ALIAS_ELEM_KEY
+
+
+def _alias_keys_differ(a, b):
+    """Whether two keys are provably different slots: constants that cannot address one slot, attributes
+    with different names, or one unchanged name at two different offsets."""
+    if a[0] != b[0]:
+        return False
+    if a[0] == "a":
+        return a[1] != b[1]
+    if a[0] == "c":
+        (kind_a, x), (kind_b, y) = a[1], b[1]
+        if kind_a != kind_b:
+            return True
+        # a negative index counts from the end, so it may meet a non-negative one
+        return x != y and (kind_a != "int" or (x < 0) == (y < 0))
+    if a[0] == "v":
+        return a[1][0] == b[1][0] and a[1][2] == b[1][2] and a[1][1] != b[1][1]
+    return False
+
+
+def _alias_prefix(shorter, longer):
+    """Whether a name at path `shorter` could hold `longer`, or an object that contains it."""
+    return len(shorter) <= len(longer) and not any(
+        _alias_keys_differ(a, b) for a, b in zip(shorter, longer)
+    )
+
+
+def _alias_path_text(keys):
+    return "".join(f".{k[2]}" if k[0] == "a" else f"[{k[2]}]" for k in keys)
+
+
+def _alias_chain(node, versions=None):
+    """`(root name, keys)` for `x`, `x[i]` and `x.f[j]`, or None when the expression is not such a chain."""
+    keys = []
+    versions = versions or {}
+    while isinstance(node, dict):
+        node_type = node.get("node_type")
+        if node_type == "Subscript":
+            keys.append(_alias_key(node.get("slice"), versions))
+        elif node_type == "Attribute":
+            keys.append(("a", node.get("attr"), str(node.get("attr"))))
+        elif node_type == "Name":
+            name = node.get("id")
+            return (name, tuple(reversed(keys))) if isinstance(name, str) else None
+        else:
+            return None
+        node = node.get("value")
+    return None
+
+
+def _alias_text(node):
+    chain = _alias_chain(node)
+    return "..." if chain is None else chain[0] + _alias_path_text(chain[1])
+
+
+def _alias_is_name(node, name):
+    """Whether an expression is the bare name `name`."""
+    return isinstance(node, dict) and node.get("node_type") == "Name" and node.get("id") == name
+
+
+def _alias_is_new(node):
+    """Whether an expression builds a new object instead of naming one that already exists."""
+    if not isinstance(node, dict):
+        return False
+    node_type = node.get("node_type")
+    if node_type == "Subscript":
+        index = node.get("slice")
+        return isinstance(index, dict) and index.get("node_type") == "Slice"
+    return node_type in ("List", "ListComp", "Dict", "DictComp", "Set", "SetComp", "Call", "BinOp")
+
+
+def _alias_name_reads(node, out):
+    """Every name under `node`. A lambda body is skipped: it runs later, and `_alias_captured` covers it."""
+    if isinstance(node, list):
+        for item in node:
+            _alias_name_reads(item, out)
+    elif isinstance(node, dict):
+        node_type = node.get("node_type")
+        if node_type == "Name":
+            if isinstance(node.get("id"), str):
+                out.add(node["id"])
+        elif node_type != "Lambda":
+            for key, value in node.items():
+                if not key.startswith("_"):
+                    _alias_name_reads(value, out)
+
+
+def _alias_target_reads(target, out):
+    """The names a store target reads: none for a bare name, the root and the indexes otherwise."""
+    if isinstance(target, dict):
+        node_type = target.get("node_type")
+        if node_type in ("Tuple", "List"):
+            for elt in target.get("elts") or []:
+                _alias_target_reads(elt, out)
+        elif node_type == "Starred":
+            _alias_target_reads(target.get("value"), out)
+        elif node_type != "Name":
+            _alias_name_reads(target, out)
+
+
+def _alias_header_reads(stmt):
+    """The names a statement's own expressions read, not the statements nested in it. Assigning to a bare
+    name is not a read."""
+    node_type = stmt.get("node_type")
+    out = set()
+    for key, value in stmt.items():
+        if key in _ALIAS_BLOCK_KEYS or key.startswith("_") or not isinstance(value, (dict, list)):
+            continue
+        if key in ("target", "targets") and node_type in ("Assign", "AnnAssign", "For", "Delete"):
+            for target in value if isinstance(value, list) else [value]:
+                _alias_target_reads(target, out)
+        else:
+            _alias_name_reads(value, out)
+    return out
+
+
+def _alias_exprs(stmt):
+    """The expressions a statement itself evaluates, not the statements nested in it."""
+    return [
+        value
+        for key, value in stmt.items()
+        if key not in _ALIAS_BLOCK_KEYS and not key.startswith("_") and isinstance(value, (dict, list))
+    ]
+
+
+def _alias_target_names(target, out):
+    if isinstance(target, dict):
+        node_type = target.get("node_type")
+        if node_type == "Name":
+            if isinstance(target.get("id"), str):
+                out.add(target["id"])
+        elif node_type in ("Tuple", "List"):
+            for elt in target.get("elts") or []:
+                _alias_target_names(elt, out)
+        elif node_type == "Starred":
+            _alias_target_names(target.get("value"), out)
+
+
+def _alias_scope_names(stmts):
+    """`(bound, declared)`: the names `stmts` bind in their own scope, and the names they declare global or
+    nonlocal. Nested functions and classes are other scopes."""
+    bound, declared = set(), set()
+    stack = list(stmts)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, list):
+            stack.extend(node)
+            continue
+        if not isinstance(node, dict):
+            continue
+        node_type = node.get("node_type")
+        if node_type in ("FunctionDef", "AsyncFunctionDef", "ClassDef"):
+            if isinstance(node.get("name"), str):
+                bound.add(node["name"])
+            continue
+        if node_type == "Lambda":
+            continue
+        if node_type in ("Global", "Nonlocal"):
+            declared.update(n for n in node.get("names") or [] if isinstance(n, str))
+        elif node_type in ("Assign", "AnnAssign", "AugAssign", "For", "NamedExpr"):
+            _alias_target_names(node.get("target"), bound)
+            for target in node.get("targets") or []:
+                _alias_target_names(target, bound)
+        elif node_type == "withitem":
+            _alias_target_names(node.get("optional_vars"), bound)
+        elif node_type == "ExceptHandler" and isinstance(node.get("name"), str):
+            bound.add(node["name"])
+        elif node_type in ("Import", "ImportFrom"):
+            for alias in node.get("names") or []:
+                name = _imported_alias_name(alias) if isinstance(alias, dict) else None
+                if name:
+                    bound.add(name)
+        elif node_type in ("MatchAs", "MatchStar") and isinstance(node.get("name"), str):
+            bound.add(node["name"])
+        elif node_type == "MatchMapping" and isinstance(node.get("rest"), str):
+            bound.add(node["rest"])
+        stack.extend(v for v in node.values() if isinstance(v, (dict, list)))
+    return bound, declared
+
+
+def _alias_captured(stmts):
+    """The names that functions and lambdas nested in `stmts` take from the scope. Such a function can run
+    at any later point, so those names count as read for the rest of the scope."""
+    names = set()
+    for node in _walk_json_nodes(stmts):
+        if not isinstance(node, dict):
+            continue
+        node_type = node.get("node_type")
+        if node_type not in ("FunctionDef", "AsyncFunctionDef", "Lambda"):
+            continue
+        used = {
+            n["id"]
+            for n in _walk_json_nodes(node)
+            if isinstance(n, dict) and n.get("node_type") == "Name" and isinstance(n.get("id"), str)
+        }
+        own, declared = _alias_scope_names([] if node_type == "Lambda" else node.get("body") or [])
+        names |= used - ((own | _function_arg_names(node)) - declared)
+    return names
+
+
+def _alias_unpack(target, value):
+    """The `(target, value)` pairs of `a, b = x, y`, or None when the assignment is not that plain."""
+    kinds = ("Tuple", "List")
+    if not (
+        isinstance(target, dict) and isinstance(value, dict)
+        and target.get("node_type") in kinds and value.get("node_type") in kinds
+    ):
+        return None
+    targets, values = target.get("elts") or [], value.get("elts") or []
+    if len(targets) != len(values) or any(
+        isinstance(e, dict) and e.get("node_type") == "Starred" for e in targets + values
+    ):
+        return None
+    return list(zip(targets, values))
+
+
+class _AliasState:
+    """What holds at one program point: the location each name denotes, the names whose value is out of
+    date, and the loop variables whose in-place changes their loop writes back. A `dead` state is one the
+    code after a `return`, `raise`, `break` or `continue` is never reached in."""
+
+    __slots__ = ("env", "stale", "wb", "dead")
+
+    def __init__(self, env=None, stale=None, wb=None, dead=False):
+        self.env = {} if env is None else env
+        self.stale = {} if stale is None else stale
+        self.wb = {} if wb is None else wb
+        self.dead = dead
+
+    def copy(self, dead=None):
+        return _AliasState(
+            dict(self.env), dict(self.stale), dict(self.wb), self.dead if dead is None else dead
+        )
+
+
+def _alias_merge(states):
+    """The facts that hold after any one of `states`: a name keeps its location only where they all agree,
+    and a name that is out of date on one path stays out of date. A state that cannot reach this point
+    does not count."""
+    live = [s for s in states if not s.dead]
+    if not live:
+        return states[0].copy(dead=True)
+    first = live[0]
+    env = {n: loc for n, loc in first.env.items() if all(s.env.get(n) == loc for s in live[1:])}
+    stale = {}
+    for state in live:
+        for name, info in state.stale.items():
+            stale.setdefault(name, info)
+    wb = {
+        n: w for n, w in first.wb.items()
+        if env.get(n) == w[2] and all(s.wb.get(n) == w for s in live[1:])
+    }
+    return _AliasState(env, stale, wb)
+
+
+class _AliasScope:
+    """One function body, or the module's top-level statements, walked in statement order.
+
+    A location is `(base, path)`: `base` stands for a container and `path` for the keys that lead to an
+    element inside it, so `row = grid[0]` puts `row` at `(base of grid, (0,))`. Names at one location are
+    one Python object. Bases of one class share their elements but not their top level, as `xs` and
+    `xs[:]` do. A write through one name leaves every other name that sees the object out of date, and
+    reading such a name is the error."""
+
+    def __init__(self, heap, class_names, module_names, captured, bound, declared):
+        self.heap = heap
+        self.class_names = class_names
+        self.module_names = module_names
+        self.captured = captured
+        self.bound = bound
+        self.declared = declared
+        self.state = _AliasState()
+        self.flavor = {}    # base -> "list", "dict", "set", "tuple", "obj", "scalar" or None
+        self.esc = {}       # base -> the name through which code outside this scope sees the container
+        self.cls = {}       # base -> its element-sharing class; one entry per base made
+        self.copy_of = {}   # base -> the base it is a shallow copy of
+        self.versions = {}  # name -> how often it was bound, so `grid[i]` and `grid[i - 1]` can be told apart
+        self.jumps = []     # per enclosing loop: the states its `break` and `continue` statements leave in
+        self.free = {}      # name from outside the scope -> its base
+        self.depth = 0      # how deeply loops nest here
+
+    # ---- locations
+
+    def new_base(self, flavor=None, esc=None):
+        base = len(self.cls)
+        self.cls[base] = base
+        self.flavor[base] = flavor
+        if esc is not None:
+            self.esc[base] = esc
+        return base
+
+    def fresh(self, flavor):
+        return (self.new_base(flavor), ())
+
+    def lookup(self, name):
+        """Where `name` points, or None when it is not tracked. A name from outside the scope is a container
+        that code outside also sees, so it starts out as one that escapes."""
+        if not isinstance(name, str):
+            return None
+        loc = self.state.env.get(name)
+        if (
+            loc is None and name not in self.bound and name not in self.module_names
+            and name not in self.declared
+        ):
+            base = self.free.get(name)
+            if base is None:
+                base = self.free[name] = self.new_base(None, name)
+            loc = self.state.env[name] = (base, ())
+        return loc
+
+    def flavor_of(self, node):
+        """The flavor of the container a bare name holds, or None."""
+        if isinstance(node, dict) and node.get("node_type") == "Name":
+            loc = self.lookup(node.get("id"))
+            if loc is not None and not loc[1]:
+                return self.flavor.get(loc[0])
+        return None
+
+    def copy_loc(self, source, flavor):
+        """A new container that shares its elements with `source`, a bare name holding a whole container."""
+        loc = None
+        if isinstance(source, dict) and source.get("node_type") == "Name":
+            loc = self.lookup(source.get("id"))
+        if loc is None or loc[1]:
+            return self.fresh(flavor)
+        held = self.flavor.get(loc[0])
+        if held is not None and (held == "dict") != (flavor == "dict"):
+            # `list(d)` holds the keys of `d`, and `dict(pairs)` builds new values: no elements are shared
+            return self.fresh(flavor)
+        base = self.new_base(flavor)
+        self.cls[base] = self.cls[loc[0]]
+        self.copy_of[base] = loc[0]
+        return (base, ())
+
+    def eval_loc(self, node):
+        """The location of the object an expression yields, or None when it is not tracked."""
+        if not isinstance(node, dict):
+            return None
+        node_type = node.get("node_type")
+        if node_type == "Name":
+            return self.lookup(node.get("id"))
+        if node_type == "Subscript":
+            index = node.get("slice")
+            if isinstance(index, dict) and index.get("node_type") == "Slice":
+                return self.copy_loc(node.get("value"), self.flavor_of(node.get("value")))
+            loc = self.eval_loc(node.get("value"))
+            return None if loc is None else (loc[0], loc[1] + (_alias_key(index, self.versions),))
+        if node_type in ("List", "ListComp"):
+            return self.fresh("list")
+        if node_type in ("Dict", "DictComp"):
+            return self.fresh("dict")
+        if node_type in ("Set", "SetComp"):
+            return self.fresh("set")
+        if node_type == "Call":
+            return self.call_loc(node)
+        return None
+
+    def call_loc(self, node):
+        func = node.get("func")
+        args = node.get("args") or []
+        if node.get("_class_ctor") is not None:
+            return self.fresh("obj")
+        if not isinstance(func, dict):
+            return None
+        if func.get("node_type") == "Name":
+            name = func.get("id")
+            flavor = _ALIAS_COPY_CALLS.get(name)
+            if flavor and name not in self.bound and name not in self.module_names:
+                return self.copy_loc(args[0], flavor) if len(args) == 1 else self.fresh(flavor)
+        elif func.get("node_type") == "Attribute" and func.get("attr") == "copy" and not args:
+            flavor = self.flavor_of(func.get("value"))
+            if flavor in ("list", "dict", "set"):
+                return self.copy_loc(func.get("value"), flavor)
+        return None
+
+    # ---- bindings
+
+    def bind(self, name, loc):
+        """`name` now denotes `loc`, or nothing tracked when `loc` is None."""
+        if not isinstance(name, str):
+            return
+        self.versions[name] = self.versions.get(name, 0) + 1
+        if name in self.declared:
+            return
+        self.state.stale.pop(name, None)
+        self.state.wb.pop(name, None)
+        if loc is None:
+            self.state.env.pop(name, None)
+        else:
+            self.state.env[name] = loc
+
+    def unbind_targets(self, target):
+        names = set()
+        _alias_target_names(target, names)
+        for name in names:
+            self.bind(name, None)
+
+    def bind_params(self, fn):
+        args = fn.get("args") or {}
+        for key in ("posonlyargs", "args", "kwonlyargs"):
+            for arg in args.get(key) or []:
+                self.bind_param(arg, True)
+        for key in ("vararg", "kwarg"):
+            self.bind_param(args.get(key), False)
+
+    def bind_param(self, arg, escapes):
+        """A parameter is a container the caller also sees, unless it collects the extra arguments."""
+        if not isinstance(arg, dict) or not isinstance(arg.get("arg"), str):
+            return
+        name = arg["arg"]
+        flavor = _alias_annotation_flavor(arg.get("annotation"), self.class_names) if escapes else None
+        if flavor is None and name == "self":
+            flavor = "obj"
+        self.state.env[name] = (self.new_base(flavor, name if escapes else None), ())
+
+    # ---- writes and reads
+
+    def writeback_name(self, name):
+        """The container a `for` loop writes the in-place changes of loop variable `name` back into."""
+        wb = self.state.wb.get(name)
+        env = self.state.env
+        if wb is not None and env.get(name) == wb[2] and env.get(wb[0]) == wb[1]:
+            return wb[0]
+        return None
+
+    def base_name(self, base, fallback):
+        names = sorted(n for n, loc in self.state.env.items() if loc == (base, ()))
+        return names[0] if names else fallback
+
+    def derives(self, base, source):
+        """Whether `base` is a shallow copy of `source`, or of a copy of it."""
+        seen = set()
+        while base in self.copy_of and base not in seen:
+            seen.add(base)
+            base = self.copy_of[base]
+            if base == source:
+                return True
+        return False
+
+    def write(self, root, keys, what, line):
+        """An in-place write to the object reached from `root` by `keys`. Every other name that sees that
+        object, or one inside it, now holds an out-of-date copy."""
+        if self.heap:
+            return
+        loc = self.lookup(root)
+        if loc is None:
+            return
+        base, path = loc
+        target = path + tuple(keys)
+        exempt = self.writeback_name(root)
+        for name in sorted(self.state.env):
+            if name == root or name == exempt:
+                continue
+            other, other_path = self.state.env[name]
+            if other == base:
+                kind = "alias"
+            elif target and self.cls[other] == self.cls[base]:
+                kind = "copy"
+            else:
+                continue
+            if not _alias_prefix(other_path, target):
+                continue
+            if kind == "copy":
+                left, right = self.base_name(base, root), name
+            elif len(other_path) <= len(path):
+                left, right = root, name + _alias_path_text(path[len(other_path):])
+            else:
+                left, right = root + _alias_path_text(other_path[len(path):]), name
+            info = {
+                "kind": kind, "line": line, "what": what, "left": left, "right": right,
+                "left_copies_right": self.derives(base, other),
+                "right_copies_left": self.derives(other, base),
+            }
+            if name in self.captured or self.esc.get(other) == name:
+                raise _AliasError(self.message(info, None))
+            self.state.stale.setdefault(name, info)
+
+    @staticmethod
+    def message(info, read_line):
+        head = _alias_head(info["line"])
+        seen = f" (read at line {read_line})" if read_line else ""
+        left, right, what = info["left"], info["right"], info["what"]
+        if info["kind"] == "copy":
+            if info["left_copies_right"]:
+                relation = f"'{left}' is a shallow copy of '{right}'"
+            elif info["right_copies_left"]:
+                relation = f"'{right}' is a shallow copy of '{left}'"
+            else:
+                relation = f"'{left}' and '{right}' are shallow copies of the same container"
+            return (
+                f"{head}{relation}: in Python they share their elements, and '{what}' mutates a shared "
+                "element. The default translation copies the elements too, so the write would not be seen "
+                f"through the other container{seen}. Translate with --heap, or write the changed element "
+                "back into both containers."
+            )
+        return (
+            f"{head}'{left}' and '{right}' would name the same object in Python, and '{what}' mutates it "
+            "in place. The default translation copies on assignment, so the write would not be seen "
+            f"through the other name{seen}. Translate with --heap for reference semantics, or write "
+            "through a single name."
+        )
+
+    def check_reads(self, stmt, line):
+        stale = self.state.stale
+        if not stale:
+            return
+        for name in sorted(_alias_header_reads(stmt)):
+            if name in stale:
+                raise _AliasError(self.message(stale[name], line))
+
+    def check_distinct_params(self, callee, args, positions, line):
+        """Two mutated parameters given one name are one object in Python; the translation hands each back
+        separately."""
+        seen = set()
+        for pos in positions:
+            arg = args[pos]
+            if isinstance(arg, dict) and arg.get("node_type") == "Name":
+                name = arg.get("id")
+                if name in seen:
+                    raise _AliasError(
+                        f"{_alias_head(line)}'{callee}' mutates more than one of its parameters, and "
+                        f"'{name}' is passed for two of them: in Python both would name the same object, "
+                        "and the default translation hands each mutated parameter back separately. Pass "
+                        "distinct objects, or translate with --heap."
+                    )
+                seen.add(name)
+
+    def call_event(self, node, line):
+        func = node.get("func")
+        if not isinstance(func, dict):
+            return
+        line = node.get("_line") or line
+        args = node.get("args") or []
+        if func.get("node_type") == "Attribute":
+            attr = func.get("attr")
+            if node.get("_receiver_class") is not None:
+                mutates = bool(node.get("_is_mutator") or node.get("_is_value_mutator"))
+            else:
+                mutates = attr in _MUTATING_METHODS
+            chain = _alias_chain(func.get("value"), self.versions) if mutates else None
+            if chain:
+                self.write(chain[0], chain[1], f"{_alias_text(func.get('value'))}.{attr}(...)", line)
+        elif func.get("node_type") == "Name":
+            callee = func.get("id")
+            positions = [
+                p for p in node.get("_threaded_positions") or [] if isinstance(p, int) and p < len(args)
+            ]
+            if callee in _MUTATING_FREE_FNS and args and 0 not in positions:
+                positions.append(0)
+            if not self.heap:
+                self.check_distinct_params(callee, args, positions, line)
+            for pos in positions:
+                chain = _alias_chain(args[pos], self.versions)
+                if chain:
+                    self.write(chain[0], chain[1], f"{callee}(...)", line)
+
+    def scan(self, node, line, comp=False, shadow=frozenset()):
+        """Visit the expressions in `node` in evaluation order. Calls inside a comprehension or a lambda
+        run in another scope, so they write nothing here."""
+        if isinstance(node, list):
+            for item in node:
+                self.scan(item, line, comp, shadow)
+            return
+        if not isinstance(node, dict):
+            return
+        node_type = node.get("node_type")
+        if node_type in ("Lambda", "FunctionDef", "AsyncFunctionDef", "ClassDef"):
+            return
+        if node_type in _ALIAS_COMPS:
+            inner = set(shadow)
+            for gen in node.get("generators") or []:
+                if isinstance(gen, dict):
+                    _alias_target_names(gen.get("target"), inner)
+            for value in node.values():
+                self.scan(value, line, True, frozenset(inner))
+            return
+        for value in node.values():
+            self.scan(value, line, comp, shadow)
+        if node_type == "Call" and not comp:
+            self.call_event(node, line)
+        elif node_type == "NamedExpr" and not comp:
+            self.unbind_targets(node.get("target"))
+
+    # ---- statements
+
+    def run(self, stmts):
+        self.block(stmts)
+
+    def block(self, stmts):
+        for stmt in stmts or []:
+            if isinstance(stmt, dict) and not self.state.dead:
+                self.stmt(stmt)
+
+    def stmt(self, s):
+        node_type = s.get("node_type")
+        line = s.get("_line")
+        if node_type in ("FunctionDef", "AsyncFunctionDef", "ClassDef"):
+            self.bind(s.get("name"), None)
+            return
+        if node_type in ("Import", "ImportFrom"):
+            for alias in s.get("names") or []:
+                self.bind(_imported_alias_name(alias) if isinstance(alias, dict) else None, None)
+            return
+        if node_type == "For":
+            self.loop(s, line, self.for_head)
+            return
+        if node_type == "While":
+            self.loop(s, line, self.while_head)
+            return
+        self.repair(s)
+        self.check_reads(s, line)
+        self.scan(_alias_exprs(s), line)
+        if node_type == "Assign":
+            self.do_assign(s, line)
+        elif node_type == "AugAssign":
+            self.do_aug(s, line)
+        elif node_type == "Delete":
+            self.do_delete(s, line)
+        elif node_type == "If":
+            self.do_if(s)
+        elif node_type == "Try":
+            self.do_try(s)
+        elif node_type == "With":
+            for item in s.get("items") or []:
+                if isinstance(item, dict):
+                    self.unbind_targets(item.get("optional_vars"))
+            self.block(s.get("body"))
+        elif node_type == "Match":
+            for name in _alias_scope_names([s])[0]:
+                self.bind(name, None)
+        elif node_type in ("Return", "Raise"):
+            self.state.dead = True
+        elif node_type in ("Break", "Continue") and self.jumps:
+            breaks, continues = self.jumps[-1]
+            (breaks if node_type == "Break" else continues).append(self.state.copy())
+            self.state.dead = True
+
+    def repair(self, s):
+        """`n[k] = v`, where `v` is an element taken from `n`, puts the changed element back: `n` is up to
+        date again. That runs before the statement's reads are checked, since it reads `n` too."""
+        target, value = s.get("target"), s.get("value")
+        if s.get("node_type") != "Assign" or s.get("targets"):
+            return
+        if not (isinstance(target, dict) and target.get("node_type") == "Subscript"):
+            return
+        owner = target.get("value")
+        if not (
+            isinstance(owner, dict) and owner.get("node_type") == "Name"
+            and isinstance(value, dict) and value.get("node_type") == "Name"
+        ):
+            return
+        env = self.state.env
+        into, held = env.get(owner.get("id")), env.get(value.get("id"))
+        if (
+            into is not None and held is not None and into[0] == held[0]
+            and len(held[1]) > len(into[1]) and _alias_prefix(into[1], held[1])
+        ):
+            self.state.stale.pop(owner["id"], None)
+
+    def do_assign(self, s, line):
+        value = s.get("value")
+        targets = s.get("targets") or [s.get("target")]
+        pairs = _alias_unpack(targets[0], value) if len(targets) == 1 else None
+        if pairs is not None:
+            # `a, b = b, a` binds each name to the location of its own value
+            locs = [self.eval_loc(v) for _, v in pairs]
+            for (target, v), loc in zip(pairs, locs):
+                self.assign_target(target, loc, v, line)
+            return
+        loc = self.eval_loc(value)
+        for target in targets:
+            self.assign_target(target, loc, value, line)
+
+    def assign_target(self, target, loc, value, line):
+        if not isinstance(target, dict):
+            return
+        node_type = target.get("node_type")
+        if node_type == "Name":
+            self.bind(target.get("id"), loc)
+        elif node_type in ("Subscript", "Attribute"):
+            chain = _alias_chain(target, self.versions)
+            if chain is None:
+                return
+            root, keys = chain
+            self.write(root, keys[:-1], f"{_alias_text(target)} = ...", line)
+            held = self.state.env.get(root)
+            if held is not None and not held[1] and len(keys) == 1 and node_type == "Subscript":
+                if _alias_is_new(value):
+                    # a slot of its own: this container stops sharing its elements with its copies
+                    self.cls[held[0]] = -held[0] - 1
+        else:
+            self.unbind_targets(target)
+
+    def do_aug(self, s, line):
+        target, value = s.get("target"), s.get("value")
+        if not isinstance(target, dict):
+            return
+        adds_list = (
+            s.get("op") == "add" and isinstance(value, dict)
+            and value.get("node_type") in ("List", "ListComp")
+        )
+        if target.get("node_type") == "Name":
+            name = target.get("id")
+            held = self.state.env.get(name)
+            flavor = self.flavor.get(held[0]) if held is not None and not held[1] else None
+            if flavor in ("list", "set", "dict") or adds_list:
+                # `xs += ys` extends `xs` in place
+                self.write(name, (), f"{name} += ...", line)
+            else:
+                self.bind(name, None)
+        else:
+            chain = _alias_chain(target, self.versions)
+            if chain is not None:
+                # `row[k] += [x]` extends the element in place; `row[k] += 1` only replaces the slot
+                keys = chain[1] if adds_list else chain[1][:-1]
+                self.write(chain[0], keys, f"{_alias_text(target)} += ...", line)
+
+    def do_delete(self, s, line):
+        for target in s.get("targets") or []:
+            if not isinstance(target, dict):
+                continue
+            if target.get("node_type") == "Name":
+                self.bind(target.get("id"), None)
+            else:
+                chain = _alias_chain(target, self.versions)
+                if chain is not None:
+                    self.write(chain[0], chain[1][:-1], f"del {_alias_text(target)}", line)
+
+    def do_if(self, s):
+        entry = self.state
+        self.state = entry.copy()
+        self.block(s.get("body"))
+        taken = self.state
+        self.state = entry.copy()
+        self.block(s.get("orelse"))
+        self.state = _alias_merge([taken, self.state])
+
+    def do_try(self, s):
+        entry = self.state.copy()
+        self.block(s.get("body"))
+        after_body = self.state
+        # a handler can start before the body or after any statement in it
+        inside = _alias_merge([entry, after_body.copy(dead=False)])
+        arms = []
+        for handler in s.get("handlers") or []:
+            if not isinstance(handler, dict):
+                continue
+            self.state = inside.copy()
+            self.bind(handler.get("name"), None)
+            self.block(handler.get("body"))
+            arms.append(self.state)
+        self.state = after_body.copy()
+        self.block(s.get("orelse"))
+        arms.append(self.state)
+        self.state = _alias_merge(arms)
+        if s.get("finalbody"):
+            # `finally` also runs on the way out of arms that return or raise
+            falls_through = not self.state.dead
+            self.state = _alias_merge([arm.copy(dead=False) for arm in arms])
+            self.block(s.get("finalbody"))
+            if not falls_through:
+                self.state.dead = True
+
+    def loop(self, s, line, head):
+        """Walk a loop body twice, so a name made out of date late in one pass is caught early in the next.
+        In a loop nested more than three deep the names the body binds are forgotten and the body is
+        walked once, to keep the walk short."""
+        entry = self.state.copy()
+        breaks, continues = [], []
+        self.jumps.append((breaks, continues))
+        self.depth += 1
+        if self.depth > 3:
+            for name in _alias_scope_names(s.get("body") or [])[0]:
+                self.state.env.pop(name, None)
+                self.state.wb.pop(name, None)
+        head(s, line, True)
+        self.block(s.get("body"))
+        # the loop is left from its head: before the first pass and after each pass
+        after = [entry, _alias_merge([self.state] + continues)]
+        if self.depth <= 3 and not after[1].dead:
+            self.state = after[1].copy()
+            head(s, line, False)
+            self.block(s.get("body"))
+            after.append(_alias_merge([self.state] + continues))
+        self.depth -= 1
+        self.jumps.pop()
+        self.state = _alias_merge(after)
+        self.block(s.get("orelse"))
+        self.state = _alias_merge([self.state] + breaks)
+
+    def gives_keys(self, s, base):
+        """Whether the `for` statement `s` iterates a dict: one known to be, or one whose body indexes the
+        iterated name with the loop variable, as `for k in d: d[k].append(1)` does."""
+        flavor = self.flavor.get(base)
+        if flavor is not None:
+            return flavor == "dict"
+        target, iterable = s.get("target"), s.get("iter")
+        if not all(isinstance(n, dict) and n.get("node_type") == "Name" for n in (target, iterable)):
+            return False
+        return any(
+            isinstance(n, dict) and n.get("node_type") == "Subscript"
+            and _alias_is_name(n.get("value"), iterable.get("id"))
+            and _alias_is_name(n.get("slice"), target.get("id"))
+            for n in _walk_json_nodes(s.get("body"))
+        )
+
+    def for_head(self, s, line, first):
+        if first:
+            self.check_reads(s, line)
+            self.scan(_alias_exprs(s), line)
+        target, iterable = s.get("target"), s.get("iter")
+        loc = self.eval_loc(iterable)
+        if loc is not None and not loc[1] and self.gives_keys(s, loc[0]):
+            loc = None  # iterating a dict gives its keys, which are not values stored in it
+        if loc is not None and isinstance(target, dict) and target.get("node_type") == "Name":
+            name = target.get("id")
+            elem = (loc[0], loc[1] + (_ALIAS_ELEM_KEY,))
+            self.bind(name, elem)
+            if (
+                isinstance(iterable, dict) and iterable.get("node_type") == "Name"
+                and name not in self.declared
+            ):
+                # the loop writes an in-place change of its variable back into the list it iterates
+                self.state.wb[name] = (iterable.get("id"), loc, elem)
+        else:
+            self.unbind_targets(target)
+
+    def while_head(self, s, line, first):
+        self.check_reads(s, line)
+        self.scan(_alias_exprs(s), line)
+
+
+def check_value_semantics_aliasing(module_json, heap=False):
+    """The error for the first aliasing shape that the value-semantics translation would get wrong, or None.
+
+    Every name holds its own copy there, so an in-place write through one name to an object that another
+    name also holds (`b = a; b.append(1)`, `run = d["runs"][0]; run["x"] = 1`), or to an element that a
+    shallow copy shares with its original (`work = xs[:]; work[0].append(1)`), is invisible through the
+    other name. Reading the other name afterward is what fails. Two parameters of one call that are the
+    same name fail the same way. Under `heap` the references are real and none of this applies."""
+    if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
+        return None
+    body = module_json.get("body") or []
+    class_names = _collect_module_class_names(module_json)
+    module_names = set(class_names)
+    for stmt in body:
+        if not isinstance(stmt, dict):
+            continue
+        if stmt.get("node_type") in ("FunctionDef", "AsyncFunctionDef") and isinstance(stmt.get("name"), str):
+            module_names.add(stmt["name"])
+        elif stmt.get("node_type") in ("Import", "ImportFrom"):
+            for alias in stmt.get("names") or []:
+                name = _imported_alias_name(alias) if isinstance(alias, dict) else None
+                if name:
+                    module_names.add(name)
+    library_fns = {
+        id(fn)
+        for cls in body
+        if isinstance(cls, dict) and cls.get("_library")
+        for fn in _iter_function_defs(cls)
+    }
+    try:
+        bound, declared = _alias_scope_names(body)
+        _AliasScope(heap, class_names, module_names, _alias_captured(body), bound, declared).run(body)
+        for fn in _iter_function_defs(module_json):
+            if fn.get("_foreign") or id(fn) in library_fns:
+                continue
+            fn_body = fn.get("body") or []
+            bound, declared = _alias_scope_names(fn_body)
+            scope = _AliasScope(
+                heap, class_names, module_names, _alias_captured(fn_body),
+                bound | _function_arg_names(fn), declared,
+            )
+            scope.bind_params(fn)
+            scope.run(fn_body)
+    except _AliasError as err:
+        return str(err)
+    return None
+
+
 def _lean_ident(name):
     """A safe Lean identifier from a Python name, or None if unusable."""
     return name if isinstance(name, str) and name.isidentifier() else None
@@ -2662,6 +3638,9 @@ def translate_to_lean(source_code, target="term", filepath = None, imports_add =
         ast_json = client.infer_types(ast_json)
         # Inference stamps operators that dispatch to a raising dunder; propagate those effects.
         annotate_class_exception_effects(ast_json)
+        aliasing_error = check_value_semantics_aliasing(ast_json, heap=heap)
+        if aliasing_error:
+            return {"result": False, "error": aliasing_error}
         if heap:
             # Heap-effect propagation runs AFTER class dispatch (keys off `_class_ctor`/`_receiver_class`)
             # AND after inference, so a param inferred (`_ty`) — not just annotated — to be a container/
