@@ -480,11 +480,13 @@ partial def jsonMutatesName (json : Json) (name : String) : Bool :=
             | .ok "For" =>
                 (json.getObjVal? "target").toOption.any (fun t => assignTargetMutatesName t name)
                 -- `for x in name: <mutate x in place>` writes each element back into `name`, so it
-                -- mutates `name` and the container must be a `let mut` — see `forElemWriteback?`.
+                -- mutates `name` and the container must be a `let mut` — see `forElemWriteback?`;
+                -- likewise `for v in name.values():` — see `forDictWriteback?`.
                 || (match (json.getObjVal? "iter").toOption, (json.getObjVal? "target").toOption,
                          (json.getObjValAs? (Array Json) "body").toOption with
                     | some it, some tgt, some body =>
                         forElemWriteback? it tgt body == some name
+                          || forDictWriteback? it tgt body == some name
                     | _, _, _ => false)
             | .ok "Assign" | .ok "AugAssign" | .ok "AnnAssign" =>
                 (json.getObjVal? "target").toOption.any (fun t => assignTargetMutatesName t name)

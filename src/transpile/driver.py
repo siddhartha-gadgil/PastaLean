@@ -2377,27 +2377,53 @@ def _body_has_loop_exit(nodes):
     return any(node.get("node_type") in ("Break", "Continue") for node in nodes)
 
 
+def _loop_write_back_shape(loop):
+    """`(element, container, dict_view)` for a `for` loop of a shape the code generator writes
+    elements back from, else `None`: `for e in xs:` (`forElemWriteback?`), `for v in d.values():` and
+    `for k, v in d.items():` (`forDictWriteback?`, which names the value variable `v`). Twins of those
+    predicates' shape checks, in `PyGens/UseCases/ControlFlow.lean`."""
+    target, iterable = loop.get("target"), loop.get("iter")
+    if _node_type(iterable) == "Name":
+        if _node_type(target) == "Name":
+            return target.get("id"), iterable.get("id"), False
+        return None
+    if _node_type(iterable) != "Call" or iterable.get("args"):
+        return None
+    func = iterable.get("func")
+    if _node_type(func) != "Attribute" or _node_type(func.get("value")) != "Name":
+        return None
+    container = func["value"].get("id")
+    if func.get("attr") == "values" and _node_type(target) == "Name":
+        return target.get("id"), container, True
+    if func.get("attr") == "items" and _node_type(target) == "Tuple":
+        elts = target.get("elts") or []
+        if len(elts) == 2 and all(_node_type(elt) == "Name" for elt in elts):
+            return elts[1].get("id"), container, True
+    return None
+
+
 def _loop_write_back_roots(loop, thread_table):
     """Containers a `for` loop writes its mutated elements back into. Value semantics hands the loop
     body a copy of each element, so `for e in xs: stamp(e, 7)` stores the changed `e` back into `xs`
     (`forElemWriteback?` in `ControlFlow.lean`) — which makes the loop a mutation of `xs`, and of the
-    caller's list when `xs` is a parameter. Same shape and guards as that predicate: the target and the
-    iterable are plain names, the body mutates the target in place without rebinding it, has no
-    `break`/`continue`, and does not grow the iterable."""
-    target, iterable = loop.get("target"), loop.get("iter")
-    if _node_type(target) != "Name" or _node_type(iterable) != "Name":
+    caller's list when `xs` is a parameter. Same shapes and guards as the generator's predicates: the
+    body mutates the element in place without rebinding it and has no `break`/`continue`; a list loop
+    does not grow the list it walks, and a dict loop does not change the dict itself."""
+    shape = _loop_write_back_shape(loop)
+    if shape is None:
         return set()
-    element, container = target.get("id"), iterable.get("id")
+    element, container, dict_view = shape
     body = [
         node
         for stmt in loop.get("body", [])
         for node in _walk_json_nodes(stmt, skip_nested_function_bodies=True)
     ]
+    mutated = _nodes_in_place_mutations(body, thread_table)
     if (
-        element not in _nodes_in_place_mutations(body, thread_table)
+        element not in mutated
         or _body_rebinds_name(body, element)
         or _body_has_loop_exit(body)
-        or _body_grows_name(body, container)
+        or (container in mutated if dict_view else _body_grows_name(body, container))
     ):
         return set()
     return {container}
