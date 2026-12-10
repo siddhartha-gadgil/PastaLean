@@ -1,0 +1,23 @@
+0 hello world|HELLO WORLD|hello world|Hello World|Hello world|hELLO wORLD
+1 abc123|ABC123|abc123|Abc123|Abc123|ABC123
+2 mixed case|MIXED CASE|mixed case|Mixed Case|Mixed case|mixed CASE
+3 it's|IT'S|it's|It'S|It's|IT'S
+4 a-1_b|A-1_B|a-1_b|A-1_B|A-1_b|a-1_B
+5 |||||
+0 True True False False False
+1 True True False False False
+2 False True True True True
+3 False True False False False
+4 False False False False False
+5 False False False False False
+6 False False False False False
+7 False False False False False
+8 False True True True True
+0 True False
+1 False True
+2 False False
+3 True False
+4 False False
+5 False False
+6 True False
+7 False True
