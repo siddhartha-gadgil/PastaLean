@@ -668,8 +668,8 @@ def buildBullets (li : LoopInv) : PygenM (Array (TSyntax `term)) := do
 the value when `threadedHasValue` is false) and the postcondition reads the parts of that tuple. -/
 def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable : Bool)
     (argInfos : Array (TSyntax `ident × Option (TSyntax `term)))
-    (info : MonadicContract) (threaded : Array String := #[]) (threadedHasValue : Bool := true) :
-    PygenM (TSyntax `command) := withFreshVariables do
+    (info : MonadicContract) (threaded : Array String := #[]) (threadedHasValue : Bool := true)
+    (tryMvcgen : Bool := false) : PygenM (TSyntax `command) := withFreshVariables do
   let paramIdents : Array (TSyntax `ident) := argInfos.map (·.1)
   for p in paramIdents do addVar p.getId
   let preProps ← info.requires.mapM (fun r => withPropCondition true (getCode r `term))
@@ -689,8 +689,9 @@ def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable
   -- loop that carries no `Invariant(...)` (so no bullet) — "Lacking definitions for the following
   -- invariants". `try` rolls that back to the raw goal, which the trailing `taste? ; all_goals sorry`
   -- degrades to a compiling `sorry`. Transparent when `mvcgen` succeeds.
+  -- `tryMvcgen`: the function awaits a callee that has no `@[spec]`, so `mvcgen` may find nothing to apply.
   let mv ← if bullets.isEmpty then
-      `(tactic| mvcgen [$lemmas,*])
+      if tryMvcgen then `(tactic| try mvcgen [$lemmas,*]) else `(tactic| mvcgen [$lemmas,*])
     else
       `(tactic| try mvcgen [$lemmas,*] invariants $[· $bullets:term]*)
 

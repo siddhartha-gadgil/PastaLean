@@ -1340,6 +1340,9 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
             -- metavariables in `Spec.throw_Except` for an *uncaught* `throw`; `PyExcept` drags in `IO`
             -- (no mvcgen specs). `ExceptT … Id` avoids all three. A pure body stays `Id _`.
             let usesExc := bodyNeedsExceptionMonad info.cleanBody
+            -- A body that awaits a raising function runs in `PyProofM`, the monad the generic emitter gives
+            -- every raising function, so the await has the callee's monad.
+            let usesProofExc := usesExc && bodyCallsExceptEffect info.cleanBody
             -- A `float`-annotated body whose `return` is a mixed `int`/true-division ternary needs the
             -- `retFloat` context so the `IfExp`'s `int` branch coerces to `ℚ` (see `Assign.lean`).
             let annFloatM := match returnAnnotation? json with
@@ -1359,7 +1362,8 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
               -- A nullable return (`return None` / `return v`) pins the codomain to `Id (Option τ)` so
               -- the `none`/`some v` branches share a type Lean can't infer from a bare `Id _`.
               let optRet? ← optionalReturnAscription? json
-              let monadTy ← if usesExc then `(ExceptT PastaLean.PyException Id _)
+              let monadTy ← if usesProofExc then `(PastaLean.ProofMode.PyProofM _)
+                else if usesExc then `(ExceptT PastaLean.PyException Id _)
                 else if boxReturnM then `(Id PastaLean.PyAny)
                 else match optRet? with | some t => `(Id $t) | none => `(Id _)
               let mut v ← `(($doStx : $monadTy))
@@ -1382,7 +1386,7 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
             let finalDef ← applyPrivacy name defCmd
             let thmCmd ← buildMonadicSpec (mkIdent (name ++ "_spec").toName)
               (mkIdent (name ++ "_correct").toName) nameIdent (!pythonNameIsPrivate name) argInfos info
-              (threaded := threadedRet) (threadedHasValue := threadedHasValue)
+              (threaded := threadedRet) (threadedHasValue := threadedHasValue) (tryMvcgen := usesProofExc)
             -- `thmCmd` is a null node of one-or-two commands (spec + optional readable corollary);
             -- splice its children flat so each elaborates as a command.
             return ⟨mkNullNode (#[finalDef.raw] ++ thmCmd.raw.getArgs)⟩

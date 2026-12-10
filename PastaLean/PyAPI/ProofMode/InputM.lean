@@ -58,6 +58,11 @@ This allows writing `InputM.input` instead of `PyProofM.liftInputM InputM.input`
 instance : MonadLift InputM PyProofM where
   monadLift := PyProofM.liftInputM
 
+/-- A pure exception action (`ExceptT PyException Id`) awaited inside `PyProofM` runs without touching the
+state. Low priority: every other lift path keeps its place. -/
+instance (priority := low) : MonadLift (ExceptT PastaLean.PyException Id) PyProofM where
+  monadLift x := ExceptT.mk (pure (Id.run (ExceptT.run x)))
+
 namespace InputM
 
 /-- Low-level input operation: consume one string from the stream.
