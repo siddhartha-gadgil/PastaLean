@@ -129,6 +129,36 @@ private def boxedList : PyAny := PyAny.list [PyAny.int 1, PyAny.int 2]
 #guard pyRat "oops" == (0 : Rat)
 #guard pyInt "oops" == 0
 
+/-! ### `int(x)` of a boxed value -/
+
+#guard okOf (pyIntE (PyAny.str "12") : Except PyException Int) == some 12
+#guard okOf (pyIntE (PyAny.str " 7 ") : Except PyException Int) == some 7
+#guard okOf (pyIntE (PyAny.str "1_0") : Except PyException Int) == some 10
+#guard okOf (pyIntE (PyAny.str "+5") : Except PyException Int) == some 5
+#guard okOf (pyIntE (PyAny.int 7) : Except PyException Int) == some 7
+#guard okOf (pyIntE (PyAny.bool true) : Except PyException Int) == some 1
+#guard okOf (pyIntE (PyAny.float (37 / 10)) : Except PyException Int) == some 3
+#guard okOf (pyIntE (PyAny.float (-37 / 10)) : Except PyException Int) == some (-3)
+#guard kindOf (pyIntE (PyAny.str "x") : Except PyException Int) == some "ValueError"
+#guard kindOf (pyIntE (PyAny.str "") : Except PyException Int) == some "ValueError"
+#guard kindOf (pyIntE (PyAny.str "1.5") : Except PyException Int) == some "ValueError"
+#guard msgOf (pyIntE (PyAny.str "x") : Except PyException Int) ==
+  some "invalid literal for int() with base 10: 'x'"
+#guard kindOf (pyIntE (PyAny.list [PyAny.int 1]) : Except PyException Int) == some "TypeError"
+#guard kindOf (pyIntE (PyAny.dict [(PyAny.str "a", PyAny.int 1)]) : Except PyException Int) ==
+  some "TypeError"
+#guard kindOf (pyIntE PyAny.none : Except PyException Int) == some "TypeError"
+#guard msgOf (pyIntE PyAny.none : Except PyException Int) ==
+  some "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"
+#guard msgOf (pyIntE (PyAny.list []) : Except PyException Int) ==
+  some "int() argument must be a string, a bytes-like object or a real number, not 'list'"
+
+-- The total `int(x)` of a boxed string reads the text as `int()` of a `str` does; `None`, a list or
+-- a dict is a `pyPanic` default.
+#guard ["12", " 7 ", "1_0", "+5", "-3", "x", "", "1.5"].all fun t => pyInt (PyAny.str t) == pyInt t
+#guard pyInt PyAny.none == 0
+#guard pyInt (PyAny.list [PyAny.int 1]) == 0
+
 /-! ### `//`, `%` and `/` by zero -/
 
 #guard okOf (pyFloorDivE (7 : Int) (2 : Int) : Except PyException Int) == some 3

@@ -1,0 +1,3 @@
+int() argument must be a string, a bytes-like object or a real number, not 'NoneType'
+invalid literal for int() with base 10: 'x'
+ok 12
