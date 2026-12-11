@@ -578,15 +578,32 @@ instance : PyNonFinite PyAny where nonFinite s := .float (PyNonFinite.nonFinite 
 These let an un-inferred (`PyAny`) parameter be `int()`-cast, membership-tested, `count`-ed, sliced,
 sorted, and summed, reusing the concrete `List`/`String` runtime and reboxing results. -/
 
+/-- The `TypeError` text of `int(x)` for a boxed value that is neither a number nor a string. -/
+def PyAny.intCastTypeError (v : PyAny) : String :=
+  s!"int() argument must be a string, a bytes-like object or a real number, not '{v.typeName}'"
+
 /-- `int(x)` on a boxed value: numeric tags read directly (float truncates toward zero, matching
-Python `int()`); a numeric string parses; everything else is `0`. -/
+Python `int()`); a string reads as `int()` of a `str` does; `None`, a list or a dict is a `pyPanic`
+(`TypeError`, logically `0`). -/
 instance : PyIntCast PyAny where
   pyInt
     | .int n => n
     | .bool b => if b then 1 else 0
     | .float q => q.num.tdiv (q.den : Int)
-    | .str s => (s.trimAscii.toInt?).getD 0
-    | _ => 0
+    | .str s => PyIntCast.pyInt s
+    | v => PastaLean.pyPanic s!"TypeError: {v.intCastTypeError}"
+
+/-- The raising `int(x)` on a boxed value: what the total form reads, with `ValueError` for text that
+is not an integer literal and `TypeError` for `None`, a list or a dict. -/
+def PyAny.intCastE : PyAny → Except PyException Int
+  | .int n => .ok n
+  | .bool b => .ok (if b then 1 else 0)
+  | .float q => .ok (q.num.tdiv (q.den : Int))
+  | .str s => PyIntCastE.pyIntE s
+  | v => .error (PyException.Raise "TypeError" v.intCastTypeError)
+
+instance : PyIntCastE PyAny where
+  pyIntE := PyAny.intCastE
 
 /-- `needle in x` on a boxed container: list membership (element equality) or substring test.
 `β` is an `outParam`, so a concrete needle (e.g. `ℤ`) coerces to `PyAny` via `CoeTail`; only this
