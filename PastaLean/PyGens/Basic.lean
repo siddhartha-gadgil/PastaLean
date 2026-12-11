@@ -197,17 +197,12 @@ def builtinMappedName? (name : String) : PygenM (Option Lean.Name) := do
   else
     return pythonBuiltinMap? name <|> registered
 
-/-- The error text for a use of a builtin's name that comes before the scope's own assignment to that
-name. Python makes the name local to the whole scope, so that use raises `UnboundLocalError` and never
-reaches the builtin. -/
+/-- Message for a builtin's name read before the scope assigns it (Python: `UnboundLocalError`). -/
 def referencedBeforeAssignmentMsg (nm : String) : String :=
   s!"'{nm}' is assigned later in this scope, so this use is the local variable referenced before assignment, not the builtin"
 
-/-- The callee's name when the user's own binding must receive a call, so no builtin lowering may claim
-it: `(name, true)` for a parameter or a local bound so far, `(name, false)` for a user function or class
-name. `none` for a callee that is not a plain name, a class constructor (a registered class, a stamped
-`_class_ctor`, or `cls` in a class body), the function being memoized, or a name the user did not bind.
-A builtin's name that the scope assigns later, and that is not bound yet here, is an error. -/
+/-- Classify a callee: `(name, true)` for a parameter or local, `(name, false)` for a user function
+or class, `none` otherwise. Throws on a builtin's name that the scope assigns later. -/
 def userBoundCallee? (callJson funcJson : Json) : PygenM (Option (String × Bool)) := do
   unless funcJson.getObjValAs? String "node_type" == .ok "Name" do return none
   let .ok nm := funcJson.getObjValAs? String "id" | return none
@@ -283,16 +278,15 @@ def nameSyntax : (kind : SyntaxNodeKind) → Json →
         -- The scope assigns this builtin's name later and it is not bound yet here: Python raises.
         if !isLocal && json.getObjValAs? Bool "_user_bound" == .ok true then
           throwError s!"{referencedBeforeAssignmentMsg id0}"
-        let suffixed := if isLocal then id else (← suffixIfUserName id)
+        let userSuffixed ← suffixIfUserName id
+        let suffixed := if isLocal then id else userSuffixed
         -- User definitions live in a dedicated `namespace PastaLean.User.<path>` (opened by the module
         -- wrapper), so a bare reference resolves to the user's own `compare`/`gcd`/`dist` by namespace
         -- precedence, not a Mathlib/Lean global of the same name. The old `_root_`-qualification is gone:
         -- it misfired for globals that live under a namespace (`Ord.compare`), since `_root_.compare`
         -- then names nothing.
-        -- A builtin passed as a value (`apply(xs, len)`) lowers to its runtime function, as it does when
-        -- called. `min`/`max` stay bare: `reduce(max, xs)` needs the binary form, and the unary slots
-        -- (`key=`, `map`) are lowered by `mappedCallableValueCode`.
-        if !isLocal && suffixed == id && id != "min" && id != "max" && !((← userNamesRef.get).contains id) then
+        -- `min` and `max` stay bare: `reduce(max, xs)` needs the binary form.
+        if !isLocal && json.getObjValAs? Bool "_builtin_value" == .ok true && suffixed == id && id != "min" && id != "max" && !((← userNamesRef.get).contains id) then
           if let some mapped ← builtinMappedName? id then
             return mkIdent mapped
         return mkIdent suffixed.toName
@@ -307,7 +301,8 @@ def nameSyntax : (kind : SyntaxNodeKind) → Json →
         -- `CNN` → `CNN'rn`); locals and library names are left as-is. A parameter or local of the same
         -- name shadows the function, so it is never suffixed.
         let isLocal ← pyNameIsLocal id0
-        let suffixed := if isLocal then id else (← suffixIfUserName id)
+        let userSuffixed ← suffixIfUserName id
+        let suffixed := if isLocal then id else userSuffixed
         return mkIdent suffixed.toName
   | _, _ => throwError s!"Unsupported syntax category for Name node"
 

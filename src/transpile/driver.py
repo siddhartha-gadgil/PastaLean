@@ -1437,10 +1437,11 @@ _PY_BUILTIN_SHADOW_RENAMES = frozenset(
     and not (isinstance(getattr(builtins, n), type) and issubclass(getattr(builtins, n), BaseException))
 )
 
-# Names that are valid Python identifiers but reserved tokens in Lean source. A local of such a name is
-# written as `let rec := …`, which Lean reads as the start of a recursive `let`. `rec` is the one name
-# known to break the generated code; add another only once a local of that name fails to parse.
+# Valid Python names that are reserved Lean tokens: a local `rec` would open a recursive `let`.
 _LEAN_KEYWORD_LOCALS = frozenset({"rec"})
+
+# Builtins that code generation calls by name (`len`, `set`); a definition of one is always renamed.
+_GENERATED_BUILTIN_CALLS = frozenset({"len", "set"})
 
 
 def _scope_binds_name(funcdef, name):
@@ -1479,19 +1480,19 @@ def _rename_name_refs(node, old, new):
 
 
 def rename_reserved_shadows(module_json):
-    """Rename top-level user functions and classes whose name shadows a Lean/Mathlib global (`max`,
-    `min`, …), a Python builtin (`sum`, `filter`, …) or a Lean reserved token (`rec`) so every
-    reference is unambiguous and never lowered as the builtin. Only fires when the module actually
-    defines such a function or class."""
+    """Rename top-level defs and classes named like a Lean global, `rec` or a builtin in use."""
     if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
         return
     body = module_json.get("body", [])
+    referenced = {
+        n.get("id") for n in _walk_json_nodes(body) if n.get("node_type") == "Name"
+    } | _GENERATED_BUILTIN_CALLS
     targets = {
         stmt["name"]: stmt for stmt in body
         if isinstance(stmt, dict)
         and stmt.get("node_type") in ("FunctionDef", "AsyncFunctionDef", "ClassDef")
-        and (stmt.get("name") in _RESERVED_LEAN_GLOBALS or stmt.get("name") in _PY_BUILTIN_SHADOW_RENAMES
-             or stmt.get("name") in _LEAN_KEYWORD_LOCALS)
+        and (stmt.get("name") in _RESERVED_LEAN_GLOBALS or stmt.get("name") in _LEAN_KEYWORD_LOCALS
+             or (stmt.get("name") in _PY_BUILTIN_SHADOW_RENAMES and stmt.get("name") in referenced))
     }
     for old in targets:
         new = f"{old}'usr"
@@ -1503,7 +1504,7 @@ def rename_reserved_shadows(module_json):
 
 
 def _module_imports_name(nodes, name):
-    """Does an `import` or `from … import` in the module bind `name`?"""
+    """Does an `import` or `from ... import` in the module bind `name`?"""
     for node in nodes:
         if node.get("node_type") not in ("Import", "ImportFrom"):
             continue
@@ -1603,41 +1604,40 @@ def _name_targets(target):
 
 
 def annotate_user_bound_names(module_json):
-    """Stamp a use of a builtin's name with `_user_bound` when the function or lambda it sits in also
-    binds that name in its own body (not as a parameter). Python makes such a name local to the whole
-    scope, so a use before the binding raises UnboundLocalError instead of reaching the builtin; code
-    generation reads the stamp to refuse that use rather than call the builtin. A use after the
-    binding is resolved by the scope's variables and ignores the stamp. Only variable bindings count: a
-    name an import binds resolves as a library member, and closure conversion rewrites the uses of a
-    nested `def`."""
+    """Stamp a use of a builtin's name `_user_bound` when its scope binds it by plain assignment only."""
     if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
         return
     scopes = [n for n in _walk_json_nodes(module_json)
               if n.get("node_type") in ("FunctionDef", "AsyncFunctionDef", "Lambda")]
     for scope in scopes:
         own = list(_own_scope_nodes(scope))
-        bound, binders, declared = set(), [], set()
+        assigned, other, binders, declared = set(), set(), [], set()
         for n in own:
             node_type = n.get("node_type")
             if node_type in ("Assign", "AugAssign", "AnnAssign"):
-                targets = [n.get("target")] + list(n.get("targets") or [])
-            elif node_type == "For":
-                targets = [n.get("target")]
+                for target in [n.get("target")] + list(n.get("targets") or []):
+                    for name_node in _name_targets(target):
+                        assigned.add(name_node.get("id"))
+                        binders.append(name_node)
+            elif node_type in ("For", "NamedExpr"):
+                other.update(name_node.get("id") for name_node in _name_targets(n.get("target")))
             elif node_type == "withitem":
-                targets = [n.get("optional_vars")]
-            elif node_type == "NamedExpr":
-                targets = [n.get("target")]
-            else:
-                targets = []
-                if node_type == "ExceptHandler" and isinstance(n.get("name"), str):
-                    bound.add(n["name"])
-                elif node_type in ("Global", "Nonlocal"):
-                    declared.update(n.get("names") or [])
-            for target in targets:
-                for name_node in _name_targets(target):
-                    bound.add(name_node.get("id"))
-                    binders.append(name_node)
-        candidates = (bound - declared - _function_arg_names(scope)) & _PY_BUILTIN_SHADOW_RENAMES
+                other.update(name_node.get("id") for name_node in _name_targets(n.get("optional_vars")))
+            elif node_type == "Delete":
+                for target in n.get("targets") or []:
+                    other.update(name_node.get("id") for name_node in _name_targets(target))
+            elif node_type in ("Import", "ImportFrom"):
+                for alias in n.get("names") or []:
+                    if isinstance(alias, dict):
+                        other.add(alias.get("asname") or str(alias.get("name") or "").split(".")[0])
+            elif node_type in ("ExceptHandler", "MatchAs", "MatchStar", "FunctionDef", "AsyncFunctionDef",
+                               "ClassDef") and isinstance(n.get("name"), str):
+                other.add(n["name"])
+            elif node_type == "MatchMapping" and isinstance(n.get("rest"), str):
+                other.add(n["rest"])
+            elif node_type in ("Global", "Nonlocal"):
+                declared.update(n.get("names") or [])
+        candidates = (assigned - other - declared - _function_arg_names(scope)) & _PY_BUILTIN_SHADOW_RENAMES
         if not candidates:
             continue
         binder_ids = {id(b) for b in binders}

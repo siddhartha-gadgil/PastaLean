@@ -1,6 +1,7 @@
 import json
 import sys
 import ast
+import builtins
 import copy
 from io import StringIO
 from pathlib import Path
@@ -124,6 +125,7 @@ class ASTToJsonLeanVisitorBase:
         self._hoisted_classes = []      # nested classes lifted to module level with dotted names
         self.shadowed_builtins = set()  # names a top-level user `def`/`class` defines; they shadow same-named builtins
         self._local_scopes = []         # per enclosing function or lambda: the names it binds itself
+        self._builtin_value_names = None  # builtins the module never binds (set by visit_Module)
 
     def _is_foreign_module(self, module_name):
         """A module is foreign if it is neither a supported library, a type-only module, nor a
@@ -644,11 +646,55 @@ class ASTToJsonLeanVisitorBase:
         """Does a top-level `def`/`class`, or an enclosing function's parameter or local, bind `name`?"""
         return name in self.shadowed_builtins or any(name in scope for scope in self._local_scopes)
 
+    @staticmethod
+    def _module_unbound_builtins(module):
+        """The builtins whose name the module never binds: no assignment, loop, comprehension, `with`,
+        walrus, match or `del` target, no parameter, import, `global`, `def`, `class` or `except` name,
+        so every use of such a name in the module is the builtin. None when a star import can bind
+        any name."""
+        bound = set()
+        for n in ast.walk(module):
+            if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+                bound.add(n.id)
+            elif isinstance(n, ast.arg):
+                bound.add(n.arg)
+            elif isinstance(n, ast.alias):
+                if n.name == "*":
+                    return None
+                bound.add((n.asname or n.name).split(".")[0])
+            elif isinstance(n, (ast.Global, ast.Nonlocal)):
+                bound.update(n.names)
+            elif isinstance(n, ast.MatchMapping):
+                if n.rest:
+                    bound.add(n.rest)
+            elif isinstance(getattr(n, "name", None), str):
+                # a `def` or `class`, `except ... as e`, a match capture or a star capture
+                bound.add(n.name)
+        return {name for name in vars(builtins) if not name.startswith("_") and name not in bound}
+
+    def _stamp_builtin_value(self, arg, arg_json):
+        """Mark a call argument that names a builtin the module never binds (`apply(xs, len)`), so
+        code generation lowers it to the builtin's runtime function."""
+        if (
+            self._builtin_value_names is not None
+            and isinstance(arg, ast.Name)
+            and arg.id in self._builtin_value_names
+            and isinstance(arg_json, dict)
+            and arg_json.get("node_type") == "Name"
+        ):
+            arg_json["_builtin_value"] = True
+
     def visit_Call(self, node):
         """Translates ast.Call (e.g., function calls) to a JSON IR node."""
         func_json = self.visit(node.func)
         args_json = [self.visit(arg) for arg in node.args]
         keywords_json = {kw.arg: self.visit(kw.value) for kw in node.keywords}
+        # A builtin passed as an argument (`apply(xs, len)`) may lower to its runtime function.
+        for arg, arg_json in zip(node.args, args_json):
+            self._stamp_builtin_value(arg, arg_json)
+        for kw in node.keywords:
+            if kw.arg is not None:
+                self._stamp_builtin_value(kw.value, keywords_json[kw.arg])
         # LeetCode idiom: a solution method extracted as a bare top-level function still calls itself
         # (or a sibling) through `Solution().method(...)`, but there is no `Solution` class here. Unwrap
         # `Solution().method(args)` to a direct `method(args)` call.
@@ -849,13 +895,12 @@ class ASTToJsonLeanVisitorBase:
         if self.best_effort:
             self.foreign_names = self._compute_foreign_names(node)
         self._hoisted_classes = []
-        # A top-level `def`/`class` named like a builtin shadows it, so `max(a, b)` must NOT be normalized
-        # to `max([a, b])`, and `range(...)`/`set()`/`list()`/`dict()` are not rewritten to their literal
-        # forms — they are ordinary calls to the user's definition.
+        # A top-level `def`/`class` shadows its builtin: `max(a, b)` must not become `max([a, b])`.
         self.shadowed_builtins = {
             s.name for s in node.body
             if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
         }
+        self._builtin_value_names = self._module_unbound_builtins(node)
         body = self.visit_body_statements(
             node.body,
             body_start_line=1,

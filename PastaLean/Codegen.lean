@@ -144,9 +144,8 @@ namespace PyGen
 
 structure State where
   varNames : HashSet Name := HashSet.emptyWithCapacity 100
-  /-- Parameter names of the function, method or lambda bodies being lowered. Read only by the
-  builtin-shadowing checks (`pyNameIsLocal`); kept apart from `varNames` so the `let mut`-vs-reassign
-  decisions that read `varNames` are unchanged. Scoped by `withParamNames`. -/
+  /-- Parameter names in scope (set by `withParamNames`), queried only by `pyNameIsLocal`.
+  Kept apart from `varNames` so the `let mut`-vs-reassign decisions that read it are unchanged. -/
   paramNames : HashSet Name := HashSet.emptyWithCapacity 16
   /-- Variables known to hold a Python `set` (assigned from `set(...)`, a `{…}` literal, or a set
   operation). Set comparisons (`==`, `<=`, …) are order-independent, unlike the list-backed `==`/`≤`

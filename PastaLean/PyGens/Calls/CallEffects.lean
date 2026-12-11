@@ -142,9 +142,7 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
         s!"Call node does not have a 'keywords' field or it is not json pairs: {json}"
       let .ok keyWordsMap := keyWordsJson.getObj? | throwError
         s!"Call node 'keywords' field is not a JSON object: {keyWordsJson}"
-      -- A callee the user bound (a parameter or local, or a function of the program) is a call of that
-      -- binding, so the arms keyed on `input` and `int` must not claim it: its node type is replaced by a
-      -- marker no arm names, which sends it to the generic arm.
+      -- A user-bound callee gets a marker node type so the `input` and `int` arms skip it.
       let userBound? ← userBoundCallee? json funcJson
       let calleeKind : Except String String :=
         if userBound?.isSome then .error "user-bound" else funcJson.getObjValAs? String "node_type"
@@ -186,7 +184,8 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
                   -- A builtin passed as a value lowers to its runtime function, unless the user bound
                   -- the name here; every other name (a local, a user function) takes the name lowering.
                   let isLocal ← pyNameIsLocal funcName
-                  let builtin? := if isLocal then none else (← builtinMappedName? funcName)
+                  let mapped? ← builtinMappedName? funcName
+                  let builtin? := if isLocal then none else mapped?
                   match builtin? with
                   | some mappedName =>
                       inlineArgs := inlineArgs.push ((mkIdent mappedName : TSyntax `term))

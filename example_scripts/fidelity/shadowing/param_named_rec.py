@@ -1,6 +1,7 @@
-# A parameter named rec, passed by position and by keyword.
+# A parameter named rec, reassigned in the body and passed by position and by keyword.
 def triple(rec: int) -> int:
-    return rec * 3
+    rec = rec * 3
+    return rec
 
 
 def main():

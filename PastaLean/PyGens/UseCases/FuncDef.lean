@@ -1525,8 +1525,7 @@ def assignHeadSyntax : (kind : SyntaxNodeKind) → Json →
         let .ok rest := json.getObjValAs? (List Json) "rest" | throwError
           s!"Assign node does not have a 'rest' field or it is not a JSON value: {json}"
         let splitRest ← splitList rest
-        -- This pure path emits plain `let`s and records nothing in the variable set, so the rest of the
-        -- body is lowered with the names this statement binds in scope as locals.
+        -- This pure path adds nothing to the variable set, so it scopes the bound names itself.
         let boundNames := (targetBoundNames target).map String.toName
         let tailCode ← withParamNames boundNames <| withoutCheck do
           getCode splitRest `term
@@ -1544,11 +1543,12 @@ def assignHeadSyntax : (kind : SyntaxNodeKind) → Json →
             let nestedIsTuple := target.getObjValAs? Bool "_thread_unpack" == .ok true
             let mut result := tailCode
             for i in (List.range n).reverse do
-              result ← pureUnpackBinding nestedIsTuple elts[i]! (← unpackAccessTerm isTuple unpackTmpIdent i n) result
+              let acc ← unpackAccessTerm isTuple unpackTmpIdent i n
+              result ← withParamNames boundNames (pureUnpackBinding nestedIsTuple elts[i]! acc result)
             `(let $unpackTmpIdent := $valueStx
               $result)
         | none => do
-            let nameIdent ← getCode target `ident
+            let nameIdent ← withParamNames boundNames (getCode target `ident)
             let valueStx ← getCode value `term
             -- Ascribe the inferred type when TypeInfer stamped one — the pure `let` mirror of the
             -- `let mut x : T` the monadic path emits. This is what lets a heterogeneous literal
