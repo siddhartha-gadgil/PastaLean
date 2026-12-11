@@ -1719,9 +1719,9 @@ def _eager_reads(node):
 
 
 def _late_bound_names(tree):
-    """Top-level names of a module that keep the binding they had before its own names were renamed: its
-    module-level code reads the name at or above the statement that first binds it, while the name still
-    means a builtin or an imported name, or an import binds the name again after that statement."""
+    """Top-level names of a module that are not renamed as its own: its module-level code reads the name at or
+    above the statement that first binds it, while the name still means a builtin or an imported name, or an
+    import binds the name again after that statement."""
     bound, late, reads = set(), set(), set()
     for node in tree.body:
         reads |= _eager_reads(node)
@@ -1746,12 +1746,12 @@ def _param_names(args):
     return {p.arg for p in params}
 
 
-def _scope_binders(body, stores=False):
+def _scope_binders(body, stores=False, imports=True):
     """Names that one scope binds where the binder is a string, not a `Name` node, so a rename of the
     reads would leave the binder behind: nested def and class names, `except ... as` aliases, import
     aliases and match captures. `stores` adds every `Name` that is assigned or deleted, which is what a
     class body defines. Nested defs, classes, lambdas and comprehensions are separate scopes and are not
-    entered."""
+    entered. With `imports` false, import aliases are left out."""
     names = set()
     todo = list(body)
     while todo:
@@ -1765,7 +1765,7 @@ def _scope_binders(body, stores=False):
             names.add(node.name)
         elif isinstance(node, ast.MatchMapping) and node.rest:
             names.add(node.rest)
-        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+        elif imports and isinstance(node, (ast.Import, ast.ImportFrom)):
             names.update(a.asname or a.name.split(".")[0] for a in node.names)
         elif stores and isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
             names.add(node.id)
@@ -1785,6 +1785,17 @@ def _scope_imports(body):
         elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             todo.extend(reversed(list(ast.iter_child_nodes(node))))
     return found
+
+
+def _module_stores(tree):
+    """Names that a module body binds in its own namespace, in nested blocks too, other than by a top-level import."""
+    return _scope_binders([s for s in tree.body if not isinstance(s, (ast.Import, ast.ImportFrom))], stores=True)
+
+
+def _import_copy(name, target, node):
+    """`name = target` where the import `node` stands: a file's own global for an imported constant."""
+    assign = ast.Assign(targets=[ast.Name(id=name, ctx=ast.Store())], value=ast.Name(id=target, ctx=ast.Load()))
+    return ast.copy_location(assign, node)
 
 
 def _nonlocal_import_residue(node, root):
@@ -1840,10 +1851,13 @@ def resolve_local_imports(source_code, module_dir, as_tree=False):
     PastaLean translates each file to its own Lean module, but the `TypeInfer` pass runs per-module,
     so a call to an imported function (`from helper import f; x = f()`) leaves `x` untyped. When the
     imported module is a LOCAL sibling `.py`/package (submodule, `__init__.py`, alias, dotted call —
-    all present on disk next to the file), we resolve it here: every reachable module's top-level
-    names (defs, classes, constants) are inlined under mangled names, in the module's own code as well,
-    and qualified accesses (`mod.f()`, `pkg.sub.f()`, `alias.f()`) are rewritten to them, producing one
-    flat self-contained program. The `if __name__ == "__main__":` block of a module does not run.
+    all present on disk next to the file), we resolve it here: the names that a reachable module binds
+    by a top-level def, class or assignment are inlined under mangled names, in its own code as well.
+    A name that its code reads before binding it, or imports again afterwards, keeps the builtin or
+    imported meaning instead, and an imported constant that the module assigns again gets a mangled
+    copy of its own. Qualified reads (`mod.f()`, `pkg.sub.f()`, `alias.f()`) are rewritten to the
+    mangled names, producing one flat self-contained program. The `if __name__ == "__main__":` block
+    of a module does not run.
     Library/foreign imports (numpy, random, …) are kept as they are, apart from `from __future__`
     imports. Returns the rewritten source, or None when nothing local resolves.
 
@@ -1864,11 +1878,18 @@ def resolve_local_imports(source_code, module_dir, as_tree=False):
         return None
 
     prepended, module_defs, loading, star_exports = [], {}, set(), {}
+    # The renamed names that hold a module constant: assigned at top level, not a function or a class.
+    constant_targets = set()
 
     def mangle(dotted, name):
         return "m_" + dotted.replace(".", "_") + "_" + name
 
-    def resolve_binds(tree, cur_dotted, loader):
+    def rebound_constants(tree, binds, own):
+        """The imported constants that a file assigns again and does not own, each with its import's target."""
+        return {n: binds[n][1] for n in _module_stores(tree) if n not in own and n in binds
+                and binds[n][0] == "name" and binds[n][1] in constant_targets}
+
+    def resolve_binds(tree, cur_dotted, loader, origins):
         binds = {}
         # The names this file binds itself: by def, class or assignment, and by an import from a library.
         own_names = set(_toplevel_binding_names(tree))
@@ -1899,12 +1920,14 @@ def resolve_local_imports(source_code, module_dir, as_tree=False):
                         for n in exported:
                             if n in members and n not in own_names:
                                 binds[n] = ("name", members[n])
+                                origins[n] = node
                         continue
                     tgt = members.get(a.name)
                     sub = (mod + "." + a.name) if mod else a.name
                     sub_file = _local_module_file(root, sub)
                     if tgt:
                         binds[a.asname or a.name] = ("name", tgt)
+                        origins[a.asname or a.name] = node
                     # `from pkg import submodule` — only when `pkg.submodule` is a DISTINCT file (not
                     # the same module reached via the prefix fallback, i.e. `name` is a member/const).
                     elif sub_file is not None and sub_file != mod_file:
@@ -1934,9 +1957,17 @@ def resolve_local_imports(source_code, module_dir, as_tree=False):
         late = _late_bound_names(tree)
         own = {n: ("name", mangle(dotted, n)) for n in _toplevel_binding_names(tree) if n not in late}
         members.update((n, b[1]) for n, b in own.items())
-        binds = resolve_binds(tree, dotted, load_module)
+        constant_targets.update(own[n][1] for s in tree.body if isinstance(s, (ast.Assign, ast.AnnAssign))
+                                for n in _statement_binding_names(s) if n in own)
+        origins = {}
+        binds = resolve_binds(tree, dotted, load_module, origins)
+        # An imported constant that the module assigns again is a global of its own, copied at the import.
+        copies = rebound_constants(tree, binds, own)
+        own.update((n, ("name", mangle(dotted, n))) for n in copies)
+        constant_targets.update(own[n][1] for n in copies)
         # What the module imported is part of its namespace as well, and its own names win over it.
         members.update((n, b[1]) for n, b in binds.items() if b[0] == "name" and n not in own)
+        members.update((n, own[n][1]) for n in copies)
         binds.update(own)
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -1949,6 +1980,7 @@ def resolve_local_imports(source_code, module_dir, as_tree=False):
                 residue = _nonlocal_import_residue(node, root)
                 if residue is not None:
                     prepended.append(residue)
+                prepended.extend(_import_copy(own[n][1], t, node) for n, t in copies.items() if origins[n] is node)
             elif _is_main_guard(node):
                 # An imported module has another `__name__`, so only the `else` branch of its guard runs.
                 prepended.extend(_rewrite(stmt, binds, dotted) for stmt in node.orelse)
@@ -1962,14 +1994,12 @@ def resolve_local_imports(source_code, module_dir, as_tree=False):
         return {k: v for k, v in binds.items() if k not in drop} if drop else binds
 
     class _Rewriter(ast.NodeTransformer):
-        def __init__(self, binds, scope_binds=None, module_scope=False, own_stores=(), *, dotted):
+        def __init__(self, binds, scope_binds=None, own_stores=(), *, dotted):
             self.binds = binds
             # The module being rewritten, which an import inside one of its functions is resolved against.
             self.dotted = dotted
             # What a function nested here resolves its names against: a class body is not a scope for it.
             self.scope_binds = binds if scope_binds is None else scope_binds
-            # Whether this rewriter reads module-level code, where a store to a name is a store to a global.
-            self.module_scope = module_scope
             # The names that a class-body statement assigns: attributes of the class, which keep their names.
             self.own_stores = own_stores
 
@@ -1993,8 +2023,8 @@ def resolve_local_imports(source_code, module_dir, as_tree=False):
             for seg in chain[1:-1]:
                 modname = modname + "." + seg
             m = load_module(modname).get(chain[-1])
-            # A store resolves in module-level code only: in a function or class body it would bind a local.
-            if m and (self.module_scope or isinstance(node.ctx, ast.Load)):
+            # Only a read resolves: an assignment to `mod.NAME` would also change what importers of the name see.
+            if m and isinstance(node.ctx, ast.Load):
                 return ast.copy_location(ast.Name(id=m, ctx=node.ctx), node)
             return node
 
@@ -2035,11 +2065,19 @@ def resolve_local_imports(source_code, module_dir, as_tree=False):
             # Decorators, annotations and defaults are evaluated in the enclosing scope, the body in a new one.
             body, node.body = node.body, []
             self.generic_visit(node)
-            binds = _narrow(self.scope_binds, _param_names(node.args) | _scope_binders(body))
+            params = _param_names(node.args)
+            binds = _narrow(self.scope_binds, params | _scope_binders(body))
             imports = _scope_imports(body)
             if imports:
-                # An import in the body binds for the function, and a local module resolves as at module level.
-                found = resolve_binds(ast.Module(body=imports, type_ignores=[]), self.dotted, load_module)
+                # A name bound only by the body's imports, all to one target, is resolved for the whole function.
+                others = params | _scope_binders(body, imports=False)
+                targets = {}
+                for imp in imports:
+                    made = resolve_binds(ast.Module(body=[imp], type_ignores=[]), self.dotted, load_module, {})
+                    for name in _scope_binders([imp]):
+                        targets.setdefault(name, set()).add(made.get(name))
+                found = {n: next(iter(t)) for n, t in targets.items()
+                         if len(t) == 1 and None not in t and n not in others}
                 binds = {**binds, **found}
             inner = _Rewriter(binds, dotted=self.dotted)
             node.body = [inner.visit(stmt) for stmt in body]
@@ -2072,17 +2110,23 @@ def resolve_local_imports(source_code, module_dir, as_tree=False):
             return node
 
     def _rewrite(node, binds, dotted):
-        return _Rewriter(binds, module_scope=True, dotted=dotted).visit(node)
+        return _Rewriter(binds, dotted=dotted).visit(node)
 
-    main_binds = resolve_binds(main_tree, "__main__", load_module)
+    main_origins = {}
+    main_binds = resolve_binds(main_tree, "__main__", load_module, main_origins)
     if not main_binds:
         return None
+    # The main file's names stay bare, so its own global for an imported constant it assigns again is bare.
+    main_copies = rebound_constants(main_tree, main_binds, ())
+    for name in main_copies:
+        del main_binds[name]
     kept = []
     for n in main_tree.body:
         if isinstance(n, (ast.Import, ast.ImportFrom)):
             residue = _nonlocal_import_residue(n, root)
             if residue is not None:
                 kept.append(residue)
+            kept.extend(_import_copy(name, t, n) for name, t in main_copies.items() if main_origins[name] is n)
         else:
             kept.append(_rewrite(n, main_binds, "__main__"))
     main_tree.body = prepended + kept

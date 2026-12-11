@@ -2,10 +2,14 @@
 from picks import *
 
 
+def show(xs: list[int]) -> None:
+    print(max(xs), headroom(xs))
+
+
 def main():
-    rows = [[3, 9, 4], [5], [-2, 7, 0, 7]]
-    for i in range(len(rows)):
-        print(max(rows[i]), headroom(rows[i]))
+    show([3, 9, 4])
+    show([5])
+    show([-2, 7, 0, 7])
 
 
 if __name__ == "__main__":
