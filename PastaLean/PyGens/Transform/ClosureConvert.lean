@@ -561,9 +561,8 @@ private def boolOpNode (op : String) (values : Array Json) : Json :=
 private def subscriptNode (value slice : Json) : Json :=
   Json.mkObj [("node_type", Json.str "Subscript"), ("value", value), ("slice", slice)]
 
-/-- Builtins that consume a generator, so `f(x for …)` equals `f([x for …])` and building the list first
-is semantics-preserving. `all` and `any` are the exception: they stop at the element that decides the
-result, so `comprShapeOf?` gives them a loop that stops there too. -/
+/-- Builtins that consume a generator, so `f(x for …)` equals `f([x for …])` and building the list
+first is semantics-preserving, except for `all` and `any`, which stop at the deciding element. -/
 private def genConsumers : List String :=
   ["sum", "max", "min", "any", "all", "prod", "list", "set", "tuple", "sorted"]
 
@@ -678,18 +677,16 @@ private def comprPerItem (old : String) (shape : ComprShape) (items : Json) : Ar
       | none => #[shape.body items]
 
 /-- A comprehension whose threaded call can be lowered to an accumulator loop: the call sits in the
-element or in a generator filter. The loop runs a filter's call once per item that reaches it and the
-element's call once per kept item, in order, as the comprehension does. -/
+element or in a generator filter, and the loop runs it as often as the comprehension does. -/
 private def comprThreadable (old : String) (shape : ComprShape) : Bool :=
   shape.elts.any (containsCallTo old)
     || shape.gens.any (fun g =>
         ((g.getObjValAs? (Array Json) "ifs").toOption.getD #[]).any (containsCallTo old))
 
 /-- Seed + per-item loop for a comprehension's accumulator (the shared spine of both the top-level
-expand and the nested hoist); the caller finishes with the result/rebuild step. An `all`/`any` shape
-breaks out of the innermost loop at the deciding element, so each enclosing loop checks the result
-after its inner loop and stops as well. -/
+expand and the nested hoist); the caller finishes with the result/rebuild step. -/
 private def comprLoopStmts (old : String) (shape : ComprShape) (items : Json) : Array Json :=
+  -- A `break` leaves only the innermost loop: each outer loop re-checks the result and stops too.
   let stop : Array Json := match shape.stopWhen with
     | some decided => #[ifNode (decided items) #[breakNode]]
     | none => #[]
@@ -755,9 +752,8 @@ private partial def hoistThreadedComprs (old : String) (counter : IO.Ref Nat) (e
       return (Json.mkObj rewritten, pre)
   | _ => return (expr, #[])
 
-/-- Does a call to `old` sit where Python may skip it: in an `and`/`or` operand after the first, or in a
-branch of `a if c else b`? Nested defs, lambdas and comprehensions are not looked into: their calls are
-expanded or refused by their own cases in `rewriteThreadedStmts`. -/
+/-- Does a call to `old` sit where Python may skip it (an `and`/`or` operand after the first, or a
+branch of `a if c else b`)? Whole operands and branches are searched, nested scopes included. -/
 private partial def hasGuardedCallTo (old : String) (json : Json) : Bool :=
   match jsonNodeType? json with
   | some "FunctionDef" | some "Lambda" | some "ListComp" | some "SetComp" | some "DictComp" | some "GeneratorExp" =>
@@ -775,9 +771,8 @@ private partial def hasGuardedCallTo (old : String) (json : Json) : Bool :=
       | .obj fs => fs.toList.any (fun (_, v) => hasGuardedCallTo old v)
       | _ => false
 
-/-- Statements that run `onTrue` when `test` is truthy and `onFalse` otherwise, evaluating `test` as Python
-does: an `and`/`or` operand only when the ones before it leave the result open, one branch of a conditional,
-`not` by swapping the outcomes. `or` repeats `onTrue` and `and` repeats `onFalse`, so both stay small. -/
+/-- Statements that run `onTrue` when `test` is truthy and `onFalse` otherwise, evaluating `test`
+as Python does. `or` repeats `onTrue` and `and` repeats `onFalse`, so both should stay small. -/
 private partial def condStmts (test : Json) (onTrue onFalse : Array Json) : Array Json :=
   let leaf :=
     if !onTrue.isEmpty then #[ifElseNode test onTrue onFalse]
@@ -806,21 +801,36 @@ private partial def condStmts (test : Json) (onTrue onFalse : Array Json) : Arra
       | _, _, _ => leaf
   | _ => leaf
 
-/-- A value `and`/`or`/conditional expression with a call to `old` where Python may skip it, as a temporary
-plus the statements that bind it, not yet threaded. The calls are in the ORIGINAL nodes, so their
-`_threaded_*` stamps survive. `none` when no call sits in a guarded position. -/
+/-- Can a temporary hold `e` while the rest of its statement runs? It holds a copy of a list where
+Python holds the list itself, so a later call that changes that list would leave it stale. -/
+private partial def safeToHold (old : String) (e : Json) : Bool :=
+  match jsonNodeType? e with
+  | some "Constant" | some "Compare" => true
+  | some "UnaryOp" =>
+      e.getObjValAs? String "op" == .ok "not" || (e.getObjVal? "operand").toOption.any (safeToHold old)
+  | some "BoolOp" => ((e.getObjValAs? (Array Json) "values").toOption.getD #[]).all (safeToHold old)
+  | some "IfExp" =>
+      (e.getObjVal? "body").toOption.any (safeToHold old)
+        && (e.getObjVal? "orelse").toOption.any (safeToHold old)
+  | _ => isCallTo old e
+
+/-- A value `and`/`or`/conditional with a guarded call to `old`, as a temporary plus the statements
+that bind it, not yet threaded. Calls stay in the original nodes, keeping `_threaded_*` stamps. -/
 private def guardedValueStmts? (old : String) (counter : IO.Ref Nat) (expr : Json) :
     PygenM (Option (Json × Array Json)) := do
   match jsonNodeType? expr with
   | some "BoolOp" =>
       let some op := (expr.getObjValAs? String "op").toOption | return none
+      -- `x or y` with an `Optional` `x` is lowered with `pyOrElse` (TypeInfer's `_or_else`), which a temporary
+      -- holding `x` would lose: keep the old lowering.
+      if expr.getObjValAs? Bool "_or_else" == .ok true then return none
       let vals := (expr.getObjValAs? (Array Json) "values").toOption.getD #[]
       -- The first operand after the first that calls `old`; the operands before it are evaluated together.
       let some j := (List.range vals.size).find? (fun i => i ≥ 1 && containsCallTo old vals[i]!)
         | return none
       let n ← counter.modifyGet (fun n => (n, n + 1))
       let tmp := nameNode s!"p'_scv{n + 1}"
-      -- A prefix of several operands keeps the original node, so its stamps (`_or_else`) survive.
+      -- A prefix of several operands is the original node with only those operands.
       let first := if j == 1 then vals[0]! else expr.setObjVal! "values" (Json.arr (vals.extract 0 j))
       let gate := if op == "or" then notNode tmp else tmp
       let later := (vals.extract j vals.size).map fun v => ifNode gate #[assignNode tmp v]
@@ -830,9 +840,12 @@ private def guardedValueStmts? (old : String) (counter : IO.Ref Nat) (expr : Jso
       let (c, x, y) := (part "test", part "body", part "orelse")
       let (xc, yc) := (containsCallTo old x, containsCallTo old y)
       unless xc || yc do return none
-      -- A start value that can be evaluated before the test with no effect.
+      -- A `None` branch makes the value an `Option`, built by lifting the other branch with `some`; a temporary
+      -- started from `None` has no type to infer: keep the old lowering.
+      if isNoneConstantJson x || isNoneConstantJson y then return none
+      -- A start value is evaluated before the test and held as a copy, so it is a constant.
       let simple (e : Json) : Bool :=
-        ["Constant", "Name"].contains ((jsonNodeType? e).getD "")
+        jsonNodeType? e == some "Constant"
           || (jsonNodeType? e == some "UnaryOp"
               && (e.getObjVal? "operand").toOption.any (jsonNodeType? · == some "Constant"))
       let n ← counter.modifyGet (fun n => (n, n + 1))
@@ -840,7 +853,7 @@ private def guardedValueStmts? (old : String) (counter : IO.Ref Nat) (expr : Jso
       if !xc && simple x then return some (tmp, #[assignNode tmp x, ifNode (notNode c) #[assignNode tmp y]])
       if !yc && simple y then return some (tmp, #[assignNode tmp y, ifNode c #[assignNode tmp x]])
       throwError s!"call to '{old}' in a branch of a conditional expression inside a larger expression \
-        cannot be threaded unless the other branch is a constant or a name; use an if statement."
+        cannot be threaded unless the other branch is a constant; use an if statement."
   | _ => return none
 
 /-- The `BoolOp`/`IfExp` under any `not`s at the root of a test, if there is one. -/
@@ -857,10 +870,8 @@ private partial def shortCircuitRoot? (test : Json) : Option Json :=
 private def effectStmts (e : Json) : Array Json :=
   if ["Constant", "Name"].contains ((jsonNodeType? e).getD "") then #[] else #[exprStmt e]
 
-/-- `stmt` rewritten so a call to `old` that Python may skip sits in the branch where Python runs it, or
-`none` when no call sits in such a position (the statement then goes through the cases below unchanged). A
-test becomes a flag set by nested `if`s (`condStmts`); a value, return or argument becomes a temporary
-(`guardedValueStmts?`); `x = a if c else b` and `return a if c else b` split into an `if` statement. -/
+/-- `stmt` rewritten so a call to `old` that Python may skip sits in the branch where Python runs
+it, or `none` when no call sits in such a position. -/
 private def lowerGuardedStmt? (old : String) (counter : IO.Ref Nat) (stmt : Json) :
     PygenM (Option (Array Json)) := do
   let part (j : Json) (k : String) : Json := (j.getObjVal? k).toOption.getD Json.null
@@ -911,6 +922,11 @@ private def lowerGuardedStmt? (old : String) (counter : IO.Ref Nat) (stmt : Json
               | none => d
           | _, _ => ifStmt
         return some #[ifStmt]
+      -- A target that is not a name is evaluated after the value, and a call in it can change a list the value
+      -- refers to: keep the old lowering unless a temporary can hold the value.
+      if jsonNodeType? stmt == some "Assign" && jsonNodeType? target != some "Name"
+          && !(safeToHold old value) then
+        return none
       match ← guardedValueStmts? old counter value with
       | some (tmp, stmts) => return some (stmts ++ #[stmt.setObjVal! "value" tmp])
       | none => return none
@@ -953,11 +969,11 @@ mutual
 that must run first. A helper with no return value cannot appear in a value position. -/
 partial def hoistThreadedCalls (old new : String) (captures threaded origParams : Array String)
     (hasValue : Bool) (counter : IO.Ref Nat) (expr : Json) : PygenM (Json × Array Json) := do
-  -- An `and`/`or` or conditional that Python may stop before a call to `old`: bind it to a temporary with
-  -- explicit `if`s, threaded here, instead of hoisting the call to run unconditionally.
-  if let some (tmp, stmts) ← guardedValueStmts? old counter expr then
-    let threadedStmts ← rewriteThreadedStmts old new captures threaded origParams hasValue counter stmts
-    return (tmp, threadedStmts)
+  -- A temporary is bound before the rest of the statement runs, so `expr` must be `safeToHold`.
+  if safeToHold old expr then
+    if let some (tmp, stmts) ← guardedValueStmts? old counter expr then
+      let threadedStmts ← rewriteThreadedStmts old new captures threaded origParams hasValue counter stmts
+      return (tmp, threadedStmts)
   if isCallTo old expr then
     let args := (expr.getObjValAs? (Array Json) "args").toOption.getD #[]
     let mut rewrittenArgs := #[]
@@ -1039,11 +1055,7 @@ partial def rewriteThreadedStmts (old new : String) (captures threaded origParam
             (prelude ++ #[stmt]))
           continue
     -- `while find(a) != find(b):` — the test threads state and re-runs each iteration, so it can't be
-    -- hoisted ONCE. It moves into the loop, `while True: <exit when the test is falsy>; <body>`, and the
-    -- test and the body are threaded together, once, from the original nodes (hoisting the test and then
-    -- threading the result threads a top-level callee twice). A later `and`/`or` operand is reached only
-    -- through `condStmts`' ifs. `while … else` keeps its meaning with an exit flag: the else runs when the
-    -- test ends the loop, never after a `break`.
+    -- hoisted ONCE. It moves into the loop: hoisting it first threads a top-level callee twice.
     if jsonNodeType? stmt == some "While" then
       if let .ok test := stmt.getObjVal? "test" then
         if containsCallTo old test then
