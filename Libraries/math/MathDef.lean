@@ -86,10 +86,23 @@ def pyMathTan {α : Type} [PyMathFloatArg α] (x : α) : Float :=
   let xf := toFloat x
   pyMathDomain xf.isInf (Float.tan xf)
 
+/-- `log x`, or `none` where `math.log(x)` raises `ValueError` (`x ≤ 0`, so `-0.0` and `-inf` too); `nan` passes through. -/
+def pyMathLog? {α : Type} [PyMathFloatArg α] (x : α) : Option Float :=
+  let xf := toFloat x
+  if xf ≤ 0.0 then none else some (Float.log xf)
+
 /-- Python `math.log`, using Lean's computable floating-point natural logarithm. -/
 def pyMathLog {α : Type} [PyMathFloatArg α] (x : α) : Float :=
-  let xf := toFloat x
-  pyMathDomain (xf ≤ 0.0) (Float.log xf)
+  match pyMathLog? x with
+  | some r => r
+  | none => PastaLean.pyPanic "ValueError: math domain error"
+
+/-- Python `math.log(x, base)`: `log x / log base`; `x` then `base` ≤ 0 is a `ValueError`, then `base == 1` a `ZeroDivisionError`. -/
+def pyMathLogBase {α β : Type} [PyMathFloatArg α] [PyMathFloatArg β] (x : α) (base : β) : Float :=
+  match pyMathLog? x, pyMathLog? base with
+  | some num, some den =>
+      if den == 0.0 then PastaLean.pyPanic "ZeroDivisionError: float division by zero" else num / den
+  | _, _ => PastaLean.pyPanic "ValueError: math domain error"
 
 /-- Python `math.exp`, using Lean's computable floating-point exponential. -/
 def pyMathExp {α : Type} [PyMathFloatArg α] (x : α) : Float :=
@@ -281,6 +294,9 @@ noncomputable instance : PyMathRealArg Nat := ⟨fun n => (n : ℝ)⟩
 noncomputable def pyMathSqrtR {α : Type} [PyMathRealArg α] (x : α) : ℝ := Real.sqrt (PyMathRealArg.toReal x)
 noncomputable def pyMathExpR {α : Type} [PyMathRealArg α] (x : α) : ℝ := Real.exp (PyMathRealArg.toReal x)
 noncomputable def pyMathLogR {α : Type} [PyMathRealArg α] (x : α) : ℝ := Real.log (PyMathRealArg.toReal x)
+/-- `math.log(x, base)` over `ℝ`: `log x / log base`, that is `Real.logb base x`; total, like `pyMathLogR`. -/
+noncomputable def pyMathLogBaseR {α β : Type} [PyMathRealArg α] [PyMathRealArg β] (x : α) (base : β) : ℝ :=
+  Real.log (PyMathRealArg.toReal x) / Real.log (PyMathRealArg.toReal base)
 noncomputable def pyMathSinR {α : Type} [PyMathRealArg α] (x : α) : ℝ := Real.sin (PyMathRealArg.toReal x)
 noncomputable def pyMathCosR {α : Type} [PyMathRealArg α] (x : α) : ℝ := Real.cos (PyMathRealArg.toReal x)
 noncomputable def pyMathTanR {α : Type} [PyMathRealArg α] (x : α) : ℝ := Real.tan (PyMathRealArg.toReal x)

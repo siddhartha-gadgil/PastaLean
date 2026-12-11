@@ -85,6 +85,12 @@ def pythonLibraryMapExact? (moduleName member : String) : Option Lean.Name :=
   | "numpy" => numpy.pythonNumpyMemberMapExact? member
   | _ => none
 
+/-- Arity-dependent members (`math.log(x, base)`), consulted first when the call's argument count is known; `real` is exact mode. -/
+def pythonLibraryMapArity? (moduleName member : String) (nargs : Nat) (real : Bool) : Option Lean.Name :=
+  match moduleName with
+  | "math" => math.pythonMathMemberMapArity? member nargs real
+  | _ => none
+
 /-- The `Behaviour` of a **qualified** library member `module.member` — the single record carrying
 its return shape, mutation, and iterator kind. Adding a library member is one entry in that library's
 own `Mapping.lean`; this dispatch and the derived views below never change. -/

@@ -153,7 +153,7 @@ def constantSyntax : (kind : SyntaxNodeKind) → Json →
     | _ => throwError s!"Unsupported constant value: {value}"
   | _, _ => throwError s!"Unsupported syntax category for Constant node"
 
-def jsonLibraryMappedName? (json : Json) : PygenM (Option Lean.Name) := do
+def jsonLibraryMappedName? (json : Json) (nargs : Option Nat := none) : PygenM (Option Lean.Name) := do
   match json.getObjValAs? String "library_module", json.getObjValAs? String "library_member" with
   | .ok moduleName, .ok memberName =>
       -- Proof mode (`PyProofM`) needs the pure, state-threaded twin of an IO-effectful library member
@@ -162,6 +162,9 @@ def jsonLibraryMappedName? (json : Json) : PygenM (Option Lean.Name) := do
       if (← getNumericMode) == .exact then
         if let some proofName := Libraries.pythonLibraryMapProof? moduleName memberName then
           return some proofName
+      -- A member whose function depends on the argument count (`math.log(x, base)`); a value use passes no count.
+      let exact := (← getNumericMode) == .exact
+      let arityName? := nargs.bind fun n => Libraries.pythonLibraryMapArity? moduleName memberName n exact
       -- Exact mode prefers provable `ℝ`/`noncomputable` mappings for transcendentals; otherwise
       -- use the regular mapping (`--mode run` always does). Example: `math.pow` → rational in the
       -- exact map, else the regular (often `Float`) mapping.
@@ -169,7 +172,7 @@ def jsonLibraryMappedName? (json : Json) : PygenM (Option Lean.Name) := do
         then pure (Libraries.pythonLibraryMapReal? moduleName memberName
                     <|> Libraries.pythonLibraryMapExact? moduleName memberName)
         else pure none
-      match realName? <|> Libraries.pythonLibraryMap? moduleName memberName with
+      match arityName? <|> realName? <|> Libraries.pythonLibraryMap? moduleName memberName with
       | some leanName =>
           -- A library translated by PastaLean has twins: the run twin calls the `'rn` definition.
           let rn := leanName.appendAfter "'rn"
