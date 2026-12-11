@@ -335,7 +335,7 @@ def statementMutatorRebuild? (attr : String) : Option (Lean.Name × List Nat) :=
   | "add"        => some (``pySetAdd,      [1])
   | "discard"    => some (``pySetDiscard,  [1])
   | "remove"     => some (``pySetRemove,   [1])
-  | "pop"        => some (``pyPopRest,     [0, 1])
+  | "pop"        => some (``pyPopRest,     [0, 1, 2])
   | "popleft"    => some (``pyPopLeftRest, [0])
   | "setdefault" => some (``pyDictSetdefaultRest, [2])
   | _            => none
@@ -1050,28 +1050,43 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
         -- (`g[i].append(v)`) via `mutatingMethodDoElem`. The arity guard avoids claiming a like-named
         -- user method.
         if let some (rebuildFn, arities) := statementMutatorRebuild? attr then
-          if keyWordsMap.isEmpty && arities.contains argsArray.size then
+          -- A two-argument `pop` is a dict's `pop(key, default)`. It qualifies for a known dict or a
+          -- receiver no user class claims; a user method named `pop` that takes two arguments is not
+          -- claimed here, so it reaches the user-method path below.
+          let dictPopTwo ←
+            if attr == "pop" && argsArray.size == 2 then
+              pure ((← jsonIsDictExpr valueJson) || (← resolveReceiverClass? valueJson attr).isNone)
+            else pure false
+          if keyWordsMap.isEmpty && arities.contains argsArray.size
+              && (attr != "pop" || argsArray.size != 2 || dictPopTwo) then
             let argCodes ← argsArray.mapM inlineEffectfulTerm
             -- A SortedList receiver: `add`/`remove`/`discard` share names with the set methods but must
             -- maintain sort order (they otherwise default to set semantics — dedup, no ordering). The
             -- runtime name comes from the Libraries layer; codegen only supplies the receiver gate.
             -- An `array_ok`-stamped receiver (runnable twin) uses the O(1) `Array` variant.
-            let rebuildFn ←
+            let (rebuildFn, rebuildArgs) ←
               if let some fn ← sortedVarMethod? attr valueJson then
-                pure fn
+                pure (fn, argCodes)
               -- A library-owned object receiver (`m.update(chunk)` where `m = hashlib.md5()`) owns
               -- the name too — `update` otherwise rebuilds through the dict/set `pyUpdate`.
               else if let some fn ← libObjVarMethod? attr valueJson then
-                pure fn
+                pure (fn, argCodes)
+              -- `d.pop(key, default)` as a statement only removes `key`: the value is dropped, so the
+              -- default is not needed.
+              else if dictPopTwo then
+                if syntaxHasLift argCodes[1]! then
+                  throwError "d.pop(key, default) as a statement with a default that has side effects \
+                    is not supported."
+                pure (``PastaLean.pyDictPopRest, argCodes.extract 0 1)
               -- `d.pop(key)` on a dict removes the key (shares the name with 1-arg `list.pop(i)`);
               -- route it to the polymorphic dict rebuild when the receiver is known to be a dict.
               else if attr == "pop" && argsArray.size == 1 && (← jsonIsDictExpr valueJson) then
-                pure ``PastaLean.pyDictKeyPopRest
+                pure (``PastaLean.pyDictKeyPopRest, argCodes)
               else if (json.getObjValAs? String "_seq" == .ok "array") && (← getNumericMode) == .approx then
-                pure (Twin.runPrim rebuildFn)
-              else pure rebuildFn
+                pure (Twin.runPrim rebuildFn, argCodes)
+              else pure (rebuildFn, argCodes)
             let fnIdent := mkIdent rebuildFn
-            return ← mutatingMethodDoElem valueJson fun recv => `($fnIdent $recv $argCodes*)
+            return ← mutatingMethodDoElem valueJson fun recv => `($fnIdent $recv $rebuildArgs*)
 
         if attr == "get" then
           unless keyWordsMap.isEmpty do
