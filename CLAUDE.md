@@ -32,23 +32,32 @@ only the files you actually need.
 
 ## The pipeline (Python text → Lean text)
 
-Three stages, orchestrated by **`src/transpile/driver.py`**. Don't call the stages by hand — go
+Orchestrated end to end by **`src/transpile/driver.py`**. Don't call the stages by hand — go
 through the CLI or the `Session` API below.
 
 ```
 Python source
   │
-  ├─ src/transpile/annotate_python.py  pre-pass: walks the Python AST, attaches type/scope
-  │                                    annotations (inferred param types, mutated-name sets).
+  ├─ src/transpile/driver.py           AST pre-passes before codegen: local-import resolution,
+  │                                    type-alias/TypeVar erasure, call-only aliases and stateful
+  │                                    iterators (src/transpile/stateful_iter.py), contract stripping.
   │
   ├─ src/transpile/node_visitor.py     Python AST → a JSON IR. Each node is {"node_type": "...", ...}.
   │                                    Holds the operator/compare maps (BINOP_MAP, COMPAREOP_MAP, ...).
   │
+  ├─ src/transpile/driver.py           IR annotations: library imports, exception/IO effects,
+  │                                    real-flow, main guard, class-library injection.
+  │
   ├─ src/transpile/toplevel_state.py   further IR annotations for top-level state threading and
   │                                    if/loop scope analysis (Lean has no top-level mutation).
   │
-  └─ Lean backend (exe `py2lean`)      JSON IR → Lean Syntax → pretty-printed Lean text.
+  └─ Lean backend (exe `py2lean`)      type inference (`TypeInfer`, the `inferTypes` task) stamps
+                                       types on the IR; then JSON IR → Lean Syntax → Lean text.
 ```
+
+Type annotation is NOT a Python pre-pass. It was once (`annotate_python.py`, now deleted); the Lean
+`TypeInfer` library does the whole job. `src/typeinfer/annotate.py` is unrelated — it writes inferred
+types back out as PEP 484 annotations on the Python source, the opposite direction.
 
 The driver boots **one persistent Lean backend process** and streams JSON translation requests to
 it (one per top-level statement), so Lean isn't restarted per node.
@@ -78,8 +87,8 @@ case-insensitive filesystems.) Install it with `uv pip install -e '.[server]'`.
   `.claude/skills/verify-python/`; proving guide: `docs/proving-with-pastalean.md`.
 - `backend/` — everything that talks to Lean: `client.py` (the persistent `py2lean --server`
   process) and `lean.py` (`compile_check` / `run_program` via `lake env lean`).
-- `transpile/` — everything that manipulates Python AST/IR (the three stages above, plus
-  `normalize_loops.py`, `contract_passta.py`, `llm.py`).
+- `transpile/` — everything that manipulates Python AST/IR (the stages above, plus
+  `stateful_iter.py`, `contract_passta.py`, `llm.py`, `contract_qa/`).
 - `prepasses.py` — the optional LLM source rewrites (`--contracts`, `--redesign`).
 - `refute/` — `pastalean refute` (user guide: `docs/refute.md`): Python supplies the program and contracts only. The search is in Lean
   (`PastaLean/PyVerify/Refute/`): **Plausible is the primary engine** (`Obligation.lean`,

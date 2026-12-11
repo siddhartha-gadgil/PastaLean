@@ -41,8 +41,19 @@ jobs:
       - name: Install Python dependencies
         run: uv sync --frozen
 
+      # The tests/ scripts run as plain scripts, not under pytest. Only the two that need no Lean
+      # backend run here; they take a few seconds each and fail fast, before the Mathlib build.
+      # Skipped, because each boots py2lean and would add tens of minutes:
+      #   tests/test_libraries.py       `pastalean run` on every example_scripts/libraries/ program
+      #   tests/test_refute.py          one Lean backend, full refute search per acceptance program
+      #   tests/test_refute_daemon.py   starts and times the warm refute daemon
+      - name: Python tests (no Lean backend)
+        run: |
+          uv run python tests/test_stdin_shapes.py
+          uv run python tests/test_contract_qa.py
+
       - name: Build and Test Lean project
         uses: leanprover/lean-action@v1
         with:
-          test: ${{ github.event_name == 'pull_request' }}
+          test: true
           use-mathlib-cache: true

@@ -2,10 +2,13 @@
 
 Pipeline order (see `driver.translate_to_json`):
 
-    annotate_python   type/scope annotations, run as a subprocess over the original file
+    driver            AST pre-passes: local imports, type-alias erasure, call-only aliases,
+                      stateful iterators (`stateful_iter`), contract stripping
     node_visitor      Python AST → JSON IR
     driver            library-import, effect, real-flow and top-level-state annotations
     toplevel_state    entry-point + state-threading annotations
+
+Types are NOT annotated here: the Lean `TypeInfer` library infers and stamps them on the IR.
 
 `contract_passta` describes the PASSTA contract shim's surface; `llm` holds the optional
 source-rewriting pre-passes (`--contracts` / `--redesign`).

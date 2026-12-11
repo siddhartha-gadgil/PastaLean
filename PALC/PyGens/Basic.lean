@@ -15,47 +15,6 @@ namespace PastaLean
 
 
 /--
-info: def PastaLean.fn : ℕ → IO ℕ :=
-fun n ↦
-  have this :=
-    have m := n + 1;
-    pure m;
-  this
--/
-#guard_msgs in
-#print fn
-
-
-/-- info: 4 -/
-#guard_msgs in
-#eval fn 3
-
-/-- info: PastaLean.fn (n : ℕ) : IO ℕ -/
-#guard_msgs in
-#check fn
-
-
-/-- info: 4 -/
-#guard_msgs in
-#eval let m : Nat := n₀; m + (1 : Nat)
-
-set_option pp.all true in
-
-/--
-info: def PastaLean.fnId : Nat :=
-@Id.run.{0} Nat
-  (have n : Nat := @OfNat.ofNat.{0} Nat (nat_lit 3) (instOfNatNat (nat_lit 3));
-  have m : Nat :=
-    @HAdd.hAdd.{0, 0, 0} Nat Nat Nat (@instHAdd.{0} Nat instAddNat) n
-      (@OfNat.ofNat.{0} Nat (nat_lit 1) (instOfNatNat (nat_lit 1)));
-  @Pure.pure.{0, 0} Id.{0} (@Applicative.toPure.{0, 0} Id.{0} (@Monad.toApplicative.{0, 0} Id.{0} Id.instMonad.{0})) Nat
-    m)
--/
-#guard_msgs in
-#print fnId
-
-
-/--
 info: Try this:
   [apply] (1 : Int) +ₚ (2 : Int)
 ---

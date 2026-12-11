@@ -256,7 +256,24 @@ When adding a new Python feature, ask:
 
 2. Is this a builtin/function name or a method name?
    - builtin -> builtin mapping / `#map_names` and often `PyAPI/CommonProtocols/`
-   - method -> `Attributes.lean`
+   - method -> `Attributes.lean`, plus the tables in step 2a
+
+2a. How many places does a method actually touch? More than two. `Attributes.lean` is the
+    expression-position map only. A pure method such as `str.rpartition` needs four edits: the
+    runtime function, the `Attributes.lean` entry, a return shape in `Libraries/Behaviour.lean`'s
+    `methodBehaviour?`, and an `example_scripts/` program that exercises it. A method that mutates
+    its receiver, such as `list.remove`, needs roughly thirteen edits across ten files: the
+    runtime; `statementMutatorRebuild?` (`PyGens/Calls/CallExpr.lean`); `valueAndMutateMethod?`
+    (`PyGens/Calls/CallShared.lean`) if it also returns a value; `methodBehaviour?` and
+    `builtinMethodReceiver?` (`Libraries/Behaviour.lean`); six separate hardcoded
+    mutating-method name lists (two in `PyGens/UseCases/ControlFlow.lean`, plus
+    `PyGens/UseCases/FuncDef.lean`, `PyGens/Transform/ClosureConvert.lean`,
+    `TypeInfer/Solve/Stamp.lean` and `src/transpile/toplevel_state.py`); and the per-type
+    attribute tables in `TypeInfer/Diagnostics/Exact.lean`. Nothing checks that you edited all of
+    them, and a method wired into only some of them compiles clean and silently drops the
+    mutation. Grep for an existing method of the same shape — `append` for a mutator, `upper` for
+    a pure one — and add yours everywhere that name appears. `Libraries/README.md` documents the
+    same problem on the library side, with the full checklist.
 
 3. Does one Python operation need multiple Lean implementations based on type?
    - yes -> use a typeclass

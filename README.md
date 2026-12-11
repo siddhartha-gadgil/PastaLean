@@ -558,7 +558,7 @@ comparison also exposed that the provable twin's `int(x)` floored instead of tru
 
 ## Libraries
 
-Python libraries are supported by writing Lean definitions for the library's API, plus a `Mapping.lean` that maps each Python member name to its Lean definition. No library names live in the code generator. Shims currently ship for `math`, `bisect`, `collections`, `functools`, `hashlib`, `heapq`, `itertools`, `operator`, `random`, `string`, `sortedcontainers`, `numpy`, `pandas` and `scipy` (`pastalean libraries` lists them).
+Python libraries are supported by writing Lean definitions for the library's API, plus a `Mapping.lean` that maps each Python member name to its Lean definition, plus a behaviour record saying what each member returns and whether it mutates its argument. No library names live in the code generator, except in the special-call layer. Shims currently ship for `bisect`, `collections`, `datetime`, `functools`, `hashlib`, `heapq`, `itertools`, `json`, `math`, `numpy`, `operator`, `pandas`, `random`, `re`, `scipy`, `sortedcontainers` and `string` (`pastalean libraries` lists them).
 
 For example, see the [math](./Libraries/math/) library, which uses Mathlib to implement Python's `math` module.
 
@@ -566,7 +566,7 @@ For example, see the [math](./Libraries/math/) library, which uses Mathlib to im
 
 You have two options, either download a premade Lean library for that Python library(from GitHub) or write your own Lean definitions for the Python library and create Mappings for the functions you want to support.
 
-See [Libraries](./Libraries/) for examples of how to add a library and use it.
+See [Libraries/README.md](./Libraries/README.md) for the six library layouts, the registration checklist, the `TypeBehaviour.lean` / `Mapping.lean` split rule, and what tests a new library is expected to carry.
 
 ## Install
 

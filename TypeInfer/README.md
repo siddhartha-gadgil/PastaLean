@@ -4,8 +4,14 @@ Python doesn't make you write types. Lean insists on them. This little library s
 it works out a Lean type for each Python value, so the generated Lean code compiles instead of
 getting stuck.
 
-That's the whole job. It's a small, self-contained analysis — it depends only on Lean's JSON
-library, nothing from the rest of PastaLean — so the code generator can use it freely.
+That's the whole job. It's a small analysis with a deliberately narrow import surface: Lean's JSON
+library, plus `Libraries.TypeBehaviour` and `Libraries.Behaviour` in `Rules.lean`, which carry the
+return shapes libraries declare about their own members. Those two are the Mathlib-free half of the
+library records — the codegen half, with its checked runtime names, lives in each library's
+`Mapping.lean` and is deliberately not imported here. So nothing from the runtime or the code
+generator reaches this library: the code generator can use it freely, and the standalone `typeinfer`
+binary builds without Mathlib (187 MB, against `py2lean`'s 485 MB). See `Libraries/README.md` for the
+split rule.
 
 ## Why it's needed
 
@@ -252,6 +258,12 @@ a single runtime type that holds any Python value. The function compiles as retu
 fallback*: inference makes it rare, but when a value really is dynamic, boxing means the program
 still compiles instead of failing. (A boxed value can't be reasoned about by the prover, so it's a
 last resort.)
+
+The fallback is total only over the values `PyAny` can represent: `int`, `bool`, `str`, `float`,
+`list`, `dict` and `None`. A `tuple`, a `set` or a class instance has no `PyAny` constructor, so a
+container that widens to `List PyAny` with one of those flowing into it does **not** compile —
+`h = []; h.append((1, 2)); h.append("a")` is rejected, and so is a function whose returns mix a
+tuple with a string. Giving `PyAny` those tags is tracked in `TODO.md`.
 
 ## Is any of this *correct*?
 

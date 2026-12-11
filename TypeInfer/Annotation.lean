@@ -4,8 +4,8 @@ import TypeInfer.PyType
 # Python annotations ↔ `PyType`
 
 `ofAnnotation` reads a type annotation out of the JSON IR, `toAnnotation?` writes one back.
-The pre-pass in `annotate_python.py` has already normalised `typing.List[int]` to `list[int]` and
-`Optional[X]` to `X | None`, so only the builtin generic spellings need handling here.
+`node_visitor` normalises `typing.List[int]` to `list[int]` and `Optional[X]` to `X | None` before
+the IR reaches here, so only the builtin generic spellings need handling.
 -/
 
 namespace TypeInfer

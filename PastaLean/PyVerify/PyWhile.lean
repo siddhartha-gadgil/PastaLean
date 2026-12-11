@@ -12,8 +12,8 @@ This file holds everything about `pyWhile`:
 * `pyWhileFuel` / `pyWhile` — the total combinator (fuel-bounded, structural recursion);
 * `pyWhile_correct` — the Hoare while rule (`Invariant → I`, `Decreases → μ`, test → `c`, post → `Q`);
 * `pyWhile_count` — the **bridge**: a counting `while` over `(acc, i)` equals the range fold that
-  `for i in range(start, stop)` computes. This machine-checks the `while → for` normalization
-  (`src/normalize_loops.py`): the two loop encodings denote the same value.
+  `for i in range(start, stop)` computes. This machine-checks the `while → for`
+  normalization: the two loop encodings denote the same value.
 -/
 
 namespace PastaLean

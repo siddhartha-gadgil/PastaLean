@@ -102,12 +102,17 @@ per-node error attribution, and lets the driver thread top-level state between s
 
 ## 4. Annotate the Python *before* translating
 
-**The choice.** Before any Lean is produced, a pre-pass (`src/annotate_python.py`, built on
-`libcst` + `pyrefly` for type stubs) rewrites the Python *source* to add explicit type
-annotations to parameters, returns, and variables, using flow analysis to infer what the user
-left implicit. A second family of passes in `src/transpile/driver.py` then stamps the JSON AST with derived
-facts: which names are mutated, which functions are real-valued (`_real_fn`), and each node's
-`effect_mode` (`"except"` / `"io"`).
+**The choice.** Every binder's type is settled in one pass over the whole module, before any Lean
+syntax is produced. A family of passes in `src/transpile/driver.py` stamps the JSON IR with derived
+facts — which names are mutated, which functions are real-valued (`_real_fn`), each node's
+`effect_mode` (`"except"` / `"io"`) — and the `inferTypes` task stamps the inferred types.
+
+*Implementation note.* This was originally a Python source rewrite (`src/annotate_python.py`, built
+on `libcst` + `pyrefly`) that added explicit PEP 484 annotations to the source before parsing. That
+file no longer exists: the Lean `TypeInfer` library (§27 below) does the whole job on the IR, and the
+driver parses the source as-is. The rationale below is unchanged by the move. `src/typeinfer/annotate.py`
+runs the opposite direction — it writes `TypeInfer`'s results back out as annotations on
+the Python source, for the user to read.
 
 **Why.** Lean is statically typed; Python often isn't annotated. Somewhere between the two, every
 binder needs a type. Recovering it *once*, up front, where we have the whole function in view and
@@ -151,7 +156,18 @@ on the Python side, so `scipy.special` is known to belong to supported `scipy`).
 
 **Why not implement library functions inside the generator.** Then every function would entangle
 "what it computes" with "how the call site is emitted", the two would drift, and each new library
-would touch the codegen core. The table keeps the blast radius of a new library to two files.
+would touch the codegen core. The table keeps the codegen core out of the blast radius of a new
+library.
+
+The blast radius itself is wider than the two files you might expect from the paragraph above. A new
+pure function library is seven edit sites across five files in two languages: its own `*Def.lean` and
+`Mapping.lean`, an import plus a `pythonLibraryMap?` arm plus a `memberBehaviour?` arm in
+`Libraries/Registry.lean`, a `<lib>Behaviour?` record plus a `memberTypeBehaviour?` arm in
+`Libraries/TypeBehaviour.lean`, and — for transcendentals or nested namespaces —
+`src/transpile/driver.py`. Nothing checks that you did all of them. `Libraries/README.md` has the
+full checklist. The machinery to collapse this already exists in the repo:
+`registerBuiltinAttribute` backs `@[py_convert …]` and `@[pygen …]`, and libraries could register
+the same way instead of being enumerated in `match moduleName with` arms.
 
 ---
 
@@ -782,15 +798,27 @@ by mutation — the inference side of an in-place mutation), `mutator` (how the 
 that mutation at runtime), `infiniteIter` (unbounded-iterator shape for the desugarer), and
 `keyedVariant` (the `*Key` shim to route to when called with `key=`). A **method's receiver is
 argument 0**, so `xs.append(v)` and `heappush(h, v)` share the same record and the same `push 0 1`
-rule. Each **library declares its members in its own `Mapping.lean`** (`heapqBehaviour?`,
-`itertoolsBehaviour?`, …) as named return-*shape* combinators (`listOf 0`, `push 0 1`), not raw
-lambdas; builtins live in `builtinBehaviour?`. `Registry` aggregates them (`bareBehaviour?` for a bare
-`Name` call, `memberBehaviour?` for a qualified `module.member`) and **derives** the engine's old views
-(`libraryMemberReturn?`/`libraryMutator?`/`libraryInfiniteIter?`) as one-field projections — so every
+rule. A library declares its members as named return-*shape* combinators (`listOf 0`, `push 0 1`),
+not raw lambdas; builtins live in `builtinBehaviour?`. Two aggregators read those declarations —
+`Registry.memberBehaviour?` / `bareBehaviour?` for codegen, `TypeBehaviour.memberTypeBehaviour?` /
+`bareTypeBehaviour?` for inference — and **derive** the engine's old views
+(`libraryMemberReturn?`/`libraryMutator?`/`libraryInfiniteIter?`) as one-field projections, so every
 call site, in the inference engine *and* the code generator, reads the single record and **names no
-specific library**. Adding a library member's whole behaviour is one entry in that library's file.
-(`math`/`scipy`/`numpy` stay *qualified-only* — kept out of `bareBehaviour?` — so a user function
-named `pow`/`sqrt`/`dot` is not shadowed.)
+specific library**. (`math`/`scipy`/`numpy` stay *qualified-only* — kept out of `bareBehaviour?` — so
+a user function named `pow`/`sqrt`/`dot` is not shadowed.)
+
+**Where the record physically lives: the `TypeBehaviour` split.** The records are kept in two files,
+split not by inference-versus-codegen but by whether a record carries a *checked* Lean name.
+`mutator` and `keyedVariant` do (`` ``Converted.heapify ``), and elaborating one drags the library's
+runtime shim — and through it Mathlib — into the import closure, so records with either stay in the
+library's own `Libraries/<lib>/Mapping.lean` (`bisectBehaviour?`, `heapqBehaviour?`). Every other
+record goes in `Libraries/TypeBehaviour.lean`, which imports only `TypeInfer.PyType` and
+`Libraries.Behaviour` — including codegen fields that name nothing, such as `itertools`'s
+`infiniteIter` and `hashlib`'s `constructsObject`. `TypeInfer/Rules.lean` imports
+`Libraries.TypeBehaviour` and `Libraries.Behaviour` and not `Libraries.Registry`, so the standalone
+`typeinfer` binary stays Mathlib-free: 187 MB against `py2lean`'s 485 MB. A member needing a name
+*and* a return shape is therefore declared twice — `heapq` is the only one today — and nothing checks
+that the two declarations agree. `Libraries/README.md` has the rule and the failure modes.
 
 **Why `List PyType → PyType` directly, not a neutral encoding.** `Libraries` may depend on
 `TypeInfer.PyType` (numpy/scipy/math Mappings already did), so a library expresses its return shape
