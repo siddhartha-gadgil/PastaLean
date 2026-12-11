@@ -318,6 +318,22 @@ def mutatingMethodDoElem (recvJson : Json)
   let recvTerm ← getCode recvJson `term
   assignBackToReceiver recvJson (← mkNewValue recvTerm)
 
+/-- `del recv[k]` where `recv` is a field, a nested subscript or a heap ref (`del self.d[k]`,
+`del g[i][j]`): rebuild `recv` through its receiver chain, as an in-place method does. `deleteSyntax`
+emits this node for every subscript target whose container is not a plain name. -/
+@[pygen "SubscriptDelete"]
+def subscriptDeleteSyntax : (kind : SyntaxNodeKind) → Json →
+    PygenM (TSyntax kind)
+  | `doElem, json => do
+    let .ok containerJson := json.getObjVal? "value" | throwError
+      s!"SubscriptDelete node is missing a 'value' field: {json}"
+    let .ok sliceJson := json.getObjVal? "slice" | throwError
+      s!"SubscriptDelete node is missing a 'slice' field: {json}"
+    let indexCode ← getCode sliceJson `term
+    let delIdent := mkIdent ``PastaLean.pyDelItem
+    mutatingMethodDoElem containerJson fun c => `($delIdent $c $indexCode)
+  | _, _ => throwError "SubscriptDelete is only a statement."
+
 /-- An in-place mutating method used AS A STATEMENT: the runtime function that rebuilds the receiver
 (`recv := fn recv args…`) and the accepted positional-arg counts. Pure mutators (`append`, `clear`,
 …) and value+rest mutators (`pop`, `popleft`) are handled uniformly — in statement position both

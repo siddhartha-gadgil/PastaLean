@@ -443,6 +443,12 @@ def js₀ := json% {
   "value": 1
 }
 
+/-- Whether a `del` target is a subscript or an attribute: a change that has to be stored back. -/
+def deleteTargetNeedsStore (target : Json) : Bool :=
+  match target.getObjValAs? String "node_type" with
+  | .ok "Subscript" | .ok "Attribute" => true
+  | _ => false
+
 /- map to noop-/
 @[pygen "Delete"]
 def deleteSyntax : (kind : SyntaxNodeKind) → Json →
@@ -450,19 +456,25 @@ def deleteSyntax : (kind : SyntaxNodeKind) → Json →
   | `term, json => do
     let .ok targetsJson := json.getObjValAs? Json "targets" | throwError
       s!"Delete node does not have a 'targets' field or it is not a JSON value: {json}"
+    -- A subscript or attribute target must be stored back, which a term cannot do; a function body
+    -- then falls over to the monadic lowering, as for `pop`.
+    if let .arr arr := targetsJson then
+      if arr.any deleteTargetNeedsStore then
+        throwError "A module-level `del` of a subscript or attribute is not supported; put it \
+          inside a function."
     let _ ← match targetsJson with
       | .arr arr => arr.mapM (fun targetJson => getCode targetJson `term)
       | _ => throwError s!"Delete node 'targets' field is not an array: {targetsJson}"
-    -- We currently do not support deletion semantics, so we simply return `()`.
+    -- `del x` on a plain name is a binding removal with no runtime effect here, so return `()`.
     `(())
   | `doElem, json => do
     let .ok targetsJson := json.getObjValAs? Json "targets" | throwError
       s!"Delete node does not have a 'targets' field or it is not a JSON value: {json}"
     let .ok targets := targetsJson.getArr? | throwError
       s!"Delete node 'targets' field is not an array: {targetsJson}"
-    -- `del container[i]` removes an element: rebuild and reassign the (mut) container variable.
-    -- `del x` on a plain name is a binding removal with no runtime effect here. Other targets
-    -- (slices, attributes) are not supported and stay no-ops.
+    -- `del container[i]` removes an element: rebuild and reassign the (mut) container variable, or
+    -- rebuild the receiver chain when the container is a field or a nested subscript. `del x` on a
+    -- plain name is a binding removal with no runtime effect here. A slice or an attribute is refused.
     let mut elems : Array (TSyntax `doElem) := #[]
     for target in targets do
       if target.getObjValAs? String "node_type" == .ok "Subscript" then
@@ -470,24 +482,37 @@ def deleteSyntax : (kind : SyntaxNodeKind) → Json →
           s!"del target Subscript is missing a 'value' field: {target}"
         let .ok sliceJson := target.getObjValAs? Json "slice" | throwError
           s!"del target Subscript is missing a 'slice' field: {target}"
-        if containerJson.getObjValAs? String "node_type" == .ok "Name"
-            && sliceJson.getObjValAs? String "node_type" != .ok "Slice" then
+        if sliceJson.getObjValAs? String "node_type" == .ok "Slice" then
+          throwError "Deleting a slice (`del xs[a:b]`) is not supported yet."
+        else if containerJson.getObjValAs? String "node_type" == .ok "Name" then
           let containerIdent ← getCode containerJson `ident
           let indexCode ← getCode sliceJson `term
           let delIdent := mkIdent ``PastaLean.pyDelItem
           elems := elems.push (← `(doElem| $containerIdent:ident := $delIdent $containerIdent $indexCode))
         else
-          elems := elems.push (← `(doElem| let _ := ()))
+          -- `del self.d[k]`, `del g[i][j]`: the `SubscriptDelete` generator (in the Calls layer, which
+          -- this file cannot import) rebuilds the receiver chain as an in-place method does.
+          let node := Json.mkObj [("node_type", Json.str "SubscriptDelete"),
+            ("value", containerJson), ("slice", sliceJson)]
+          elems := elems.push (← getCode node `doElem)
+      else if target.getObjValAs? String "node_type" == .ok "Attribute" then
+        throwError "Deleting an attribute (`del obj.name`) is not supported under value semantics."
       else
         elems := elems.push (← `(doElem| let _ := ()))
     pure ⟨mkNullNode (elems.map TSyntax.raw)⟩
   | `command, json => do
     let .ok targetsJson := json.getObjValAs? Json "targets" | throwError
       s!"Delete node does not have a 'targets' field or it is not a JSON value: {json}"
+    -- A subscript or attribute target would change a module-level value that has no top-level form to
+    -- store the change back into.
+    if let .arr arr := targetsJson then
+      if arr.any deleteTargetNeedsStore then
+        throwError "A module-level `del` of a subscript or attribute is not supported; put it \
+          inside a function."
     let _ ← match targetsJson with
       | .arr arr => arr.mapM (fun targetJson => getCode targetJson `term)
       | _ => throwError s!"Delete node 'targets' field is not an array: {targetsJson}"
-    -- We currently do not support deletion semantics, so we simply return `()`.
+    -- `del x` on a plain name is a binding removal with no runtime effect here, so emit `def del := ()`.
     `(command| def del := ())
   | _, _ => throwError s!"Unsupported syntax category for Delete node"
 /-- Detect the JSON encoding of Python's `None`. -/
