@@ -139,6 +139,17 @@ open PastaLean
   == String.ofList ['r', Char.ofNat 0x3000]
 #guard pyStringRstrip (String.ofList [Char.ofNat 0x3000, 'r', Char.ofNat 0x3000])
   == String.ofList [Char.ofNat 0x3000, 'r']
+-- An explicit `" "` is a character set, not the no-argument marker: only U+0020 is removed.
+#guard pyStringStrip (String.ofList [Char.ofNat 0x3000]) " " == String.ofList [Char.ofNat 0x3000]
+#guard pyStringStrip (String.ofList [Char.ofNat 0x3000]) == ""
+#guard pyStringStrip "\ta\t" " " == "\ta\t"
+#guard pyStringStrip "  a  " " " == "a"
+#guard pyStringLstrip (String.ofList [' ', Char.ofNat 0x3000, 'r']) " "
+  == String.ofList [Char.ofNat 0x3000, 'r']
+#guard pyStringRstrip (String.ofList ['r', Char.ofNat 0x3000, ' ']) " "
+  == String.ofList ['r', Char.ofNat 0x3000]
+#guard pyStrip "\ta\t" " " == "\ta\t"
+#guard pyStrip "\ta\t" == "a"
 #guard pyIsWhitespace (String.ofList [Char.ofNat 0x1680]) == true
 #guard pyIsWhitespace (String.ofList [Char.ofNat 0x202f, Char.ofNat 0x205f]) == true
 #guard pyIsWhitespace (String.ofList [Char.ofNat 0x200b]) == false

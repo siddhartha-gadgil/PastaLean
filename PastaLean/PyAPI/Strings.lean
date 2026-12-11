@@ -155,30 +155,33 @@ def pyStringExpandtabs (s : String) (tabsize : Int := 8) : String :=
         go rest col' (c :: accRev)
   String.ofList (go s.toList 0 []).reverse
 
+/-- Default `chars` for no argument: strip whitespace. An explicit `" "` is a character set. -/
+def stripNoCharsSentinel : String := "\x00\x00PASTA_STRIP_WS\x00\x00"
+
 /--
 Concrete string implementation for Python `strip`.
 
 When `chars` is omitted, Python strips surrounding whitespace. When `chars` is given,
 Python treats it as a set of characters to trim from both ends.
 -/
-def pyStringStrip : String → (chars : String := " ") → String
+def pyStringStrip : String → (chars : String := stripNoCharsSentinel) → String
   | s, chars =>
-      if chars = " " then
+      if chars = stripNoCharsSentinel then
         stripBy isPyWhitespace s
       else
         let stripCharSet := chars.toList
         stripBy (fun c => stripCharSet.contains c) s
 
 /-- Python `lstrip`: drop leading whitespace, or leading characters from `chars`. -/
-def pyStringLstrip : String → (chars : String := " ") → String
+def pyStringLstrip : String → (chars : String := stripNoCharsSentinel) → String
   | s, chars =>
-      let p := if chars = " " then isPyWhitespace else (fun c => chars.toList.contains c)
+      let p := if chars = stripNoCharsSentinel then isPyWhitespace else (fun c => chars.toList.contains c)
       String.ofList (stripLeftBy p s.toList)
 
 /-- Python `rstrip`: drop trailing whitespace, or trailing characters from `chars`. -/
-def pyStringRstrip : String → (chars : String := " ") → String
+def pyStringRstrip : String → (chars : String := stripNoCharsSentinel) → String
   | s, chars =>
-      let p := if chars = " " then isPyWhitespace else (fun c => chars.toList.contains c)
+      let p := if chars = stripNoCharsSentinel then isPyWhitespace else (fun c => chars.toList.contains c)
       String.ofList (stripLeftBy p s.toList.reverse).reverse
 
 /-- Clamp a Python slice bound (negative counts from the end) into `[0, n]`. -/
@@ -313,9 +316,7 @@ def pyStringSplit : String → (sep : String := splitNoSepSentinel) → List Str
         else
           s.splitOn sep
 
-/-- Line-boundary characters of Python `str.splitlines` (`\r\n` counts as ONE boundary): LF, VT, FF,
-CR, FS/GS/RS (U+001C-U+001E), NEL (U+0085), LINE SEPARATOR (U+2028) and PARAGRAPH SEPARATOR (U+2029).
-U+001F and the other `strip` blanks are not line boundaries. -/
+/-- The code points `str.splitlines` splits at; U+001F is whitespace but not a boundary. -/
 private def isPyLineBoundary (c : Char) : Bool :=
   c = '\n' || c = '\r'
     || c.val == 0x0b || c.val == 0x0c || c.val == 0x1c || c.val == 0x1d
@@ -353,7 +354,7 @@ def pyReplace : String → (old : String) → (new : String) → String :=
   pyStringReplace
 
 /-- Public runtime surface for Python `strip`. -/
-def pyStrip : String → (chars : String := " ") → String
+def pyStrip : String → (chars : String := stripNoCharsSentinel) → String
   | s, chars => pyStringStrip s chars
 
 def pyStringCount : String → (sub : String) → Int
