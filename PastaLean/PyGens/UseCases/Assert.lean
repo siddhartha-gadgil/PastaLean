@@ -23,37 +23,24 @@ def assertMessageTerm (json : Json) : PygenM (TSyntax `term) := do
       `($(mkIdent ``PastaLean.pyStr) $msgCode)
   | none => `("")
 
-/-- What a failing `assert` evaluates to where no handler can observe it: the default of the result
-type, after logging the error kind (`pyPanic` splits the kind off at the first colon). -/
-def assertPanicTerm (json : Json) : PygenM (TSyntax `term) := do
-  let panicIdent := mkIdent ``PastaLean.pyPanic
-  match jsonFieldOption json "msg" with
-  | some _ =>
-      let msgTerm ← assertMessageTerm json
-      `($panicIdent ("AssertionError: " ++ $msgTerm))
-  | none => `($panicIdent "AssertionError")
-
 @[pygen "Assert"]
 def assertSyntax : (kind : SyntaxNodeKind) → Json →
     PygenM (TSyntax kind)
     | `doElem, json => do
+        -- The runnable `'rn` / `--mode run` (approx) twin drops an `assert` the driver did not mark
+        -- `_raising_op`, before its test is lowered: it is a proof obligation of the prove (exact)
+        -- version, kept below. A marked assert sits where a handler can observe it and its test and
+        -- message cannot raise first, so it throws `AssertionError` when the test fails.
+        if (← getNumericMode) == .approx && !(isRaisingOpJson json) then
+          return ← `(doElem| let _ := ())
         let .ok testJson := json.getObjValAs? Json "test" |
           throwError
           s!"Assert node does not have a 'test' field or it is not a JSON value: {json}"
-        -- The runnable `'rn` / `--mode run` (approx) twin is what executes, so a failing `assert` must
-        -- take effect there; the prove (exact) version keeps the obligation below.
         if (← getNumericMode) == .approx then
           let condTerm ← assertConditionTerm testJson
-          -- An assert the driver marked `_raising_op` sits where a handler can observe it: it throws
-          -- `AssertionError`. Any other failing assert returns the default of the result type after
-          -- logging the kind, like a total runtime operation. The early `return` makes the check
-          -- control flow, so a pure check cannot be erased as dead code.
-          if isRaisingOpJson json then
-            let msgTerm ← assertMessageTerm json
-            let excTerm ← `($(mkIdent ``PastaLean.PyException.Raise) "AssertionError" $msgTerm)
-            return ← `(doElem| if $condTerm then pure () else throw $excTerm)
-          let panicTerm ← assertPanicTerm json
-          return ← `(doElem| if $condTerm then pure () else return $panicTerm)
+          let msgTerm ← assertMessageTerm json
+          let excTerm ← `($(mkIdent ``PastaLean.PyException.Raise) "AssertionError" $msgTerm)
+          return ← `(doElem| if $condTerm then pure () else throw $excTerm)
         let testTerm ← withPropCondition true (getCode testJson `term)
         let hName := mkIdent (← freshName `ht)
         `(doElem | have $hName : $testTerm := by
@@ -81,21 +68,19 @@ def assertSyntax : (kind : SyntaxNodeKind) → Json →
 rest of the body lowers to `have ht : … := by taste?; <rest>`, exactly the way `Head_Assign` threads
 `let x := v; <rest>`. This is what keeps an assert-bearing function NON-monadic (no `Id.run do`) when
 its other statements are pure — only the absence of this generator previously forced the monadic
-fallback. The run twin (approx) tests the condition instead: the rest when it holds, else the default
-of the result type after logging `AssertionError` (see `assertSyntax`). -/
+fallback. The run twin (approx) drops the obligation and continues with the rest. -/
 @[pygen "Head_Assert"]
 def assertHeadSyntax : (kind : SyntaxNodeKind) → Json →
     PygenM (TSyntax kind)
     | `term, json => do
         let .ok rest := json.getObjValAs? (List Json) "rest" | throwError
           s!"Assert node does not have a 'rest' field or it is not a JSON value: {json}"
+        -- Run twin drops the obligation and continues with the rest. An assert the driver marked makes
+        -- its function raise, so `assertSyntax` lowers it in a `do` block and it never reaches this path.
+        if (← getNumericMode) == .approx then
+          return ← (if rest.isEmpty then `(()) else withoutCheck do getCode (← splitList rest) `term)
         let .ok testJson := json.getObjValAs? Json "test" | throwError
           s!"Assert node does not have a 'test' field or it is not a JSON value: {json}"
-        if (← getNumericMode) == .approx then
-          let condTerm ← assertConditionTerm testJson
-          let tailCode ← if rest.isEmpty then `(()) else withoutCheck do getCode (← splitList rest) `term
-          let panicTerm ← assertPanicTerm json
-          return ← `(if $condTerm then $tailCode else $panicTerm)
         -- Allocate this assert's `ht` name BEFORE lowering the rest, so the names ascend in body
         -- order (`ht_1; ht_2; …`); lowering the rest first would number them in reverse.
         let hName := mkIdent (← freshName `ht)

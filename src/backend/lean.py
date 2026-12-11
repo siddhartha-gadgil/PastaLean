@@ -6,7 +6,6 @@ Libraries and Mathlib on `LEAN_PATH`. The generated file itself may live anywher
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 import tempfile
@@ -15,12 +14,6 @@ from pathlib import Path
 
 from ..paths import REPO_ROOT, lake_executable
 from ..refute.limits import apply_memory_cap
-
-#: Set in the environment of a program that `run_program` executes. A runtime error that Python would
-#: raise and nothing catches (`pyPanic` in `PastaLean/PyAPI/PyPanic.lean`) then ends the program with
-#: status 1 after flushing what it printed, instead of continuing with a default value. Compile checks
-#: and the refute runs never set it: refute reads the error kind after a panic that did not stop the run.
-PANIC_EXIT_ENV = "PASTALEAN_PANIC_EXIT"
 
 # `file.lean:12:4: error: unknown identifier 'foo'`, or with Lean's diagnostic code:
 # `file.lean:12:4: error(lean.unknownIdentifier): Unknown identifier 'foo'`
@@ -155,8 +148,7 @@ def run_program(
     repo_root: Path = REPO_ROOT,
     timeout: float | None = 600.0,
 ) -> RunResult:
-    """Execute a generated program's `main` with `lake env lean --run`. A runtime error that nothing in the
-    program catches ends it with status 1 (see `PANIC_EXIT_ENV`)."""
+    """Execute a generated program's `main` with `lake env lean --run`."""
     temps: list[Path] = []
     try:
         if lean_path is not None:
@@ -171,7 +163,6 @@ def run_program(
                 capture_output=True,
                 timeout=timeout,
                 preexec_fn=apply_memory_cap,
-                env={**os.environ, PANIC_EXIT_ENV: "1"},
             )
         except subprocess.TimeoutExpired as err:
             return RunResult(

@@ -504,8 +504,9 @@ instance : PyFloorDiv Bool Int Int where floorDiv a b := if b == 0 then pyBoolTo
 instance : PyFloorDiv Int Bool Int where floorDiv a b := if pyBoolToInt b == 0 then a else Int.fdiv a (pyBoolToInt b)
 
 /-! The raising forms of `/`, `//` and `%`: a zero divisor raises `ZeroDivisionError` through the
-surrounding exception monad instead of the total operator's `pyPanic` default. Codegen emits them only
-where the program can observe the exception (inside a `try` body, or in a function it calls). -/
+surrounding exception monad instead of the total operator's `pyPanic` default, with CPython's message
+(`float division by zero` and the like when either operand is a float). Codegen emits them only where
+the program can observe the exception (inside a `try` body, or in a function it calls). -/
 
 /-- Is this divisor zero, as Python decides when it raises `ZeroDivisionError`? -/
 class PyIsZero (β : Type) where
@@ -520,25 +521,41 @@ instance : PyIsZero Bool := ⟨fun b => b == false⟩
 -- like the total ones.
 instance (priority := low) {β : Type} : PyIsZero β := ⟨fun _ => false⟩
 
+/-- Is this operand a Python `float` (`Float` in the run twin, `Rat` in the exact twin)? CPython's
+`ZeroDivisionError` message names the float operation when either operand is one. -/
+class PyFloatLike (α : Type) where
+  isFloat : α → Bool
+
+instance : PyFloatLike Float := ⟨fun _ => true⟩
+instance : PyFloatLike Rat := ⟨fun _ => true⟩
+-- Every other operand type (`Int`, `Nat`, `Bool`) is an `int` to Python.
+instance (priority := low) {α : Type} : PyFloatLike α := ⟨fun _ => false⟩
+
 /-- `a // b`, raising `ZeroDivisionError` on a zero divisor. -/
-def pyFloorDivE {α β γ : Type} {m : Type → Type} [PyFloorDiv α β γ] [PyIsZero β] [Monad m]
-    [MonadExcept PyException m] (a : α) (b : β) : m γ :=
+def pyFloorDivE {α β γ : Type} {m : Type → Type} [PyFloorDiv α β γ] [PyIsZero β] [PyFloatLike α]
+    [PyFloatLike β] [Monad m] [MonadExcept PyException m] (a : α) (b : β) : m γ :=
   if PyIsZero.isZero b then
-    throw (PyException.Raise "ZeroDivisionError" "integer division or modulo by zero")
+    throw (PyException.Raise "ZeroDivisionError"
+      (if PyFloatLike.isFloat a || PyFloatLike.isFloat b then "float floor division by zero"
+       else "integer division or modulo by zero"))
   else pure (pyFloorDiv a b)
 
 /-- `a % b`, raising `ZeroDivisionError` on a zero divisor. -/
-def pyModE {α β γ : Type} {m : Type → Type} [PyModulo α β γ] [PyIsZero β] [Monad m]
-    [MonadExcept PyException m] (a : α) (b : β) : m γ :=
+def pyModE {α β γ : Type} {m : Type → Type} [PyModulo α β γ] [PyIsZero β] [PyFloatLike α]
+    [PyFloatLike β] [Monad m] [MonadExcept PyException m] (a : α) (b : β) : m γ :=
   if PyIsZero.isZero b then
-    throw (PyException.Raise "ZeroDivisionError" "integer modulo by zero")
+    throw (PyException.Raise "ZeroDivisionError"
+      (if PyFloatLike.isFloat a || PyFloatLike.isFloat b then "float modulo by zero"
+       else "integer modulo by zero"))
   else pure (a %ₚ b)
 
 /-- `a / b` (exact twin), raising `ZeroDivisionError` on a zero divisor. -/
-def pyDivE {α β γ : Type} {m : Type → Type} [PyHDiv α β γ] [PyIsZero β] [Monad m]
-    [MonadExcept PyException m] (a : α) (b : β) : m γ :=
+def pyDivE {α β γ : Type} {m : Type → Type} [PyHDiv α β γ] [PyIsZero β] [PyFloatLike α]
+    [PyFloatLike β] [Monad m] [MonadExcept PyException m] (a : α) (b : β) : m γ :=
   if PyIsZero.isZero b then
-    throw (PyException.Raise "ZeroDivisionError" "division by zero")
+    throw (PyException.Raise "ZeroDivisionError"
+      (if PyFloatLike.isFloat a || PyFloatLike.isFloat b then "float division by zero"
+       else "division by zero"))
   else pure (a /ₚ b)
 
 /-!

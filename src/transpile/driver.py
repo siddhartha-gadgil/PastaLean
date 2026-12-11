@@ -506,6 +506,43 @@ def _user_calls(node, names):
     return found
 
 
+#: Comparisons CPython evaluates for any two operands without raising. An ordering comparison or a
+#: membership test raises `TypeError` for operands it cannot compare, such as a boxed `str` and a boxed
+#: `int`, where the translation reads `False` (`PyAny.cmp` has no order for them).
+_NON_RAISING_COMPARE_OPS = frozenset({"eq", "ne", "is", "isnot"})
+
+
+def _cannot_raise(node):
+    """Whether CPython evaluates `node` without raising, whatever its names hold: names, literals, a sign on a
+    numeric literal, `not`, `and`, `or`, `==`, `!=`, `is`, `is not` and f-strings without a format spec or a
+    conversion (`!r` and `!s` reach the IR as calls), built from such parts. A call, a subscript, an
+    attribute, arithmetic and anything else could raise first."""
+    if not isinstance(node, dict):
+        return False
+    kind = node.get("node_type")
+    if kind in {"Name", "Constant"}:
+        return True
+    if kind == "UnaryOp":
+        if node.get("op") == "not":
+            return _cannot_raise(node.get("operand"))
+        return _numeric_literal(node) is not None
+    if kind == "Compare":
+        return (node.get("op") in _NON_RAISING_COMPARE_OPS
+                and _cannot_raise(node.get("left")) and _cannot_raise(node.get("right")))
+    if kind in {"BoolOp", "JoinedStr"}:
+        return all(_cannot_raise(part) for part in node.get("values") or [])
+    if kind == "FormattedValue":
+        return "format_spec" not in node and _cannot_raise(node.get("value"))
+    return False
+
+
+def _assert_parts_cannot_raise(stmt):
+    """Whether an `assert`'s test and message evaluate without raising (see `_cannot_raise`). The scan does not
+    look inside them, so only such an assert raises `AssertionError` and nothing else first."""
+    msg = stmt.get("msg")
+    return _cannot_raise(stmt.get("test")) and (msg is None or _cannot_raise(msg))
+
+
 def _raising_unit_ok(fn):
     """Whether `annotate_raising_operations` may mark operations in `fn`. Decorated functions (memoized,
     properties, ...), generators, functions that define a function or a class inside themselves (closures
@@ -575,8 +612,11 @@ class _RaisingScan:
             self.expr(stmt.get("value"), in_try)
         elif kind == "Assert":
             # A failing assert throws `AssertionError` in the run twin. Its test and message are not
-            # scanned: the prove twin lowers the test as a proposition, which cannot hold an await.
-            self.ops.append((stmt, in_try))
+            # scanned (the prove twin lowers the test as a proposition, which cannot hold an await), so
+            # only an assert whose test and message cannot raise first is marked. The run twin leaves any
+            # other assert out, as it always did.
+            if _assert_parts_cannot_raise(stmt):
+                self.ops.append((stmt, in_try))
         elif kind in {"If", "While"}:
             self.expr(stmt.get("test"), in_try)
             self.block(stmt.get("body"), in_try)
@@ -648,10 +688,11 @@ class _RaisingScan:
 def annotate_raising_operations(module_json):
     """Mark the partial operations that a `try` can observe raising: `x[i]` and `d[k]` (`IndexError`,
     `KeyError`), `a // b`, `a % b` and `a / b` (`ZeroDivisionError`), `int(s)` and `float(s)`
-    (`ValueError`), `next(iter(xs))` (`StopIteration`) and `assert` (`AssertionError`).
+    (`ValueError`), `next(iter(xs))` (`StopIteration`) and an `assert` whose test and message cannot
+    raise (`AssertionError`).
 
     The runtime evaluates each of these as a total function that returns a default where Python
-    raises (the run twin of an `assert` used to leave it out altogether), which keeps pure code pure
+    raises (the run twin leaves an `assert` out altogether), which keeps pure code pure
     and provable but means a handler never runs. An operation that sits in a `try` body, or in a
     function that a `try` body calls (directly or through other functions), gets `effect_mode:
     "except"` and `_raising_op: true`. The exception fixpoint that runs next then makes its function
@@ -663,6 +704,8 @@ def annotate_raising_operations(module_json):
     function only if every call of it sits in such a place: a function whose calls or operations would
     land somewhere an await cannot go keeps its total form instead of failing to translate. A division
     by a nonzero literal and a cast of a numeric literal cannot fail, so they keep their total form too.
+    A function that hands a mutated parameter back to its callers (see `annotate_threaded_params`) keeps
+    its total form unless it raises already, and so does every function it calls.
     Class methods, top-level statements outside the `__main__` guard, decorated functions, generators,
     functions that define a function or a class inside themselves and functions with contracts are not
     touched."""
@@ -735,6 +778,8 @@ def annotate_raising_operations(module_json):
         if (node.get("node_type") == "Name" and node.get("id") in names
                 and id(node) not in callee_ids):
             awkward.add(node["id"])
+    # A function that hands a mutated parameter back returns a tuple: it must not start to raise here.
+    awkward |= {name for name, fn in functions.items() if fn.get("_threaded_params")}
 
     # A function that gets an operation to mark, and every function that calls it, becomes
     # exception-effectful. Drop the operations of any function whose effect would reach an awkward call.

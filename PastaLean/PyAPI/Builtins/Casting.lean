@@ -258,9 +258,12 @@ instance : PyTrueDiv Int Bool := ⟨fun a b => pyIntTrueDiv a (if b then 1 else 
 def pyTrueDiv {α β : Type} [PyTrueDiv α β] (a : α) (b : β) : Float := PyTrueDiv.trueDiv a b
 
 /-- Python `a / b` in the run twin, raising `ZeroDivisionError` on a zero divisor. -/
-def pyTrueDivE {α β : Type} {m : Type → Type} [PyTrueDiv α β] [PyIsZero β] [Monad m]
-    [MonadExcept PyException m] (a : α) (b : β) : m Float :=
-  if PyIsZero.isZero b then throw (PyException.Raise "ZeroDivisionError" "division by zero")
+def pyTrueDivE {α β : Type} {m : Type → Type} [PyTrueDiv α β] [PyIsZero β] [PyFloatLike α]
+    [PyFloatLike β] [Monad m] [MonadExcept PyException m] (a : α) (b : β) : m Float :=
+  if PyIsZero.isZero b then
+    throw (PyException.Raise "ZeroDivisionError"
+      (if PyFloatLike.isFloat a || PyFloatLike.isFloat b then "float division by zero"
+       else "division by zero"))
   else pure (pyTrueDiv a b)
 
 /-! ## Exact-mode `float(...)` → `ℚ`

@@ -170,7 +170,7 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
           else if isRaisingOpJson json then
             -- `int(x)` the driver marked `_raising_op`: the raising cast, awaited here because this
             -- branch returns before the generic await below.
-            `((← $(mkIdent ``PastaLean.pyIntE) $arg0))
+            `((← $(mkIdent ``PastaLean.pyIntE):term $arg0))
           else
             `($(mkIdent ``pyInt) $arg0)
       | _, _ =>

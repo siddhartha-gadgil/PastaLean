@@ -380,6 +380,9 @@ instance : PyIsZero PyAny where
     | some (.inr q) => q == 0
     | Option.none => false
 
+/-- A boxed `float` makes the raising division forms name the float operation in their message. -/
+instance : PyFloatLike PyAny := ⟨fun v => match v with | .float _ => true | _ => false⟩
+
 /-! ### Container protocols — delegate to the boxed value's own instance
 
 A boxed slot that is indexed, iterated, or `len`-ed dispatches on the runtime tag and reuses the
@@ -454,6 +457,15 @@ def PyAny.getItemE (v i : PyAny) : Except PyException PyAny :=
       match pyStringGetItem s n with
       | some c => .ok (.str c.toString)
       | Option.none => .error (PyException.Raise "IndexError" "string index out of range")
+  -- A `bool` index is the int `0` or `1` (`["a", "b"][True]` is `"b"`).
+  | .list xs, .bool b =>
+      match pyListGetItem? xs (if b then 1 else 0) with
+      | some x => .ok x
+      | Option.none => .error (PyException.Raise "IndexError" "list index out of range")
+  | .str s, .bool b =>
+      match pyStringGetItem s (if b then 1 else 0) with
+      | some c => .ok (.str c.toString)
+      | Option.none => .error (PyException.Raise "IndexError" "string index out of range")
   | .dict kvs, k =>
       match PyAny.dictGet? kvs k with
       | some x => .ok x
@@ -474,6 +486,10 @@ instance {α : Type} : PyGetItemE (List α) PyAny α where
         match pyListGetItem? xs n with
         | some x => .ok x
         | Option.none => .error (PyException.Raise "IndexError" "list index out of range")
+    | .bool b =>
+        match pyListGetItem? xs (if b then 1 else 0) with
+        | some x => .ok x
+        | Option.none => .error (PyException.Raise "IndexError" "list index out of range")
     | k => .error (PyException.Raise "TypeError" s!"list indices must be integers or slices, not {k.typeName}")
 
 instance : PyGetItemE String PyAny String where
@@ -481,6 +497,10 @@ instance : PyGetItemE String PyAny String where
     match i with
     | .int n =>
         match pyStringGetItem s n with
+        | some c => .ok c.toString
+        | Option.none => .error (PyException.Raise "IndexError" "string index out of range")
+    | .bool b =>
+        match pyStringGetItem s (if b then 1 else 0) with
         | some c => .ok c.toString
         | Option.none => .error (PyException.Raise "IndexError" "string index out of range")
     | k => .error (PyException.Raise "TypeError" s!"string indices must be integers, not '{k.typeName}'")

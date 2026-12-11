@@ -144,13 +144,13 @@ def augAssignSyntax : (kind : SyntaxNodeKind) → Json →
           -- `x %= y` and `x //= y` the driver marked `_raising_op` raise `ZeroDivisionError` on a zero
           -- divisor: the raising form is awaited in place, in the update.
           | "mod" =>
-              if isRaisingOpJson json then `((← $(mkIdent ``PastaLean.pyModE) $curTerm $valueCode))
+              if isRaisingOpJson json then `((← $(mkIdent ``PastaLean.pyModE):term $curTerm $valueCode))
               else `($curTerm %ₚ $valueCode)
           | "pow" => `($curTerm ^ₚ $valueCode)
           | "floordiv" =>
               let floorDivIdent := mkIdent ``PastaLean.pyFloorDiv
               if isRaisingOpJson json then
-                `((← $(mkIdent ``PastaLean.pyFloorDivE) $curTerm $valueCode))
+                `((← $(mkIdent ``PastaLean.pyFloorDivE):term $curTerm $valueCode))
               else `($floorDivIdent $curTerm $valueCode)
           -- AUGASSIGN_MAP spells bitwise ops `and`/`or`/`xor` (vs BINOP's `bitand`/...).
           | "and" => `($(mkIdent ``PastaLean.pyBitAnd) $curTerm $valueCode)

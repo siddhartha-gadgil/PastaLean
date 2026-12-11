@@ -1,4 +1,5 @@
 import PastaLean.PyAPI.PyAny
+import PastaLean.PyAPI.Arrays
 
 open PastaLean
 
@@ -30,6 +31,12 @@ private def msgOf {α : Type} (r : Except PyException α) : Option String :=
 #guard kindOf (pyGetItemE ([] : List Int) (0 : Int) : Except PyException Int) == some "IndexError"
 #guard msgOf (pyGetItemE ([10] : List Int) (5 : Int) : Except PyException Int) == some "list index out of range"
 
+#guard okOf (pyGetItemE (#[10, 20, 30] : Array Int) (1 : Int) : Except PyException Int) == some 20
+#guard okOf (pyGetItemE (#[10, 20, 30] : Array Int) (-1 : Int) : Except PyException Int) == some 30
+#guard kindOf (pyGetItemE (#[10, 20, 30] : Array Int) (3 : Int) : Except PyException Int) == some "IndexError"
+#guard kindOf (pyGetItemE (#[10, 20, 30] : Array Int) (-4 : Int) : Except PyException Int) == some "IndexError"
+#guard msgOf (pyGetItemE (#[] : Array Int) (0 : Int) : Except PyException Int) == some "list index out of range"
+
 #guard okOf (pyGetItemE "abc" (-1 : Int) : Except PyException String) == some "c"
 #guard okOf (pyGetItemE "abc" (0 : Int) : Except PyException String) == some "a"
 #guard kindOf (pyGetItemE "abc" (3 : Int) : Except PyException String) == some "IndexError"
@@ -58,6 +65,13 @@ private def boxedList : PyAny := PyAny.list [PyAny.int 1, PyAny.int 2]
 #guard kindOf (pyGetItemE PyAny.none (PyAny.str "k") : Except PyException PyAny) == some "TypeError"
 #guard msgOf (pyGetItemE PyAny.none (PyAny.str "k") : Except PyException PyAny) ==
   some "'NoneType' object is not subscriptable"
+-- A `bool` index is the int 0 or 1, as in Python (`["a", "b"][True]` is `"b"`).
+#guard okOf (pyGetItemE boxedList (PyAny.bool true) : Except PyException PyAny) == some (PyAny.int 2)
+#guard okOf (pyGetItemE boxedList (PyAny.bool false) : Except PyException PyAny) == some (PyAny.int 1)
+#guard kindOf (pyGetItemE (PyAny.list [PyAny.int 1]) (PyAny.bool true) : Except PyException PyAny) ==
+  some "IndexError"
+#guard okOf (pyGetItemE (PyAny.str "xy") (PyAny.bool true) : Except PyException PyAny) ==
+  some (PyAny.str "y")
 
 /-! ### `next(iter(xs))` -/
 
@@ -104,12 +118,12 @@ private def boxedList : PyAny := PyAny.list [PyAny.int 1, PyAny.int 2]
 #guard kindOf (pyRatE "" : Except PyException Rat) == some "ValueError"
 #guard kindOf (pyRatE "12x" : Except PyException Rat) == some "ValueError"
 
--- The float parser and the exact (rational) parser accept the same texts.
+-- The exact (rational) parser accepts a text exactly when the float parser does: `pyParseRat?` is
+-- built on `pyParseFloat?`, and this pins that coupling against a rational parser of its own.
 #guard ["1.5", " 2 ", "1e3", "abc", "", "inf", "-0.25", "3.", "1_000.5", "12x", "1__0", ".5", "5.",
     "1e", "e3", "--1"].all fun t => (pyParseFloat? t).isSome == (pyParseRat? t).isSome
 
--- The total forms keep their values (a `pyPanic` default on bad text). `pastalean run` sets
--- `PASTALEAN_PANIC_EXIT` so that a panic ends the program; these guards run with it unset.
+-- The total forms keep their values (a `pyPanic` default on bad text).
 #guard pyFloat "oops" == (0.0 : Float)
 #guard pyRat "1.5" == (3 / 2 : Rat)
 #guard pyRat "oops" == (0 : Rat)
@@ -141,3 +155,21 @@ private def boxedList : PyAny := PyAny.list [PyAny.int 1, PyAny.int 2]
 #guard msgOf (pyDivE (1 : Int) (0 : Int) : Except PyException Rat) == some "division by zero"
 #guard okOf (pyTrueDivE (7 : Int) (2 : Int) : Except PyException Float) == some 3.5
 #guard kindOf (pyTrueDivE (1 : Int) (0 : Int) : Except PyException Float) == some "ZeroDivisionError"
+
+-- A float operand makes the message name the float operation, as CPython's does.
+#guard msgOf (pyFloorDivE (7.0 : Float) (0.0 : Float) : Except PyException Float) ==
+  some "float floor division by zero"
+#guard msgOf (pyFloorDivE (7 : Int) (0.0 : Float) : Except PyException Float) ==
+  some "float floor division by zero"
+#guard msgOf (pyModE (7.5 : Float) (0 : Int) : Except PyException Float) == some "float modulo by zero"
+#guard msgOf (pyModE (3 : Rat) (0 : Rat) : Except PyException Rat) == some "float modulo by zero"
+#guard msgOf (pyTrueDivE (1.0 : Float) (0.0 : Float) : Except PyException Float) ==
+  some "float division by zero"
+#guard msgOf (pyTrueDivE (1 : Int) (0.0 : Float) : Except PyException Float) ==
+  some "float division by zero"
+#guard msgOf (pyTrueDivE (1 : Int) (0 : Int) : Except PyException Float) == some "division by zero"
+#guard msgOf (pyDivE (3 : Rat) (0 : Int) : Except PyException Rat) == some "float division by zero"
+#guard msgOf (pyModE (PyAny.float (15 / 2)) (PyAny.int 0) : Except PyException PyAny) ==
+  some "float modulo by zero"
+#guard msgOf (pyFloorDivE (PyAny.int 7) (PyAny.bool false) : Except PyException PyAny) ==
+  some "integer division or modulo by zero"
