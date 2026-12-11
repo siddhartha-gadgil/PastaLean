@@ -958,12 +958,8 @@ def isSliceOfName (v : String) (e : Json) : Bool :=
 
 mutual
 
-/-- Is a list VALUE read out of `v` somewhere in `json` where `Array` backing cannot follow it? A slice
-`v[a:b]`, or for a nested `v` (list depth `depth`) a row `v[i]`, that is passed on, returned or stored meets
-a `List` there: parameters are never array-backed. Iterating a chain, `len`/`sum`/`min`/`max` of it and
-writing through it are polymorphic over the backing, so they are not escapes; `t = v[a:b]` is not one here
-either, and `arrayEligibleVars` checks that `t` is array-backed too. The variable of `for t in v` holds a row
-of `v` and is read the same way. -/
+/-- Is a slice of `v`, or a row of nested `v` (list depth `depth`), passed on, returned or stored?
+Not covered: a slice copy of a `for t in v` row, a row landing in a name bound before the loop. -/
 partial def listValueEscapes (v : String) (depth : Nat) (json : Json) : Bool :=
   -- an expression consumed in place: only what is inside its indices can escape
   let inner (e : Json) : Bool :=
@@ -1140,9 +1136,7 @@ def arrayEligibleVars (env : Env) (fn : Json) : Std.HashSet String := Id.run do
          && !body.any (listValueEscapes name (listDepth ty)) then
         result := result.insert name; changed := true
     unless changed do break
-  -- Shrink: `t = v[a:b]` is an `Array` only if `t` is array-backed too, and a slice-backed var needs its
-  -- source to still be in the set. Drop the members that fail either until nothing changes. A round that
-  -- changes anything drops a member, so `result.size + 1` rounds are enough.
+  -- Shrink: a member needs its slice copies and sources in the set; size + 1 passes suffice.
   for _ in [0:result.size + 1] do
     let mut changed := false
     for name in result.toList do

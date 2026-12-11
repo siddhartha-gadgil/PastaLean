@@ -406,13 +406,7 @@ def defaultLiteralSeed (sigs : Sigs) (fn : Json) : Env := Id.run do
           m := m.insert pn t
   return m
 
-/-! ### Reads under their own `is not None` guard
-
-Local types come from a flow-insensitive join, so `s = x` under `if x is not None:` would type `s` by the
-`Optional` `x`. `stampNotNoneReads` marks each `Name` read that sits where a None test has already passed
-(`_not_none`), and `typeOfExpr` types it by the payload. The regions are the ones `markOptAttrs` and
-`markNarrowed` (Stamp.lean) read through in codegen: an `if x is not None:` body, the matching branch of a
-conditional expression, and the operands after the test in `and`/`or`. -/
+/-! ### Reads under `is not None` guards: a flow-insensitive join would leave them `Optional` -/
 
 /-- `x` when `t` tests the bare name `x` against `None`: `x is not None` / `not (x is None)` when `positive`,
 `x is None` / `not (x is not None)` otherwise. -/
