@@ -171,12 +171,6 @@ partial def localAnnotations (stmts : Array Json) : Std.HashMap String Json :=
     else (nestedBlocks stmt).foldl (fun a block =>
       (localAnnotations block).fold (fun m k v => if m.contains k then m else m.insert k v) a) acc
 
-/-- Python methods that mutate their receiver, so a captured container they are called on is
-mutated rather than merely read. -/
-private def mutatingMethodName (attr : String) : Bool :=
-  #["append", "appendleft", "extend", "insert", "pop", "popleft", "remove", "clear",
-    "sort", "reverse", "add", "discard", "update", "setdefault"].contains attr
-
 /-- Root `Name` id of `x`, `x[i]`, `x.f`, `x[i].g`. -/
 private partial def targetRootName (target : Json) : Option String :=
   match jsonNodeType? target with
@@ -187,10 +181,26 @@ private partial def targetRootName (target : Json) : Option String :=
       | _ => none
   | _ => none
 
-/-- Free functions that mutate their FIRST argument in place (heapq's), so `heappush(pq, x)` mutates
-`pq` even though it is not a method call. -/
-private def mutatingFreeFn (name : String) : Bool :=
-  #["heappush", "heappop", "heapify", "heapreplace", "heappushpop"].contains name
+/-- Does the call `json` mutate `name` in place — a builtin mutating method on it
+(`name.append(…)`), or a library mutator holding it in one of its declared mutated argument slots
+(`heapq.heappush(name, x)`, `insort(name, v)`)? Both halves read a declarative table, so every
+library's mutators count, in either spelling, rather than heapq's five by name. -/
+private def callMutatesName (json : Json) (name : String) : Bool :=
+  match json.getObjVal? "func" with
+  | .ok func =>
+      (jsonNodeType? func == some "Attribute"
+        && (match func.getObjValAs? String "attr" with
+            | .ok attr => Libraries.isBuiltinMutator attr
+            | _ => false)
+        && (match func.getObjVal? "value" with
+            | .ok recv => targetRootName recv == some name
+            | _ => false))
+      || (match libraryMutatorOf? func with
+          | some spec =>
+              let args := (json.getObjValAs? (Array Json) "args").toOption.getD #[]
+              spec.mutates.any (fun i => (args[i]?).any (targetRootName · == some name))
+          | none => false)
+  | _ => false
 
 /-- Does `json` mutate `name`: rebind it, assign through it (`x[i] = v`), call a mutating method on it,
 or pass it as the first arg of a mutating free function (`heappush(x, …)`)? -/
@@ -201,22 +211,7 @@ partial def jsonMutatesCapture (json : Json) (name : String) : Bool :=
         match json.getObjVal? "target" with
         | .ok target => targetRootName target == some name
         | _ => false
-    | some "Call" =>
-        match json.getObjVal? "func" with
-        | .ok func =>
-            (jsonNodeType? func == some "Attribute" &&
-              (match func.getObjValAs? String "attr" with
-               | .ok attr => mutatingMethodName attr
-               | _ => false) &&
-              (match func.getObjVal? "value" with
-               | .ok recv => targetRootName recv == some name
-               | _ => false))
-            || (jsonNodeType? func == some "Name" &&
-                (match func.getObjValAs? String "id" with | .ok id => mutatingFreeFn id | _ => false) &&
-                (match json.getObjValAs? (Array Json) "args" with
-                 | .ok args => (args[0]?).any (targetRootName · == some name)
-                 | _ => false))
-        | _ => false
+    | some "Call" => callMutatesName json name
     | _ => false
   if here then true
   else match json with
@@ -241,17 +236,7 @@ partial def jsonMutatesInPlace (json : Json) (name : String) : Bool :=
     match jsonNodeType? json with
     | some "Assign" | some "AugAssign" | some "AnnAssign" =>
         (json.getObjVal? "target").toOption.any (targetInPlaceMutates · name)
-    | some "Call" =>
-        match json.getObjVal? "func" with
-        | .ok func =>
-            (jsonNodeType? func == some "Attribute" &&
-              (match func.getObjValAs? String "attr" with | .ok a => mutatingMethodName a | _ => false) &&
-              (match func.getObjVal? "value" with | .ok r => targetRootName r == some name | _ => false))
-            || (jsonNodeType? func == some "Name" &&
-                (match func.getObjValAs? String "id" with | .ok id => mutatingFreeFn id | _ => false) &&
-                (match json.getObjValAs? (Array Json) "args" with
-                 | .ok args => (args[0]?).any (targetRootName · == some name) | _ => false))
-        | _ => false
+    | some "Call" => callMutatesName json name
     | _ => false
   if here then true
   else match json with

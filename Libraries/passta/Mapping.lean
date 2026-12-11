@@ -4,16 +4,19 @@ import Libraries.passta.PasstaDef
 namespace Libraries.passta
 
 /-- Library-local registry for contract helper members. -/
-def pythonPasstaMemberMap? (member : String) : Option Lean.Name :=
-  match member with
-  | "Requires"  => some ``pyPassRequires
-  | "Ensures"   => some ``pyPassEnsures
-  | "Invariant" => some ``pyPassInvariant
-  | "Assume"    => some ``pyPassAssume
-  | "Assert"    => some ``pyPassAssert
-  | "Decreases" => some ``pyPassDecreases
-  | "Implies"   => some ``pyImplies
-  | "Old"       => some ``pyOld
-  | _ => none
+def passtaMembers : List (String × Lean.Name) :=
+  [ ("Requires", ``pyPassRequires),
+    ("Ensures", ``pyPassEnsures),
+    ("Invariant", ``pyPassInvariant),
+    ("Assume", ``pyPassAssume),
+    ("Assert", ``pyPassAssert),
+    ("Decreases", ``pyPassDecreases),
+    ("Implies", ``pyImplies),
+    ("Old", ``pyOld)
+  ]
+
+/-- Lookup over `passtaMembers` — the list is the source of truth, so the members stay
+enumerable (`Registry.libraryMembers`). -/
+def pythonPasstaMemberMap? (member : String) : Option Lean.Name := passtaMembers.lookup member
 
 end Libraries.passta

@@ -44,7 +44,7 @@ private def itemStrings (m : Std.HashMap String Int) : List String :=
 
 /-- info: ["left=1", "right=2", "up=3"] -/
 #guard_msgs in
-#eval itemStrings <| pyUpdate (Std.HashMap.ofList [("left", 1)] : Std.HashMap String Int) [("right", 2), ("up", 3)]
+#eval itemStrings <| pyDictUpdate (Std.HashMap.ofList [("left", 1)] : Std.HashMap String Int) [("right", 2), ("up", 3)]
 
 /-- info: some 10 -/
 #guard_msgs in

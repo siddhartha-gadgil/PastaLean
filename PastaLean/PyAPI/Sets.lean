@@ -5,6 +5,9 @@ import PastaLean.PyAPI.CommonProtocols.Membership
 import PastaLean.PyAPI.CommonProtocols.Truthy
 import PastaLean.PyAPI.CommonProtocols.Pop
 import PastaLean.PyAPI.CommonProtocols.Sorting
+import PastaLean.PyAPI.CommonProtocols.Clear
+import PastaLean.PyAPI.CommonProtocols.Remove
+import PastaLean.PyAPI.CommonProtocols.Update
 import PastaLean.PyAPI.PyPrint
 import PastaLean.PyAPI.Operators
 
@@ -63,6 +66,9 @@ def pySetDiscard (s : PySet α) (x : α) : PySet α :=
 /-- Python `s.remove(x)`: like `discard` here (we do not raise `KeyError` on absence). -/
 def pySetRemove (s : PySet α) (x : α) : PySet α := pySetDiscard s x
 
+/-- Python `s.clear()`: the empty set. -/
+def pySetClear (_ : PySet α) : PySet α := PySet.empty
+
 /-! ### Binary set operations (`|`, `&`, `-`, `^`), keeping insertion order of the result. -/
 
 /-- Python set union `a | b`: elements in either set (order: `a` then new elements of `b`). -/
@@ -98,12 +104,18 @@ def pySetSuperset (a b : PySet α) : Bool := pySetSubset b a
 /-- Python `a.isdisjoint(b)`: `a` and `b` share no element. -/
 def pySetIsDisjoint (a b : PySet α) : Bool := a.toList.all (fun x => !b.contains x)
 
+/-- Python `s.update(t)`: absorb `t`'s elements, keeping `s`'s insertion order first. -/
+def pySetUpdate (s t : PySet α) : PySet α := pySetUnion s t
+
 /-! ### Protocol instances — order-observing ones delegate to `toList`; only membership uses `mem`. -/
 
 instance : PyContains (PySet α) α where contains s x := s.mem.contains x
 instance : PyLen (PySet α) where pyLen s := s.toList.length
 instance : PyIterable (PySet α) α where toPyList s := s.toList
 instance : PyTruthy (PySet α) where truthy s := !s.toList.isEmpty
+instance : PyClear (PySet α) where pyClear := pySetClear
+instance : PyRemove (PySet α) α where pyRemove := pySetRemove
+instance : PyUpdate (PySet α) (PySet α) where pyUpdate := pySetUpdate
 instance : BEq (PySet α) where beq a b := pySetEq a b
 
 instance [PyPrintable α] : PyPrintable (PySet α) where

@@ -442,53 +442,6 @@ def js₀ := json% {
   "value": 1
 }
 
-/- map to noop-/
-@[pygen "Delete"]
-def deleteSyntax : (kind : SyntaxNodeKind) → Json →
-    PygenM (TSyntax kind)
-  | `term, json => do
-    let .ok targetsJson := json.getObjValAs? Json "targets" | throwError
-      s!"Delete node does not have a 'targets' field or it is not a JSON value: {json}"
-    let _ ← match targetsJson with
-      | .arr arr => arr.mapM (fun targetJson => getCode targetJson `term)
-      | _ => throwError s!"Delete node 'targets' field is not an array: {targetsJson}"
-    -- We currently do not support deletion semantics, so we simply return `()`.
-    `(())
-  | `doElem, json => do
-    let .ok targetsJson := json.getObjValAs? Json "targets" | throwError
-      s!"Delete node does not have a 'targets' field or it is not a JSON value: {json}"
-    let .ok targets := targetsJson.getArr? | throwError
-      s!"Delete node 'targets' field is not an array: {targetsJson}"
-    -- `del container[i]` removes an element: rebuild and reassign the (mut) container variable.
-    -- `del x` on a plain name is a binding removal with no runtime effect here. Other targets
-    -- (slices, attributes) are not supported and stay no-ops.
-    let mut elems : Array (TSyntax `doElem) := #[]
-    for target in targets do
-      if target.getObjValAs? String "node_type" == .ok "Subscript" then
-        let .ok containerJson := target.getObjValAs? Json "value" | throwError
-          s!"del target Subscript is missing a 'value' field: {target}"
-        let .ok sliceJson := target.getObjValAs? Json "slice" | throwError
-          s!"del target Subscript is missing a 'slice' field: {target}"
-        if containerJson.getObjValAs? String "node_type" == .ok "Name"
-            && sliceJson.getObjValAs? String "node_type" != .ok "Slice" then
-          let containerIdent ← getCode containerJson `ident
-          let indexCode ← getCode sliceJson `term
-          let delIdent := mkIdent ``PastaLean.pyDelItem
-          elems := elems.push (← `(doElem| $containerIdent:ident := $delIdent $containerIdent $indexCode))
-        else
-          elems := elems.push (← `(doElem| let _ := ()))
-      else
-        elems := elems.push (← `(doElem| let _ := ()))
-    pure ⟨mkNullNode (elems.map TSyntax.raw)⟩
-  | `command, json => do
-    let .ok targetsJson := json.getObjValAs? Json "targets" | throwError
-      s!"Delete node does not have a 'targets' field or it is not a JSON value: {json}"
-    let _ ← match targetsJson with
-      | .arr arr => arr.mapM (fun targetJson => getCode targetJson `term)
-      | _ => throwError s!"Delete node 'targets' field is not an array: {targetsJson}"
-    -- We currently do not support deletion semantics, so we simply return `()`.
-    `(command| def del := ())
-  | _, _ => throwError s!"Unsupported syntax category for Delete node"
 /-- Detect the JSON encoding of Python's `None`. -/
 def isNoneConstantJson (json : Json) : Bool :=
   match json.getObjValAs? String "node_type", json.getObjValAs? Json "value" with
@@ -1037,75 +990,6 @@ def onePlusTwoNode := json% {
     }
   }
 
--- @[pygen "Call"]
--- def callSyntax : (kind : SyntaxNodeKind) → Json →
---     PygenM (TSyntax kind)
---   | `term, json => do
---     let .ok funcJson := json.getObjValAs? Json "func" | throwError
---       s!"Call node does not have a 'func' field or it is not a JSON value: {json}"
---     let .ok argsJson := json.getObjValAs? Json "args" | throwError
---       s!"Call node does not have an 'args' field or it is not a JSON value: {json}"
---     let funcCode : TSyntax `term ← match funcJson.getObjValAs? String "node_type", funcJson.getObjValAs? String "id" with
---       | .ok "Name", .ok funcName =>
---           let mappedName ← leanName funcName.toName
---           pure <| (mkIdent mappedName : TSyntax `term)
---       | _, _ =>
---           getCode funcJson `term
---     let mut t ← `($funcCode)
---     let argsCodes ← match argsJson with
---       | .arr arr => arr.mapM (fun argJson => getCode argJson `term)
---       | _ => throwError s!"Call node 'args' field is not an array: {argsJson}"
---     for argCode in argsCodes do
---       t ←  `($t $argCode)
---     let .ok keyWordsJson := json.getObjVal?  "keywords" | throwError
---       s!"Call node does not have a 'keywords' field or it is not json pairs: {json}"
---     let .ok keyWordsMap := keyWordsJson.getObj? | throwError
---       s!"Call node 'keywords' field is not a JSON object: {keyWordsJson}"
---     for (kwName, kwValueJson) in keyWordsMap.toList do
---       let kwValueCode ← getCode kwValueJson `term
---       let kwId := mkIdent kwName.toName
---       t ← `($t ($kwId:ident := $kwValueCode))
---     return t
---   | `doElem, json => do
---     let .ok funcJson := json.getObjValAs? Json "func" | throwError
---       s!"Call node does not have a 'func' field or it is not a JSON value: {json}"
---     let .ok argsJson := json.getObjValAs? Json "args" | throwError
---       s!"Call node does not have an 'args' field or it is not a JSON value: {json}"
---     let funcCode : TSyntax `term ← match funcJson.getObjValAs? String "node_type", funcJson.getObjValAs? String "id" with
---       | .ok "Name", .ok funcName =>
---           let mappedName ← leanName funcName.toName
---           pure <| (mkIdent mappedName : TSyntax `term)
---       | _, _ =>
---           getCode funcJson `term
---     let mut t ← `($funcCode)
---     let argsCodes ← match argsJson with
---       | .arr arr => arr.mapM (fun argJson => getCode argJson `term)
---       | _ => throwError s!"Call node 'args' field is not an array: {argsJson}"
---     for argCode in argsCodes do
---       t ← `($t $argCode)
---     let .ok keyWordsJson := json.getObjVal? "keywords" | throwError
---       s!"Call node does not have a 'keywords' field or it is not json pairs: {json}"
---     let .ok keyWordsMap := keyWordsJson.getObj? | throwError
---       s!"Call node 'keywords' field is not a JSON object: {keyWordsJson}"
---     for (kwName, kwValueJson) in keyWordsMap.toList do
---       let kwValueCode ← getCode kwValueJson `term
---       let kwId := mkIdent kwName.toName
---       t ← `($t ($kwId:ident := $kwValueCode))
---     let callCode := t
---     `(doElem| let _ := $callCode)
---   | _, _ => throwError s!"Unsupported syntax category for Call node"
-
-def fn := fun n => show IO _ from  do
-  let m := n + 1
-  return m
-
-def fnId := Id.run do
-  let n := 3
-  let m := n + 1
-  return m
-
-def n₀ : Id Nat := 3
-
 @[pygen_transform term]
 def elabCheckTerm : (stx : TSyntax `term) → PygenM (TSyntax `term)
   | codeStx => do
@@ -1149,7 +1033,5 @@ def elabCheckCmd : (stx : TSyntax `command) → PygenM (TSyntax `command)
       return cmd
     catch e =>
       throwError s!"Error elaborating code: {← e.toMessageData.toString} for {← PrettyPrinter.ppCommand cmd}"
-
--- #eval pygen
 
 end PastaLean

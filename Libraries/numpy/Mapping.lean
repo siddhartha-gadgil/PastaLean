@@ -18,94 +18,97 @@ def pythonNumpyMemberMapExact? (member : String) : Option Lean.Name :=
   | _ => none
 
 /-- Library-local registry for NumPy-style helpers. -/
-def pythonNumpyMemberMap? (member : String) : Option Lean.Name :=
-  match member with
-  | "array" => some ``pyNumpyArray
-  | "asarray" => some ``pyNumpyArray
-  -- `np.copy(x)` is a shallow copy; our containers are immutable values, so it is the identity.
-  | "copy" => some ``pyNumpyCopy
-  | "shape" => some ``pyNumpyShape
-  | "empty" => some ``pyNumpyEmpty
-  | "full" => some ``pyNumpyFull
-  | "arange" => some ``pyNumpyArange
-  | "linspace" => some ``pyNumpyLinspace
-  | "logspace" => some ``pyNumpyLogspace
-  | "meshgrid" => some ``pyNumpyMeshgrid
-  | "zeros" => some ``pyNumpyZerosFloat
-  | "ones" => some ``pyNumpyOnesFloat
-  | "eye" => some ``pyNumpyEyeFloat
-  | "identity" => some ``pyNumpyEyeFloat
-  | "reshape" => some ``pyNumpyReshape
-  | "transpose" => some ``pyNumpyTranspose
-  | "expand_dims" => some ``pyNumpyExpandDims
-  | "squeeze" => some ``pyNumpySqueeze
-  | "concatenate" => some ``pyNumpyConcatenate
-  | "vstack" => some ``pyNumpyVstack
-  | "hstack" => some ``pyNumpyHstack
-  | "split" => some ``pyNumpySplit
-  | "tile" => some ``pyNumpyTile
-  | "add" => some ``pyNumpyAdd
-  | "subtract" => some ``pyNumpySubtract
-  | "multiply" => some ``pyNumpyMultiply
-  | "scale" => some ``pyNumpyScale
-  | "dot" => some ``pyNumpyDot
-  | "matmul" => some ``pyNumpyMatmul
-  | "min" => some ``pyNumpyMin
-  | "max" => some ``pyNumpyMax
-  | "argmin" => some ``pyNumpyArgmin
-  | "argmax" => some ``pyNumpyArgmax
-  | "median" => some ``pyNumpyMedian
-  | "sum" => some ``pyNumpySum
-  | "mean" => some ``pyNumpyMean
-  | "average" => some ``pyNumpyAverage
-  | "var" => some ``pyNumpyVar
-  | "std" => some ``pyNumpyStd
-  | "cov" => some ``pyNumpyCov
-  | "corrcoef" => some ``pyNumpyCorrcoef
-  | "percentile" => some ``pyNumpyPercentile
-  | "ptp" => some ``pyNumpyPtp
-  | "prod" => some ``pyNumpyProd
-  | "cumsum" => some ``pyNumpyCumsum
-  | "cumprod" => some ``pyNumpyCumprod
-  | "diff" => some ``pyNumpyDiff
-  | "sign" => some ``pyNumpySign
-  | "abs" => some ``pyNumpyAbs
-  | "absolute" => some ``pyNumpyAbs
-  | "maximum" => some ``pyNumpyMaximum
-  | "minimum" => some ``pyNumpyMinimum
-  | "power" => some ``pyNumpyPower
-  | "clip" => some ``pyNumpyClip
-  | "round" => some ``pyNumpyRound
-  | "exp" => some ``pyNumpyExp
-  | "log" => some ``pyNumpyLog
-  | "log10" => some ``pyNumpyLog10
-  | "log2" => some ``pyNumpyLog2
-  | "sqrt" => some ``pyNumpySqrt
-  | "norm" => some ``pyNumpyNorm
-  | "trace" => some ``pyNumpyTrace
-  | "flatten" => some ``pyNumpyFlatten
-  | "ravel" => some ``pyNumpyFlatten
-  | "any" => some ``pyNumpyAny
-  | "all" => some ``pyNumpyAll
-  | "isin" => some ``pyNumpyIsin
-  | "logical_and" => some ``pyNumpyLogicalAnd
-  | "logical_or" => some ``pyNumpyLogicalOr
-  | "logical_not" => some ``pyNumpyLogicalNot
-  | "isclose" => some ``pyNumpyIsclose
-  | "sort" => some ``pyNumpySort
-  | "argsort" => some ``pyNumpyArgsort
-  | "searchsorted" => some ``pyNumpySearchsorted
-  | "unique" => some ``pyNumpyUnique
-  | "where" => some ``pyNumpyWhere
-  | "nonzero" => some ``pyNumpyNonzero
-  | "argwhere" => some ``pyNumpyArgwhere
-  | "extract" => some ``pyNumpyExtract
-  | "take" => some ``pyNumpyTake
-  | "put" => some ``pyNumpyPut
-  | "det" => some ``pyNumpyDet
-  | "inv" => some ``pyNumpyInv
-  | "solve" => some ``pyNumpySolve
-  | _ => none
+def numpyMembers : List (String × Lean.Name) :=
+  [ ("array", ``pyNumpyArray),
+    ("asarray", ``pyNumpyArray),
+    -- `np.copy(x)` is a shallow copy; our containers are immutable values, so it is the identity.
+    ("copy", ``pyNumpyCopy),
+    ("shape", ``pyNumpyShape),
+    ("empty", ``pyNumpyEmpty),
+    ("full", ``pyNumpyFull),
+    ("arange", ``pyNumpyArange),
+    ("linspace", ``pyNumpyLinspace),
+    ("logspace", ``pyNumpyLogspace),
+    ("meshgrid", ``pyNumpyMeshgrid),
+    ("zeros", ``pyNumpyZerosFloat),
+    ("ones", ``pyNumpyOnesFloat),
+    ("eye", ``pyNumpyEyeFloat),
+    ("identity", ``pyNumpyEyeFloat),
+    ("reshape", ``pyNumpyReshape),
+    ("transpose", ``pyNumpyTranspose),
+    ("expand_dims", ``pyNumpyExpandDims),
+    ("squeeze", ``pyNumpySqueeze),
+    ("concatenate", ``pyNumpyConcatenate),
+    ("vstack", ``pyNumpyVstack),
+    ("hstack", ``pyNumpyHstack),
+    ("split", ``pyNumpySplit),
+    ("tile", ``pyNumpyTile),
+    ("add", ``pyNumpyAdd),
+    ("subtract", ``pyNumpySubtract),
+    ("multiply", ``pyNumpyMultiply),
+    ("scale", ``pyNumpyScale),
+    ("dot", ``pyNumpyDot),
+    ("matmul", ``pyNumpyMatmul),
+    ("min", ``pyNumpyMin),
+    ("max", ``pyNumpyMax),
+    ("argmin", ``pyNumpyArgmin),
+    ("argmax", ``pyNumpyArgmax),
+    ("median", ``pyNumpyMedian),
+    ("sum", ``pyNumpySum),
+    ("mean", ``pyNumpyMean),
+    ("average", ``pyNumpyAverage),
+    ("var", ``pyNumpyVar),
+    ("std", ``pyNumpyStd),
+    ("cov", ``pyNumpyCov),
+    ("corrcoef", ``pyNumpyCorrcoef),
+    ("percentile", ``pyNumpyPercentile),
+    ("ptp", ``pyNumpyPtp),
+    ("prod", ``pyNumpyProd),
+    ("cumsum", ``pyNumpyCumsum),
+    ("cumprod", ``pyNumpyCumprod),
+    ("diff", ``pyNumpyDiff),
+    ("sign", ``pyNumpySign),
+    ("abs", ``pyNumpyAbs),
+    ("absolute", ``pyNumpyAbs),
+    ("maximum", ``pyNumpyMaximum),
+    ("minimum", ``pyNumpyMinimum),
+    ("power", ``pyNumpyPower),
+    ("clip", ``pyNumpyClip),
+    ("round", ``pyNumpyRound),
+    ("exp", ``pyNumpyExp),
+    ("log", ``pyNumpyLog),
+    ("log10", ``pyNumpyLog10),
+    ("log2", ``pyNumpyLog2),
+    ("sqrt", ``pyNumpySqrt),
+    ("norm", ``pyNumpyNorm),
+    ("trace", ``pyNumpyTrace),
+    ("flatten", ``pyNumpyFlatten),
+    ("ravel", ``pyNumpyFlatten),
+    ("any", ``pyNumpyAny),
+    ("all", ``pyNumpyAll),
+    ("isin", ``pyNumpyIsin),
+    ("logical_and", ``pyNumpyLogicalAnd),
+    ("logical_or", ``pyNumpyLogicalOr),
+    ("logical_not", ``pyNumpyLogicalNot),
+    ("isclose", ``pyNumpyIsclose),
+    ("sort", ``pyNumpySort),
+    ("argsort", ``pyNumpyArgsort),
+    ("searchsorted", ``pyNumpySearchsorted),
+    ("unique", ``pyNumpyUnique),
+    ("where", ``pyNumpyWhere),
+    ("nonzero", ``pyNumpyNonzero),
+    ("argwhere", ``pyNumpyArgwhere),
+    ("extract", ``pyNumpyExtract),
+    ("take", ``pyNumpyTake),
+    ("put", ``pyNumpyPut),
+    ("det", ``pyNumpyDet),
+    ("inv", ``pyNumpyInv),
+    ("solve", ``pyNumpySolve)
+  ]
+
+/-- Lookup over `numpyMembers` — the list is the source of truth, so the members stay
+enumerable (`Registry.libraryMembers`). -/
+def pythonNumpyMemberMap? (member : String) : Option Lean.Name := numpyMembers.lookup member
 
 /-- Exact (`ℝ`) versions of the transcendental members, used in the default numeric mode.
 `none` for everything else (those keep their regular `pythonNumpyMemberMap?` mapping). -/

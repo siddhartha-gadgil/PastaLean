@@ -183,6 +183,10 @@ def handleTaskJson (jsonTask : Json) (ctx : Core.Context) (env : Environment) : 
         ("result", Json.bool true),
         ("ioEffectfulLibraries", Json.arr (Libraries.ioEffectfulLibraries.toArray.map Json.str)),
         ("raisingLibraryMembers", Json.arr (Libraries.raisingLibraryMembers.toArray.map Json.str)),
+        ("builtinMutatorNames", Json.arr (Libraries.builtinMutatorNames.toArray.map Json.str)),
+        ("libraryMutatorMembers", Json.arr (Libraries.libraryMutatorMembers.toArray.map Json.str)),
+        ("libraryMembers", Json.mkObj (Libraries.libraryMembers.map fun (lib, members) =>
+          (lib, Json.arr (members.toArray.map Json.str)))),
         ("classLibraries", Json.mkObj (Libraries.classLibraries.map fun lib =>
           (lib, Json.str ((Libraries.classLibraryDecls? lib).getD ""))))]
   | _ => pure <| errorResponse s!"Unknown task: {task}"

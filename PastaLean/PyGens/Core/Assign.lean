@@ -952,4 +952,86 @@ def returnSyntax : (kind : SyntaxNodeKind) → Json →
                 pure ⟨mkNullNode #[bind.raw, ret.raw]⟩
     | _, _ => throwError s!"Unsupported syntax category for Return node"
 
+/-- Store `newVal` back into the receiver an in-place method mutated. `xs` ⇒ `xs := newVal`;
+`g[i]` ⇒ `g := pySetItem g i newVal` (recursing for `g[i][j]`). -/
+partial def assignBackToReceiver (recvJson : Json) (newVal : TSyntax `term) :
+    PygenM (TSyntax `doElem) := do
+  match jsonNodeType? recvJson with
+  | some "Name" =>
+      let recvIdent ← getCode recvJson `ident
+      `(doElem| $recvIdent:ident := $newVal)
+  | some "Subscript" =>
+      let .ok containerJson := recvJson.getObjValAs? Json "value" | throwError
+        s!"Subscript receiver is missing a 'value' field: {recvJson}"
+      let .ok sliceJson := recvJson.getObjValAs? Json "slice" | throwError
+        s!"Subscript receiver is missing a 'slice' field: {recvJson}"
+      if jsonNodeType? sliceJson == some "Slice" then
+        throwError "A mutating method on a slice receiver (`xs[a:b].append(v)`) is not supported."
+      let indexTerm ← getCode sliceJson `term
+      let containerTerm ← getCode containerJson `term
+      let setItemIdent := mkIdent ``PastaLean.pySetItem
+      assignBackToReceiver containerJson (← `($setItemIdent $containerTerm $indexTerm $newVal))
+  | some "Attribute" =>
+      -- `self.small.append(v)` / `heappush(self.small, x)`: rebuild the field via record update
+      -- (`self := { self with small := newVal }`), like an attribute assignment.
+      if (selfAttrTarget? recvJson).isSome && (← hasVar `self) then
+        selfRecordUpdateDoElem (selfAttrTarget? recvJson).get! newVal
+      else
+        let .ok recv := recvJson.getObjVal? "value" | throwError s!"Attribute receiver missing 'value': {recvJson}"
+        let .ok attr := recvJson.getObjValAs? String "attr" | throwError s!"Attribute receiver missing 'attr': {recvJson}"
+        attrRecordUpdateDoElem recv attr newVal (recvJson.getObjValAs? Bool "_unwrap_opt" == .ok true)
+  | _ =>
+      throwError "A mutating method needs a variable, subscript, or attribute receiver (`xs.append(v)`, \
+        `g[i].append(v)`, `self.h.append(v)`) under value semantics."
+
+/- map to noop-/
+@[pygen "Delete"]
+def deleteSyntax : (kind : SyntaxNodeKind) → Json →
+    PygenM (TSyntax kind)
+  | `term, json => do
+    let .ok targetsJson := json.getObjValAs? Json "targets" | throwError
+      s!"Delete node does not have a 'targets' field or it is not a JSON value: {json}"
+    let _ ← match targetsJson with
+      | .arr arr => arr.mapM (fun targetJson => getCode targetJson `term)
+      | _ => throwError s!"Delete node 'targets' field is not an array: {targetsJson}"
+    -- We currently do not support deletion semantics, so we simply return `()`.
+    `(())
+  | `doElem, json => do
+    let .ok targetsJson := json.getObjValAs? Json "targets" | throwError
+      s!"Delete node does not have a 'targets' field or it is not a JSON value: {json}"
+    let .ok targets := targetsJson.getArr? | throwError
+      s!"Delete node 'targets' field is not an array: {targetsJson}"
+    -- `del container[i]` removes an element: rebuild and reassign the container lvalue.
+    -- `del x` on a plain name is a binding removal with no runtime effect here. Other targets
+    -- (slices, attributes) are not supported and stay no-ops.
+    let mut elems : Array (TSyntax `doElem) := #[]
+    for target in targets do
+      if target.getObjValAs? String "node_type" == .ok "Subscript" then
+        let .ok containerJson := target.getObjValAs? Json "value" | throwError
+          s!"del target Subscript is missing a 'value' field: {target}"
+        let .ok sliceJson := target.getObjValAs? Json "slice" | throwError
+          s!"del target Subscript is missing a 'slice' field: {target}"
+        if sliceJson.getObjValAs? String "node_type" != .ok "Slice" then
+          let containerTerm ← getCode containerJson `term
+          let indexCode ← getCode sliceJson `term
+          let delIdent := mkIdent ``PastaLean.pyDelItem
+          -- The container may itself be an lvalue (`del self.q[0]`, `del g[k][0]`), so store the
+          -- shortened container back the same way an in-place method does.
+          elems := elems.push
+            (← assignBackToReceiver containerJson (← `($delIdent $containerTerm $indexCode)))
+        else
+          elems := elems.push (← `(doElem| let _ := ()))
+      else
+        elems := elems.push (← `(doElem| let _ := ()))
+    pure ⟨mkNullNode (elems.map TSyntax.raw)⟩
+  | `command, json => do
+    let .ok targetsJson := json.getObjValAs? Json "targets" | throwError
+      s!"Delete node does not have a 'targets' field or it is not a JSON value: {json}"
+    let _ ← match targetsJson with
+      | .arr arr => arr.mapM (fun targetJson => getCode targetJson `term)
+      | _ => throwError s!"Delete node 'targets' field is not an array: {targetsJson}"
+    -- We currently do not support deletion semantics, so we simply return `()`.
+    `(command| def del := ())
+  | _, _ => throwError s!"Unsupported syntax category for Delete node"
+
 end PastaLean

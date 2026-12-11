@@ -3,7 +3,7 @@ import PastaLean.PyAPI.Strings
 import PastaLean.PyAPI.Lists
 
 namespace PastaLean
-class PyIndex (α β: Type) where
+class PyIndex (α β : Type) where
   /-- For `index()`, return the index of the first occurrence at or after `start`. -/
   pyIndex : α → β → Int → Int
 

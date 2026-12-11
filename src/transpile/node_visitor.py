@@ -6,6 +6,8 @@ from io import StringIO
 from pathlib import Path
 import tokenize
 
+from .toplevel_state import _MUTATING_METHODS, _MUTATING_LIBRARY_MEMBER_NAMES
+
 BINOP_MAP = {
     ast.Add: "add",
     ast.Sub: "sub",
@@ -1068,9 +1070,26 @@ class ASTToJsonLeanVisitorBase:
             return False
         return walk(funcdef.body)
 
+    def _mutates_self_via_call(self, value):
+        """True if `value` is a bare in-place mutation of a self attribute — a method on it
+        (`self.q.append(v)`, `self.g[i].add(v)`) or a library mutator holding it
+        (`heapq.heappush(self.h, v)`, `insort(self.xs, v)`). The receiver chain is the one
+        `_mutates_self_attr` already accepts; both name sets come from the single Python-side
+        mutator source, never a fresh list here."""
+        if not isinstance(value, ast.Call):
+            return False
+        callee = (value.func.attr if isinstance(value.func, ast.Attribute)
+                  else value.func.id if isinstance(value.func, ast.Name) else None)
+        if callee in _MUTATING_LIBRARY_MEMBER_NAMES and value.args:
+            return self._mutates_self_attr(value.args[0])
+        return (isinstance(value.func, ast.Attribute)
+                and value.func.attr in _MUTATING_METHODS
+                and self._mutates_self_attr(value.func.value))
+
     def _method_mutates_self_raw(self, funcdef):
-        """True iff the method mutates a self attribute (directly `self.X = v` or through a subscript
-        `self.X[i] = v`), regardless of whether it also returns a value."""
+        """True iff the method mutates a self attribute: by assignment (`self.X = v`), through a
+        subscript chain (`self.X[i] = v`), by an in-place method call (`self.X.append(v)`), or by
+        `del self.X[i]` — regardless of whether it also returns a value."""
         def walk(body):
             for stmt in body:
                 if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -1082,6 +1101,12 @@ class ASTToJsonLeanVisitorBase:
                 ):
                     return True
                 if isinstance(stmt, ast.AugAssign) and self._mutates_self_attr(stmt.target):
+                    return True
+                if isinstance(stmt, ast.Delete) and any(
+                    self._mutates_self_attr(t) for t in stmt.targets
+                ):
+                    return True
+                if isinstance(stmt, ast.Expr) and self._mutates_self_via_call(stmt.value):
                     return True
                 for block_attr in ("body", "orelse", "finalbody"):
                     block = getattr(stmt, block_attr, None)

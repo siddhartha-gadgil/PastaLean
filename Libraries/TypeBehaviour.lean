@@ -24,15 +24,17 @@ open Libraries
 
 /-- Return type of a `math` member, for TypeInfer. Mode-agnostic (`.float` becomes `ℚ`/`ℝ`/`Float`
 in codegen per numeric mode; transcendentals go to `ℝ` via the real-flow pass). -/
-def mathBehaviour? (member : String) : Option Behaviour :=
+def mathBehaviours : List (String × Behaviour) :=
   open Behaviour in
-  if ["sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log",
-      "log2", "log10", "fabs", "pow", "atan2", "hypot", "expm1", "log1p", "copysign", "fmod",
-      "dist", "radians", "degrees"].contains member then some (const .float)
-  else if ["floor", "ceil", "trunc", "factorial", "gcd", "lcm", "isqrt", "comb", "perm",
-           "prod"].contains member then some (const .int)
-  else if ["isnan", "isinf", "isfinite"].contains member then some (const .bool)
-  else none
+  (["sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log",
+    "log2", "log10", "fabs", "pow", "atan2", "hypot", "expm1", "log1p", "copysign", "fmod",
+    "dist", "radians", "degrees"].map (·, const .float)) ++
+  (["floor", "ceil", "trunc", "factorial", "gcd", "lcm", "isqrt", "comb", "perm",
+    "prod"].map (·, const .int)) ++
+  (["isnan", "isinf", "isfinite"].map (·, const .bool))
+
+/-- Lookup over `mathBehaviours`, the enumerable source of truth. -/
+def mathBehaviour? (member : String) : Option Behaviour := mathBehaviours.lookup member
 
 end Libraries.math
 
@@ -44,51 +46,71 @@ partial def scalarField : TypeInfer.PyType → TypeInfer.PyType
   | .list e => scalarField e
   | t => t
 
+/-- A behaviour whose result is a function of the FIRST argument's type alone. -/
+def ofArg0 (f : TypeInfer.PyType → TypeInfer.PyType) : Libraries.Behaviour :=
+  { returns := fun as => f ((as[0]?).getD .unknown) }
+
 /-- numpy member behaviour — the return type as a function of the FIRST argument's type, since the
-shims are polymorphic over the field (`np.dot` of `ℚ` vectors gives `ℚ`). `none` = let Lean infer it.
+shims are polymorphic over the field (`np.dot` of `ℚ` vectors gives `ℚ`). Absent = let Lean infer it.
 Reductions/elementwise/creators always return `Float` (never the caller's `ℚ`), so they are omitted
 and left for Lean to infer — forcing `ℚ` in exact mode would clash with the shim. -/
-def numpyBehaviour? (member : String) : Option Libraries.Behaviour :=
-  let ofArg0 (f : TypeInfer.PyType → TypeInfer.PyType) : Libraries.Behaviour :=
-    { returns := fun as => f ((as[0]?).getD .unknown) }
+def numpyBehaviours : List (String × Libraries.Behaviour) :=
   -- `dot` is the one field-scalar reduction (`… → γ`): result = the arg's scalar field.
-  if member == "dot" then some (ofArg0 scalarField)
+  [("dot", ofArg0 scalarField)] ++
   -- Field-preserving matrix ops (`… → List (List α)`): result has the arg's shape and field.
-  else if ["add", "subtract", "multiply", "scale", "matmul"].contains member then some (ofArg0 id)
-  else if ["argmax", "argmin", "searchsorted"].contains member then some (ofArg0 fun _ => .int)
-  else if ["argsort", "nonzero", "shape"].contains member then some (ofArg0 fun _ => .list .int)
-  else if ["any", "all"].contains member then some (ofArg0 fun _ => .bool)
-  else none
+  (["add", "subtract", "multiply", "scale", "matmul"].map (·, ofArg0 id)) ++
+  (["argmax", "argmin", "searchsorted"].map (·, ofArg0 fun _ => .int)) ++
+  (["argsort", "nonzero", "shape"].map (·, ofArg0 fun _ => .list .int)) ++
+  (["any", "all"].map (·, ofArg0 fun _ => .bool))
+
+/-- Lookup over `numpyBehaviours`, the enumerable source of truth. -/
+def numpyBehaviour? (member : String) : Option Libraries.Behaviour := numpyBehaviours.lookup member
 
 end Libraries.numpy
 
 namespace Libraries.scipy
 
 /-- Return type of a `scipy` member, for TypeInfer (all `.float` in this supported subset). -/
-def scipyBehaviour? (member : String) : Option Libraries.Behaviour :=
-  if ["factorial", "comb", "perm", "gamma", "erf", "pi", "golden", "golden_ratio", "tmean",
-      "gmean", "hmean", "norm", "det"].contains member then some (Libraries.Behaviour.const .float)
-  else none
+def scipyBehaviours : List (String × Libraries.Behaviour) :=
+  ["factorial", "comb", "perm", "gamma", "erf", "pi", "golden", "golden_ratio", "tmean",
+   "gmean", "hmean", "norm", "det"].map (·, Libraries.Behaviour.const .float)
+
+/-- Lookup over `scipyBehaviours`, the enumerable source of truth. -/
+def scipyBehaviour? (member : String) : Option Libraries.Behaviour := scipyBehaviours.lookup member
 
 end Libraries.scipy
 
 namespace Libraries.itertools
 open Libraries TypeInfer
 
+/-- The combinatorial members back each result combination with a Lean `List`, not a tuple
+(`pyProduct : List α → List (List β)`, and likewise `pyCombinations`/`pyPermutations`), so the
+element is `list[E]` and a for-target over it must INDEX. Declaring `listOfTuples` here instead made
+codegen `Prod`-project the target and the program failed to compile. -/
+private def listOfCombinations (elem : List PyType → PyType) : Behaviour :=
+  { returns := fun as => .list (.list (elem as)) }
+
 /-- itertools members' return shapes (`chain` → list of the args' common element type; `product` →
-list of Cartesian-product tuples; `accumulate` → running fold; `pairwise` → consecutive
+list of combinations of every argument's element; `combinations`/`permutations` → combinations of
+the single iterable's element; `accumulate` → running fold; `pairwise` → consecutive
 `(elem, elem)` pairs), and the unbounded-iterator shape for the desugarer (`count`/`cycle`/`repeat`). -/
-def itertoolsBehaviour? (member : String) : Option Behaviour :=
+def itertoolsBehaviours : List (String × Behaviour) :=
   open Behaviour in
-  match member with
-  | "chain"      => some listOfJoined
-  | "product"    => some listOfTuples
-  | "accumulate" => some (listOf 0)
-  | "pairwise"   => some adjacentPairs
-  | "count"      => some { infiniteIter := some .counter }
-  | "cycle"      => some { infiniteIter := some .cyclic }
-  | "repeat"     => some { infiniteIter := some .constant }
-  | _ => none
+  [ ("chain",      listOfJoined),
+    ("product",    listOfCombinations (fun as => PyType.joinAll (as.map (·.elemType)))),
+    ("combinations", listOfCombinations (fun as => ((as[0]?).getD PyType.unknown).elemType)),
+    ("combinations_with_replacement",
+                   listOfCombinations (fun as => ((as[0]?).getD PyType.unknown).elemType)),
+    ("permutations", listOfCombinations (fun as => ((as[0]?).getD PyType.unknown).elemType)),
+    ("accumulate", listOf 0),
+    ("pairwise",   adjacentPairs),
+    ("count",      { infiniteIter := some .counter }),
+    ("cycle",      { infiniteIter := some .cyclic }),
+    ("repeat",     { infiniteIter := some .constant })
+  ]
+
+/-- Lookup over `itertoolsBehaviours`, the enumerable source of truth. -/
+def itertoolsBehaviour? (member : String) : Option Behaviour := itertoolsBehaviours.lookup member
 
 end Libraries.itertools
 
@@ -98,13 +120,16 @@ open Libraries TypeInfer
 /-- Return-type behaviour of `collections` constructors: `Counter(xs)` is a `dict[elem, int]`;
 `deque(xs)` a list of `xs`'s element; `OrderedDict(d)` passes its dict through. (`defaultdict` reads
 its factory ARGUMENT's name, not a type, so it stays in the engine's `builtinReturn`.) -/
-def collectionsBehaviour? (member : String) : Option Behaviour :=
+def collectionsBehaviours : List (String × Behaviour) :=
   open Behaviour in
-  match member with
-  | "Counter"     => some (counterOf 0)
-  | "OrderedDict" => some (argType 0)
-  | "deque"       => some (listOf 0)
-  | _ => none
+  [ ("Counter",     counterOf 0),
+    ("OrderedDict", argType 0),
+    ("deque",       listOf 0)
+  ]
+
+/-- Lookup over `collectionsBehaviours`, the enumerable source of truth. -/
+def collectionsBehaviour? (member : String) : Option Behaviour :=
+  collectionsBehaviours.lookup member
 
 end Libraries.collections
 
@@ -114,10 +139,11 @@ open Libraries
 /-- Behaviour of the `functools` members the core codegen must know something extra about.
 `cmp_to_key` turns a 3-way comparator into a sort key, which has no runtime object here — the sort
 paths unwrap it and use the comparator directly. -/
-def functoolsBehaviour? (member : String) : Option Behaviour :=
-  match member with
-  | "cmp_to_key" => some { cmpKeyWrapper := true }
-  | _ => none
+def functoolsBehaviours : List (String × Behaviour) :=
+  [ ("cmp_to_key", { cmpKeyWrapper := true }) ]
+
+/-- Lookup over `functoolsBehaviours`, the enumerable source of truth. -/
+def functoolsBehaviour? (member : String) : Option Behaviour := functoolsBehaviours.lookup member
 
 end Libraries.functools
 
@@ -127,12 +153,13 @@ open Libraries
 /-- `md5(...)` carries the message through and `hexdigest()` digests it, so both are `str`. The
 constructors also declare `constructsObject`, so `m = hashlib.md5()` makes `m.update(...)` dispatch
 here instead of to the dict/set `update`. -/
-def hashlibBehaviour? (member : String) : Option Behaviour :=
+def hashlibBehaviours : List (String × Behaviour) :=
   open Behaviour in
-  match member with
-  | "md5" | "sha256" => some { const .str with constructsObject := true }
-  | "hexdigest" | "digest" | "update" => some (const .str)
-  | _ => none
+  (["md5", "sha256"].map (·, { const .str with constructsObject := true })) ++
+  (["hexdigest", "digest", "update"].map (·, const .str))
+
+/-- Lookup over `hashlibBehaviours`, the enumerable source of truth. -/
+def hashlibBehaviour? (member : String) : Option Behaviour := hashlibBehaviours.lookup member
 
 end Libraries.hashlib
 
@@ -140,12 +167,12 @@ namespace Libraries.json
 open Libraries
 
 /-- `loads` yields a dynamic value (`PyAny`); `dumps` a `str`. -/
-def jsonBehaviour? (member : String) : Option Behaviour :=
+def jsonBehaviours : List (String × Behaviour) :=
   open Behaviour in
-  match member with
-  | "loads" => some (const .any)
-  | "dumps" => some (const .str)
-  | _ => none
+  [ ("loads", const .any), ("dumps", const .str) ]
+
+/-- Lookup over `jsonBehaviours`, the enumerable source of truth. -/
+def jsonBehaviour? (member : String) : Option Behaviour := jsonBehaviours.lookup member
 
 end Libraries.json
 
@@ -153,11 +180,13 @@ namespace Libraries.sortedcontainers
 open Libraries TypeInfer
 
 /-- `SortedList(xs)` yields a list of `xs`'s element type (it IS a sorted `List`). -/
-def sortedcontainersBehaviour? (member : String) : Option Behaviour :=
+def sortedcontainersBehaviours : List (String × Behaviour) :=
   open Behaviour in
-  match member with
-  | "SortedList" => some (listOf 0)
-  | _ => none
+  [ ("SortedList", listOf 0) ]
+
+/-- Lookup over `sortedcontainersBehaviours`, the enumerable source of truth. -/
+def sortedcontainersBehaviour? (member : String) : Option Behaviour :=
+  sortedcontainersBehaviours.lookup member
 
 end Libraries.sortedcontainers
 
@@ -168,52 +197,73 @@ open Libraries
 `heapq/Mapping.lean` (`heapqBehaviour?`); this is what inference reads. `heapify` teaches nothing.
 `merge`/`nsmallest`/`nlargest` are deliberately absent: `heapqBehaviour?` dispatches no such member,
 so a type here would promise a translation that does not exist (`TODO.md`). -/
-def heapqTypeBehaviour? (member : String) : Option Behaviour :=
+def heapqTypeBehaviours : List (String × Behaviour) :=
   open Behaviour in
-  match member with
-  | "heappush"         => some (push 0 1)
-  | "heappop"          => some (elementOf 0)
-  | "heapreplace"      => some (elementOf 0)
-  | "heappushpop"      => some { elementOf 0 with teaches? := (push 0 1).teaches? }
-  | "_heappop_max"     => some (elementOf 0)
-  | "_heapreplace_max" => some (elementOf 0)
-  | _ => none
+  [ ("heappush",         push 0 1),
+    ("heappop",          elementOf 0),
+    ("heapreplace",      elementOf 0),
+    ("heappushpop",      { elementOf 0 with teaches? := (push 0 1).teaches? }),
+    ("_heappop_max",     elementOf 0),
+    ("_heapreplace_max", elementOf 0)
+  ]
+
+/-- Lookup over `heapqTypeBehaviours`, the enumerable source of truth. -/
+def heapqTypeBehaviour? (member : String) : Option Behaviour := heapqTypeBehaviours.lookup member
 
 end Libraries.heapq
 
 namespace Libraries
 open TypeInfer
 
-/-- Type behaviour of a qualified library member `mod.member`, for TypeInfer. The codegen twin is
-`Registry.memberBehaviour?` (full records with mutator names). -/
+/-- Every library's type-only behaviour declarations, as a list so the members stay enumerable
+(`Registry.libraryMembers`, and the drift guards in `PALC/Libraries/TestBehaviourSync.lean`). The
+codegen twin is `Registry.behaviourTable` (full records, with mutator names). -/
+def typeBehaviourTable : List (String × List (String × Behaviour)) :=
+  [ ("heapq",       heapq.heapqTypeBehaviours),
+    ("itertools",   itertools.itertoolsBehaviours),
+    ("collections", collections.collectionsBehaviours),
+    -- bisect members carry only codegen behaviour (mutator/keyedVariant), so nothing is declared here.
+    ("bisect",      []),
+    ("functools",   functools.functoolsBehaviours),
+    ("hashlib",     hashlib.hashlibBehaviours),
+    ("json",        json.jsonBehaviours),
+    ("math",        math.mathBehaviours),
+    ("scipy",       scipy.scipyBehaviours),
+    ("numpy",       numpy.numpyBehaviours),
+    ("sortedcontainers", sortedcontainers.sortedcontainersBehaviours)
+  ]
+
+/-- Type behaviour of a qualified library member `mod.member`, for TypeInfer. -/
 def memberTypeBehaviour? (moduleName member : String) : Option Behaviour :=
-  match moduleName with
-  | "heapq"       => heapq.heapqTypeBehaviour? member
-  | "itertools"   => itertools.itertoolsBehaviour? member
-  | "collections" => collections.collectionsBehaviour? member
-  | "bisect"      => none  -- bisect members carry only codegen behaviour (mutator/keyedVariant)
-  | "functools"   => functools.functoolsBehaviour? member
-  | "hashlib"     => hashlib.hashlibBehaviour? member
-  | "json"        => json.jsonBehaviour? member
-  | "math"        => math.mathBehaviour? member
-  | "scipy"       => scipy.scipyBehaviour? member
-  | "numpy"       => numpy.numpyBehaviour? member
-  | "sortedcontainers" => sortedcontainers.sortedcontainersBehaviour? member
-  | _ => none
+  (typeBehaviourTable.lookup moduleName).bind (·.lookup member)
+
+/-- The libraries a bare (unqualified) name may resolve to, in precedence order — a builtin wins over
+all of them. `bisect` is omitted: its bare members contribute no return/teaches type. The codegen twin
+is `Registry.bareLibraries`. -/
+def bareTypeLibraries : List String := ["itertools", "heapq", "collections", "functools"]
 
 /-- Type behaviour of a bare (unqualified) name — a builtin, or a `from itertools import count`-style
-name. `bisect` omitted: its bare members contribute no return/teaches type. -/
+name. The library half is reachable only through `nameTypeBehaviour?`'s import gate; this is the
+ungated view, kept as the twin of `Registry.bareBehaviour?` that the drift guards compare. -/
 def bareTypeBehaviour? (name : String) : Option Behaviour :=
   (builtinBehaviour? name).orElse fun _ =>
-  (itertools.itertoolsBehaviour? name).orElse fun _ =>
-  (heapq.heapqTypeBehaviour? name).orElse fun _ =>
-  (collections.collectionsBehaviour? name).orElse fun _ =>
-  (functools.functoolsBehaviour? name)
+    bareTypeLibraries.findSome? (memberTypeBehaviour? · name)
 
-/-- Return type of a qualified library member, for TypeInfer (`.unknown` → `none`, as before). -/
-def libraryMemberReturn? (moduleName member : String) (arg0 : TypeInfer.PyType) :
+/-- Type behaviour of a CALLED name. A builtin always wins. A library member is reachable under a
+bare name only through an import, which the Python driver resolves scope-aware and stamps on the
+node as `library_module`/`library_member` (`libRef?`); without that stamp the name is the program's
+own, so the library tables are not consulted — otherwise a user function named `Counter` in a
+program that never imported `collections` would be typed as a counting dict and fail to compile. -/
+def nameTypeBehaviour? (libRef? : Option (String × String)) (name : String) : Option Behaviour :=
+  (builtinBehaviour? name).orElse fun _ =>
+    libRef?.bind fun (m, mem) => memberTypeBehaviour? m mem
+
+/-- Return type of a qualified library member, for TypeInfer (`.unknown` → `none`, as before).
+Takes ALL the argument types: a member's shape can depend on more than the first (`product(xs, ys)`
+joins both elements). -/
+def libraryMemberReturn? (moduleName member : String) (args : List TypeInfer.PyType) :
     Option TypeInfer.PyType :=
-  match (memberTypeBehaviour? moduleName member).map (·.returns [arg0]) with
+  match (memberTypeBehaviour? moduleName member).map (·.returns args) with
   | some t => if t == .unknown then none else some t
   | none => none
 

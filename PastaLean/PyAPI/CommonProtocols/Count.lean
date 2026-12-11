@@ -5,7 +5,7 @@ import PastaLean.PyAPI.Dicts
 
 namespace PastaLean
 
-class PyCount (α β: Type) where
+class PyCount (α β : Type) where
   /-- For `count()`, return the number of occurrences of the given element. -/
   pyCount : α → β → Int
 

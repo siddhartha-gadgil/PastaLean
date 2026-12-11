@@ -45,23 +45,79 @@ def _target_assigned_names(target):
 
 # In-place container methods the value-semantics runtime lowers to a receiver rebind, so a bare
 # `name.method(...)` statement mutates `name` for the purpose of top-level state threading.
+#
+# The authority is `Libraries.builtinMutator?` on the Lean side; `driver.refresh_library_info`
+# overwrites this set from the `builtinMutatorNames` field of the `libraryInfo` backend task, so the
+# Python analyses and the code generator can never disagree about which names mutate. The literal
+# below is only the fail-open value used before (or without) a backend.
 _MUTATING_METHODS = {
     "add", "append", "appendleft", "extend", "extendleft", "insert", "update",
     "remove", "discard", "pop", "popleft", "popitem", "sort", "reverse", "clear",
     "setdefault", "difference_update", "intersection_update", "symmetric_difference_update",
 }
 
+# Library members (`"heapq.heappush"`) whose call mutates an argument in place, as declared by the
+# library's own `LibraryMutator`.
+#
+# The authority is `Libraries.libraryMutatorMembers`; `driver.refresh_library_info` overwrites this
+# set from the `libraryMutatorMembers` field of the `libraryInfo` backend task. The literal below is
+# only the fail-open value used before (or without) a backend. Codegen itself never reads it: it
+# resolves the spec directly from the registry.
+_MUTATING_LIBRARY_MEMBERS = {
+    "heapq.heappush", "heapq.heappop", "heapq.heapify", "heapq.heapreplace",
+    "heapq.heappushpop", "heapq._heapify_max", "heapq._siftdown_max", "heapq._siftup_max",
+    "heapq._heappop_max", "heapq._heapreplace_max",
+    "bisect.insort", "bisect.insort_left", "bisect.insort_right",
+}
+
+
+#: The bare member names of `_MUTATING_LIBRARY_MEMBERS`, for the one analysis that runs before
+#: imports are resolved (the class-method mutator scan in `node_visitor`).
+_MUTATING_LIBRARY_MEMBER_NAMES = {m.split(".", 1)[1] for m in _MUTATING_LIBRARY_MEMBERS}
+
+
+def set_mutating_methods(names):
+    """Replace the builtin-mutator name set with the one the Lean registry serves."""
+    if names:
+        _MUTATING_METHODS.clear()
+        _MUTATING_METHODS.update(names)
+
+
+def set_library_mutator_members(qualified):
+    """Replace the library-mutator set with the one the Lean registry serves (`"heapq.heappush"`)."""
+    if qualified:
+        _MUTATING_LIBRARY_MEMBERS.clear()
+        _MUTATING_LIBRARY_MEMBERS.update(qualified)
+        _MUTATING_LIBRARY_MEMBER_NAMES.clear()
+        _MUTATING_LIBRARY_MEMBER_NAMES.update(m.split(".", 1)[1] for m in qualified if "." in m)
+
+
+def is_library_mutator_call(func):
+    """Is `func` the callee of a library member that mutates an argument in place? Reads the
+    `library_module`/`library_member` stamps `annotate_library_imports` leaves, so the qualified
+    (`heapq.heappush`) and bare (`from heapq import heappush`) spellings resolve alike."""
+    return (
+        isinstance(func, dict)
+        and f"{func.get('library_module')}.{func.get('library_member')}"
+        in _MUTATING_LIBRARY_MEMBERS
+    )
+
 
 def _method_mutation_receiver(value):
-    """The Name id a bare `name.method(...)` in-place mutation targets, or None."""
+    """The Name id a bare in-place mutation targets, or None — a method on the name
+    (`name.append(v)`) or a library mutator holding it (`heapq.heappush(name, v)`)."""
     if not isinstance(value, dict) or value.get("node_type") != "Call":
         return None
     func = value.get("func")
-    if not isinstance(func, dict) or func.get("node_type") != "Attribute":
+    if not isinstance(func, dict):
         return None
-    if func.get("attr") not in _MUTATING_METHODS:
+    if is_library_mutator_call(func):
+        args = value.get("args") or []
+        recv = args[0] if args else None
+    elif func.get("node_type") == "Attribute" and func.get("attr") in _MUTATING_METHODS:
+        recv = func.get("value")
+    else:
         return None
-    recv = func.get("value")
     if isinstance(recv, dict) and recv.get("node_type") == "Name":
         return recv.get("id")
     return None

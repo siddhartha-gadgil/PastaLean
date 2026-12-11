@@ -266,38 +266,6 @@ def resolveReceiverClass? (valueJson : Json) (attr : String) : PygenM (Option St
     | none => pure ()
   classOfMethod? attr
 
-/-- Store `newVal` back into the receiver an in-place method mutated. `xs` ⇒ `xs := newVal`;
-`g[i]` ⇒ `g := pySetItem g i newVal` (recursing for `g[i][j]`). -/
-partial def assignBackToReceiver (recvJson : Json) (newVal : TSyntax `term) :
-    PygenM (TSyntax `doElem) := do
-  match jsonNodeType? recvJson with
-  | some "Name" =>
-      let recvIdent ← getCode recvJson `ident
-      `(doElem| $recvIdent:ident := $newVal)
-  | some "Subscript" =>
-      let .ok containerJson := recvJson.getObjValAs? Json "value" | throwError
-        s!"Subscript receiver is missing a 'value' field: {recvJson}"
-      let .ok sliceJson := recvJson.getObjValAs? Json "slice" | throwError
-        s!"Subscript receiver is missing a 'slice' field: {recvJson}"
-      if jsonNodeType? sliceJson == some "Slice" then
-        throwError "A mutating method on a slice receiver (`xs[a:b].append(v)`) is not supported."
-      let indexTerm ← getCode sliceJson `term
-      let containerTerm ← getCode containerJson `term
-      let setItemIdent := mkIdent ``PastaLean.pySetItem
-      assignBackToReceiver containerJson (← `($setItemIdent $containerTerm $indexTerm $newVal))
-  | some "Attribute" =>
-      -- `self.small.append(v)` / `heappush(self.small, x)`: rebuild the field via record update
-      -- (`self := { self with small := newVal }`), like an attribute assignment.
-      if (selfAttrTarget? recvJson).isSome && (← hasVar `self) then
-        selfRecordUpdateDoElem (selfAttrTarget? recvJson).get! newVal
-      else
-        let .ok recv := recvJson.getObjVal? "value" | throwError s!"Attribute receiver missing 'value': {recvJson}"
-        let .ok attr := recvJson.getObjValAs? String "attr" | throwError s!"Attribute receiver missing 'attr': {recvJson}"
-        attrRecordUpdateDoElem recv attr newVal (recvJson.getObjValAs? Bool "_unwrap_opt" == .ok true)
-  | _ =>
-      throwError "A mutating method needs a variable, subscript, or attribute receiver (`xs.append(v)`, \
-        `g[i].append(v)`, `self.h.append(v)`) under value semantics."
-
 /-- Lower an in-place mutator `recv.m(args)` by rebuilding `recv` from `mkNewValue recv` and storing
 it back, so `g[i].append(v)` becomes `g := pySetItem g i (pyAppend g[i] v)` rather than a no-op. -/
 def mutatingMethodDoElem (recvJson : Json)
@@ -318,27 +286,43 @@ def mutatingMethodDoElem (recvJson : Json)
   let recvTerm ← getCode recvJson `term
   assignBackToReceiver recvJson (← mkNewValue recvTerm)
 
-/-- An in-place mutating method used AS A STATEMENT: the runtime function that rebuilds the receiver
-(`recv := fn recv args…`) and the accepted positional-arg counts. Pure mutators (`append`, `clear`,
-…) and value+rest mutators (`pop`, `popleft`) are handled uniformly — in statement position both
-drop any return value and just rebuild the receiver. The arity guard keeps a user method of the same
-name (`tree.update(i, v)`) from being hijacked. `sort` (kwargs) and dict `get` stay separate. -/
-def statementMutatorRebuild? (attr : String) : Option (Lean.Name × List Nat) :=
+/-- The runtime function that rebuilds the receiver of an in-place mutating method used AS A
+STATEMENT (`recv := fn recv args…`). Pure mutators (`append`, `clear`, …) and value+rest mutators
+(`pop`, `popleft`) are handled uniformly — in statement position both drop any return value and just
+rebuild the receiver.
+
+WHICH names mutate is `Libraries.builtinMutator?`, the single table the whole pipeline reads; this
+is only the other half, the runtime function, which must live where checked `Name` literals are
+legal. `PALC/PyGens/MutatorTable.lean` guards the two against each other.
+
+Exceptions, i.e. mutators deliberately absent here: `sort` takes keyword arguments (`key=`,
+`reverse=`) and is lowered by the sort path instead. `popitem` has no rebuild runtime yet, so it
+still fails loudly at elaboration rather than silently dropping the write. -/
+def statementMutatorRebuild? (attr : String) : Option Lean.Name :=
   match attr with
-  | "append"     => some (``pyAppend,      [1])
-  | "appendleft" => some (``pyAppendLeft,  [1])
-  | "extend"     => some (``pyExtend,      [1])
-  | "update"     => some (``pyUpdate,      [1])
-  | "clear"      => some (``pyClear,       [0])
-  | "reverse"    => some (``pyReverse,     [0])
-  | "insert"     => some (``pyInsert,      [2])
-  | "add"        => some (``pySetAdd,      [1])
-  | "discard"    => some (``pySetDiscard,  [1])
-  | "remove"     => some (``pySetRemove,   [1])
-  | "pop"        => some (``pyPopRest,     [0, 1])
-  | "popleft"    => some (``pyPopLeftRest, [0])
-  | "setdefault" => some (``pyDictSetdefaultRest, [2])
+  | "append"     => some ``pyAppend
+  | "appendleft" => some ``pyAppendLeft
+  | "extend"     => some ``pyExtend
+  | "extendleft" => some ``pyExtendLeft
+  | "update"     => some ``pyUpdate
+  | "clear"      => some ``pyClear
+  | "reverse"    => some ``pyReverse
+  | "insert"     => some ``pyInsert
+  | "add"        => some ``pySetAdd
+  | "discard"    => some ``pySetDiscard
+  | "remove"     => some ``pyRemove
+  | "pop"        => some ``pyPopRest
+  | "popleft"    => some ``pyPopLeftRest
+  | "setdefault" => some ``pyDictSetdefaultRest
+  | "intersection_update"         => some ``pySetIntersection
+  | "difference_update"           => some ``pySetDifference
+  | "symmetric_difference_update" => some ``pySetSymmetricDifference
   | _            => none
+
+/-- The builtin mutator names `statementMutatorRebuild?` deliberately does NOT rebuild — see its
+doc comment. Read by the drift guard, so adding a name to `Libraries.builtinMutator?` without a
+rebuild is a build failure unless it is listed here. -/
+def statementMutatorExceptions : List String := ["sort", "popitem"]
 
 /-- A `SortedList` instance method (`sl.add`, `sl.bisect_left`, `sl.remove`, …) resolved to its
 runtime function when the receiver `recvJson` is a variable flagged as holding a SortedList. `none`
@@ -358,6 +342,19 @@ def libObjVarMethod? (attr : String) (recvJson : Json) : PygenM (Option Lean.Nam
   | .ok id =>
       match ← libObjVarModule? id.toName with
       | some m => return Libraries.libraryMethod? m attr
+      | none => return none
+  | _ => return none
+
+/-- A library-declared MUTATING method on a library-owned object (`sl.add(x)` where `sl =
+SortedList()`), read from the owning library's own `Behaviour`. This is how a library declares a
+mutating method whose name is NOT a builtin mutator; without it the only way was to add the name to
+this file. Gated on the receiver being tagged with that module, so a name it shares with a builtin
+(`update`) still lowers normally for every other receiver. -/
+def libObjVarMutator? (attr : String) (recvJson : Json) : PygenM (Option Libraries.LibraryMutator) := do
+  match recvJson.getObjValAs? String "id" with
+  | .ok id =>
+      match ← libObjVarModule? id.toName with
+      | some m => return Libraries.libraryMutator? m attr
       | none => return none
   | _ => return none
 
@@ -915,8 +912,11 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
     -- A `key=` callback routes to the member's declared keyed shim variant (`Behaviour.keyedVariant`),
     -- whose `key` parameter the named arg then binds — no member name is hardcoded here.
     if (keyWordsMap.get? "key").isSome then
+      -- A bare callee names a library member only when it is not a definition of the program's own
+      -- (an unimported `insort` is the user's function, not `bisect`'s).
+      let userNames ← userNamesRef.get
       let member := (funcJson.getObjValAs? String "library_member").toOption.getD
-        ((funcJson.getObjValAs? String "id").toOption.getD "")
+        (((funcJson.getObjValAs? String "id").toOption.filter (!userNames.contains ·)).getD "")
       if let some (rv, newArgs) ← bisectRangeKeyed? member argsArray allArgs then
         funcIdent := mkIdent rv
         allArgs := newArgs
@@ -1052,12 +1052,25 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
             else
               return ← `(doElem| let _ := $t)
 
+        -- A library-owned object's own mutating method, declared by that library. Checked before
+        -- the builtin table, so a library may give a name it shares with a builtin its own meaning
+        -- on its own objects.
+        if let some spec ← libObjVarMutator? attr valueJson then
+          if keyWordsMap.isEmpty then
+            let argCodes ← argsArray.mapM inlineEffectfulTerm
+            let fnIdent := mkIdent spec.stmtFn
+            return ← mutatingMethodDoElem valueJson fun recv => do
+              let call ← `($fnIdent $recv $argCodes*)
+              if spec.paired then `(($call).2) else pure call
+
         -- Any in-place mutating method as a bare statement (`stk.pop()`, `xs.append(v)`, `s.add(x)`,
         -- `xs.insert(i, v)`, …): rebuild the receiver and drop the return value. One path for all;
         -- a value+rest method's `restFn` is the rebuild. Also handles a subscript receiver
         -- (`g[i].append(v)`) via `mutatingMethodDoElem`. The arity guard avoids claiming a like-named
         -- user method.
-        if let some (rebuildFn, arities) := statementMutatorRebuild? attr then
+        if let some (rebuildFn, arities) :=
+            (statementMutatorRebuild? attr).bind fun fn =>
+              (Libraries.builtinMutator? attr).map fun m => (fn, m.arities) then
           if keyWordsMap.isEmpty && arities.contains argsArray.size then
             let argCodes ← argsArray.mapM inlineEffectfulTerm
             -- A SortedList receiver: `add`/`remove`/`discard` share names with the set methods but must
@@ -1347,8 +1360,11 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
     -- A `key=` callback routes to the member's declared keyed shim variant (`Behaviour.keyedVariant`),
     -- whose `key` parameter the named arg then binds — no member name is hardcoded here.
     if (keyWordsMap.get? "key").isSome then
+      -- A bare callee names a library member only when it is not a definition of the program's own
+      -- (an unimported `insort` is the user's function, not `bisect`'s).
+      let userNames ← userNamesRef.get
       let member := (funcJson.getObjValAs? String "library_member").toOption.getD
-        ((funcJson.getObjValAs? String "id").toOption.getD "")
+        (((funcJson.getObjValAs? String "id").toOption.filter (!userNames.contains ·)).getD "")
       if let some (rv, newArgs) ← bisectRangeKeyed? member argsArray allArgs then
         funcIdent := mkIdent rv
         allArgs := newArgs

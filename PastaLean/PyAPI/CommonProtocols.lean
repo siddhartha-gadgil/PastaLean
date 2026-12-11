@@ -8,6 +8,8 @@ import PastaLean.PyAPI.CommonProtocols.Clear
 import PastaLean.PyAPI.CommonProtocols.Pop
 import PastaLean.PyAPI.CommonProtocols.Sorting
 import PastaLean.PyAPI.CommonProtocols.Count
+import PastaLean.PyAPI.CommonProtocols.Remove
+import PastaLean.PyAPI.CommonProtocols.Update
 import PastaLean.PyAPI.CommonProtocols.Find
 import PastaLean.PyAPI.CommonProtocols.Index
 import PastaLean.PyAPI.CommonProtocols.Bool

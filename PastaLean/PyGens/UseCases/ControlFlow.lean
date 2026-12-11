@@ -188,11 +188,6 @@ def augAssignSyntax : (kind : SyntaxNodeKind) → Json →
         | none => pure baseStx
     | _, _ => throwError s!"Unsupported syntax category for AugAssign node"
 
-/-- In-place mutating methods that codegen lowers to a reassignment `x := f x`. -/
-def mutatingMethods : List String :=
-  ["sort", "append", "appendleft", "extend", "reverse", "insert", "remove", "clear",
-   "pop", "popleft", "add", "discard", "update"]
-
 /-- Does the assignment target `t` write `target` — the bare `Name`, or a subscript `target[i] = v`? -/
 private def targetHitsName (target : String) (t : Json) : Bool :=
   (jsonNodeType? t == some "Name" && t.getObjValAs? String "id" == .ok target)
@@ -215,7 +210,7 @@ partial def bodyReassignsName (target : String) (json : Json) : Bool :=
        | .ok f => jsonNodeType? f == some "Attribute"
            && (f.getObjVal? "value").toOption.any
                 (fun v => jsonNodeType? v == some "Name" && v.getObjValAs? String "id" == .ok target)
-           && (f.getObjValAs? String "attr").toOption.any mutatingMethods.contains
+           && (f.getObjValAs? String "attr").toOption.any Libraries.isBuiltinMutator
        | _ => false)
       || (match json with
           | .obj fields => fields.toList.any (fun (_, v) => bodyReassignsName target v)
@@ -231,7 +226,7 @@ lowered as an index `while` that re-reads the list, since a Lean `for` snapshots
 partial def bodyGrowsListVar (name : String) (json : Json) : Bool :=
   let attrGrows (f : Json) : Bool :=
     jsonNodeType? f == some "Attribute"
-      && ((f.getObjValAs? String "attr").toOption.any (["append", "extend"].contains ·))
+      && ((f.getObjValAs? String "attr").toOption.any Libraries.builtinMutatorGrows)
       && ((f.getObjVal? "value").toOption.bind (·.getObjValAs? String "id" |>.toOption) == some name)
   let here :=
     match jsonNodeType? json with
@@ -256,8 +251,6 @@ A `for x in container` whose body mutates `x` in place loses the mutation under 
 loop var is a copy), so it must write the element back into `container`. A plain rebind (`x = …`) is
 NOT an in-place mutation. -/
 partial def bodyMutatesElemInPlace (name : String) (json : Json) : Bool :=
-  let mutMethods := ["append", "sort", "extend", "insert", "pop", "remove", "reverse", "clear",
-    "add", "discard", "update", "appendleft", "popleft", "setdefault"]
   let here :=
     match jsonNodeType? json with
     | some "Assign" =>
@@ -270,7 +263,7 @@ partial def bodyMutatesElemInPlace (name : String) (json : Json) : Bool :=
     | some "Call" =>
         (json.getObjVal? "func").toOption.any fun f =>
           jsonNodeType? f == some "Attribute"
-            && ((f.getObjValAs? String "attr").toOption.any mutMethods.contains)
+            && ((f.getObjValAs? String "attr").toOption.any Libraries.isBuiltinMutator)
             && ((f.getObjVal? "value").toOption.bind (·.getObjValAs? String "id" |>.toOption) == some name)
     | _ => false
   here || (match json with

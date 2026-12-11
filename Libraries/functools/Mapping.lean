@@ -5,11 +5,14 @@ namespace Libraries.functools
 open Libraries
 
 /-- Map supported `functools` members to the Lean runtime helpers they lower to. -/
-def pythonFunctoolsMemberMap? (member : String) : Option Lean.Name :=
-  match member with
-  | "reduce" => some ``Libraries.functools.pyReduce
-  | "cmp_to_key" => some ``Libraries.functools.pyCmpToKey
-  | _ => none
+def functoolsMembers : List (String × Lean.Name) :=
+  [ ("reduce", ``Libraries.functools.pyReduce),
+    ("cmp_to_key", ``Libraries.functools.pyCmpToKey)
+  ]
+
+/-- Lookup over `functoolsMembers` — the list is the source of truth, so the members stay
+enumerable (`Registry.libraryMembers`). -/
+def pythonFunctoolsMemberMap? (member : String) : Option Lean.Name := functoolsMembers.lookup member
 
 -- `functoolsBehaviour?` (type-inference return shapes) moved to `Libraries/TypeBehaviour.lean`.
 

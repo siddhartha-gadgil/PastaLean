@@ -53,6 +53,7 @@ def pythonMethodMap? (attr : String) : Option Lean.Name :=
   | "append"     => some ``pyAppend
   | "appendleft" => some ``pyAppendLeft
   | "extend"     => some ``pyExtend
+  | "extendleft" => some ``pyExtendLeft
   | "reverse"    => some ``pyReverse
   | "copy"       => some ``pyCopy
   -- Set Only (pure, non-mutating — return a new set / Bool; the `&`/`|`/`-`/`^` operators lower
@@ -83,7 +84,7 @@ def pythonMethodMap? (attr : String) : Option Lean.Name :=
   | "encode" | "decode" => some ``pyStringEncodeDummy
   | "pop"        => some ``pyPop
   | "count"      => some ``pyCount
-  | "find"        => some ``pyStringFind
+  | "find"        => some ``pyFind
   | "index"      => some ``pyIndex
   | _            => none
 

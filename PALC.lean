@@ -1,4 +1,5 @@
 import PALC.PyGens.Basic
+import PALC.PyGens.MutatorTable
 import PALC.PyAPI
 import PALC.Twin
 import PALC.TypeInfer.TestLattice
@@ -14,3 +15,4 @@ import PALC.Libraries.sortedcontainers.sortedlist_test
 import PALC.Libraries.hashlib_test
 import PALC.Libraries.collections_test
 import PALC.Libraries.heapq.converted_test
+import PALC.Libraries.TestBehaviourSync

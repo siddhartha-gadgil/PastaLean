@@ -304,15 +304,24 @@ partial def typeOfCall (sigs : Sigs) (env : Env) (e : Json) : PyType :=
   let args := ((e.getObjValAs? (Array Json) "args").toOption.getD #[]).toList
   match field e "func" with
   | some func =>
+      -- The library member this callee was resolved to, if any — stamped by the Python driver's
+      -- scope-aware import pass, so it is present exactly when an import makes the name refer to
+      -- the library (qualified `heapq.heappush`, or bare under `from heapq import heappush`).
+      let libRef? : Option (String × String) :=
+        match (func.getObjValAs? String "library_module").toOption,
+              (func.getObjValAs? String "library_member").toOption with
+        | some m, some mem => some (m, mem)
+        | _, _ => none
       match nodeType? func with
       | some "Name" =>
           match (func.getObjValAs? String "id").toOption with
           -- `super()` inside a method: the enclosing class's base is seeded as `super#cls`, so
           -- `super().m()` reads the base's `m` (recv typed to the base class here).
           | some "super" => (env.get? "super#cls").getD .unknown
-          -- A builtin's return type wins; otherwise a user function's inferred return type.
+          -- A builtin's (or imported library member's) return type wins; otherwise a user
+          -- function's inferred return type.
           | some name =>
-              match builtinReturn sigs env name args with
+              match builtinReturn sigs env libRef? name args with
               | .unknown =>
                   match (sigs.get? name).getD .unknown with
                   -- A call to a function-VALUED variable (`b = some_func; b()`) uses the `.fn` return.
@@ -337,16 +346,15 @@ partial def typeOfCall (sigs : Sigs) (env : Env) (e : Json) : PyType :=
                 -- (so it stays in `builtinReturn`); anything else is a method call.
                 match Libraries.memberTypeBehaviour? "collections" attr with
                 | some b => b.returns (args.map (typeOfExpr sigs env))
-                | none => if attr == "defaultdict" then builtinReturn sigs env attr args
+                | none => if attr == "defaultdict" then builtinReturn sigs env none attr args
                           else methodReturn sigs env attr (field func "value") args
             | none => .unknown
-          match (func.getObjValAs? String "library_module").toOption,
-                (func.getObjValAs? String "library_member").toOption with
-          | some m, some mem =>
-              match Libraries.libraryMemberReturn? m mem (args.head?.elim .unknown (typeOfExpr sigs env)) with
+          match libRef? with
+          | some (m, mem) =>
+              match Libraries.libraryMemberReturn? m mem (args.map (typeOfExpr sigs env)) with
               | some t => t
               | none => fallback
-          | _, _ => fallback
+          | none => fallback
       -- Calling any OTHER expression (`d["b"]()`, `a[0]()`, `(x if c else y)()`): if it evaluates to
       -- a function, the call yields that function's return type. Sound — a heterogeneous container's
       -- element joins to `.any`, whose `.fn` return is `.any` (→ no concrete claim).
@@ -356,8 +364,10 @@ partial def typeOfCall (sigs : Sigs) (env : Env) (e : Json) : PyType :=
           | _ => .unknown
   | none => .unknown
 
-/-- Return type of a builtin `name(args)`; `unknown` for non-builtins. -/
-partial def builtinReturn (sigs : Sigs) (env : Env) (name : String) (args : List Json) : PyType :=
+/-- Return type of a builtin `name(args)`, or of the library member `libRef?` says the name was
+imported from; `unknown` for anything else. -/
+partial def builtinReturn (sigs : Sigs) (env : Env) (libRef? : Option (String × String))
+    (name : String) (args : List Json) : PyType :=
   -- `float('inf')`/`float('nan')` is a POLYMORPHIC sentinel: it adapts to the numeric type of
   -- whatever container/expression it lands in (an int DP keeps `int`, a float DP keeps `float`),
   -- rather than forcing everything to `float`. So it is the numeric bottom (`.unknown`), joining up
@@ -386,14 +396,6 @@ partial def builtinReturn (sigs : Sigs) (env : Env) (name : String) (args : List
       match args.head?.bind (·.getObjValAs? String "id" |>.toOption) with
       | some f => .list ((constReturnBuiltins.lookup f).getD ((sigs.get? f).getD .unknown))
       | none => .list .unknown
-    -- `product`/`combinations`/`permutations` back each result COMBINATION with a Lean `List` (no
-    -- variadic tuple type), so their element is `list[E]`, not a `Prod` — the for-target unpack must
-    -- index, not `Prod.fst`. Element `E` = join of the inputs' element types (product) / the single
-    -- iterable's element type (combinations/permutations).
-    else if name == "product" then
-      .list (.list (PyType.joinAll (args.map (fun a => (typeOfExpr sigs env a).elemType))))
-    else if name == "combinations" || name == "permutations" then
-      .list (.list (args.head?.elim .unknown (fun a => (typeOfExpr sigs env a).elemType)))
     -- `reduce(f, iterable[, init])` folds `f` over the iterable; its result is `f`'s return type (a
     -- binary `f : (T,T)->T` over `T` elements yields `T`). Read `f`'s return from a named callback,
     -- falling back to the iterable's element type.
@@ -404,9 +406,11 @@ partial def builtinReturn (sigs : Sigs) (env : Env) (name : String) (args : List
           let r := (constReturnBuiltins.lookup f).getD ((sigs.get? f).getD .unknown)
           if r == .unknown then elemTy else r
       | none => elemTy
-    -- Every other arg-dependent builtin / star-imported member declares its return SHAPE in
-    -- `Libraries.bareBehaviour?`, so this engine no longer hardcodes any member's name (§27).
-    else match Libraries.bareTypeBehaviour? name with
+    -- Every other arg-dependent builtin, and every imported library member, declares its return
+    -- SHAPE in the registry (§27). The three names above stay here because their result depends on
+    -- an argument's IDENTIFIER rather than its type, which a `List PyType → PyType` cannot see:
+    -- `defaultdict`'s factory, `map`'s and `reduce`'s callback.
+    else match Libraries.nameTypeBehaviour? libRef? name with
       | some b => b.returns (args.map (typeOfExpr sigs env))
       | none => .unknown
 

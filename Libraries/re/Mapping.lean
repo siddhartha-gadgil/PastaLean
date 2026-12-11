@@ -6,26 +6,29 @@ open Libraries
 
 /-- Map supported `re` members to their definitions in `Libraries/re/*.lean`. Methods of a compiled pattern or a
 match (`p.fullmatch(s)`, `m.group(1)`) resolve by dot notation on `Pattern`/`Match`. -/
-def pythonReMemberMap? (member : String) : Option Lean.Name :=
-  match member with
-  | "compile" => some ``Libraries.re.compile
-  | "match" => some ``Libraries.re.match
-  | "fullmatch" => some ``Libraries.re.fullmatch
-  | "search" => some ``Libraries.re.search
-  | "findall" => some ``Libraries.re.findall
-  | "sub" => some ``Libraries.re.sub
-  | "split" => some ``Libraries.re.split
-  | "escape" => some ``Libraries.re.escape
-  | "IGNORECASE" => some ``Libraries.re.IGNORECASE
-  | "I" => some ``Libraries.re.I
-  | "MULTILINE" => some ``Libraries.re.MULTILINE
-  | "M" => some ``Libraries.re.M
-  | "DOTALL" => some ``Libraries.re.DOTALL
-  | "S" => some ``Libraries.re.S
-  | "VERBOSE" => some ``Libraries.re.VERBOSE
-  | "X" => some ``Libraries.re.X
-  | "ASCII" => some ``Libraries.re.ASCII
-  | "A" => some ``Libraries.re.A
-  | _ => none
+def reMembers : List (String × Lean.Name) :=
+  [ ("compile", ``Libraries.re.compile),
+    ("match", ``Libraries.re.match),
+    ("fullmatch", ``Libraries.re.fullmatch),
+    ("search", ``Libraries.re.search),
+    ("findall", ``Libraries.re.findall),
+    ("sub", ``Libraries.re.sub),
+    ("split", ``Libraries.re.split),
+    ("escape", ``Libraries.re.escape),
+    ("IGNORECASE", ``Libraries.re.IGNORECASE),
+    ("I", ``Libraries.re.I),
+    ("MULTILINE", ``Libraries.re.MULTILINE),
+    ("M", ``Libraries.re.M),
+    ("DOTALL", ``Libraries.re.DOTALL),
+    ("S", ``Libraries.re.S),
+    ("VERBOSE", ``Libraries.re.VERBOSE),
+    ("X", ``Libraries.re.X),
+    ("ASCII", ``Libraries.re.ASCII),
+    ("A", ``Libraries.re.A)
+  ]
+
+/-- Lookup over `reMembers` — the list is the source of truth, so the members stay
+enumerable (`Registry.libraryMembers`). -/
+def pythonReMemberMap? (member : String) : Option Lean.Name := reMembers.lookup member
 
 end Libraries.re

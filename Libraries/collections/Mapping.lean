@@ -10,12 +10,15 @@ open Libraries TypeInfer
 picks the right constant from the call's arity and factory argument. These entries cover a member
 used as a *value* — a `Counter(xs)`/`deque(xs)` constructor reference, or a factory passed to
 `defaultdict(deque)` (whose codegen'd arg is discarded, so any resolving name suffices). -/
-def pythonCollectionsMemberMap? (member : String) : Option Lean.Name :=
-  match member with
-  | "Counter"     => some ``Libraries.collections.pyCounter
-  | "deque"       => some ``Libraries.collections.pyDeque
-  | "defaultdict" => some ``Libraries.collections.pyDefaultDictList
-  | _ => none
+def collectionsMembers : List (String × Lean.Name) :=
+  [ ("Counter", ``Libraries.collections.pyCounter),
+    ("deque", ``Libraries.collections.pyDeque),
+    ("defaultdict", ``Libraries.collections.pyDefaultDictList)
+  ]
+
+/-- Lookup over `collectionsMembers` — the list is the source of truth, so the members stay
+enumerable (`Registry.libraryMembers`). -/
+def pythonCollectionsMemberMap? (member : String) : Option Lean.Name := collectionsMembers.lookup member
 
 -- `collectionsBehaviour?` (type-inference return shapes) moved to `Libraries/TypeBehaviour.lean`.
 

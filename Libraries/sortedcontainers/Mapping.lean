@@ -7,10 +7,13 @@ open Libraries TypeInfer
 /-- `from sortedcontainers import SortedList`: the constructor as a value/member reference lowers to
 the sorted-list builder. The instance methods (`add`/`remove`/`bisect_left`/…) are dispatched by the
 codegen method layer, since they need the receiver to be recognised as a `SortedList`. -/
-def pythonSortedcontainersMemberMap? (member : String) : Option Lean.Name :=
-  match member with
-  | "SortedList" => some ``Libraries.sortedcontainers.pySortedList
-  | _ => none
+def sortedcontainersMembers : List (String × Lean.Name) :=
+  [ ("SortedList", ``Libraries.sortedcontainers.pySortedList)
+  ]
+
+/-- Lookup over `sortedcontainersMembers` — the list is the source of truth, so the members stay
+enumerable (`Registry.libraryMembers`). -/
+def pythonSortedcontainersMemberMap? (member : String) : Option Lean.Name := sortedcontainersMembers.lookup member
 
 -- `sortedcontainersBehaviour?` (type-inference return shapes) moved to `Libraries/TypeBehaviour.lean`.
 

@@ -143,6 +143,76 @@ partial def containerFillAny : PyType → PyType :=
   | .fn as r => .fn (as.map elemOrAny) (elemOrAny r)
   | t => t
 
+/-- An empty container literal — `[]`, `{}`, `set()`, `list()`, `dict()`. A local initialised ONLY
+from one of these has no RHS Lean could read its element type off. -/
+def isEmptyContainerLit (v : Json) : Bool :=
+  match nodeTypeOf v with
+  | some "List" | some "Set" | some "Tuple" =>
+      ((v.getObjValAs? (Array Json) "elts").toOption.getD #[]).isEmpty
+  | some "Dict" => ((v.getObjValAs? (Array Json) "keys").toOption.getD #[]).isEmpty
+  | some "Call" =>
+      ((v.getObjValAs? (Array Json) "args").toOption.getD #[]).isEmpty
+        && ((getField v "func").bind nameId?).any (["list", "set", "dict"].contains ·)
+  | _ => false
+
+/-- Is every binding of `name` in `json` an empty container literal (and is there at least one)?
+A single non-empty RHS — `out = out + xs`, `out = sorted(ys)`, a `for out in …` — means Lean can
+still infer the element type from that assignment, so the local must NOT be forced to `PyAny`. -/
+partial def boundOnlyEmpty (name : String) (json : Json) : Bool × Bool :=
+  if nodeTypeOf json == some "FunctionDef" then (false, false)
+  else
+    let here : Bool × Bool := match nodeTypeOf json with
+      | some "Assign" | some "AnnAssign" =>
+          if (getField json "target").bind nameId? == some name then
+            match getField json "value" with
+            | some v => (true, !isEmptyContainerLit v)
+            | none => (false, true)
+          else (false, false)
+      -- A loop/with/except binder, or an augmented assignment, pins the name from elsewhere.
+      | some "For" | some "AugAssign" =>
+          ((false : Bool), (getField json "target").bind nameId? == some name)
+      | _ => (false, false)
+    match json with
+    | .arr xs => xs.foldl (fun (e, o) x => let (e', o') := boundOnlyEmpty name x; (e || e', o || o')) here
+    | .obj fs => fs.toList.foldl (fun (e, o) (_, v) =>
+        let (e', o') := boundOnlyEmpty name v; (e || e', o || o')) here
+    | _ => here
+
+/-- The builtins `usedInPyAnyPosition` counts as `PyAny`-serviceable: they accept a boxed value, so
+passing a local to one says nothing about its element type. -/
+def pyAnyServiceableBuiltins : List String :=
+  ["len", "sum", "sorted", "map", "filter", "reversed", "enumerate", "any", "all", "list", "set",
+   "tuple", "min", "max", "str", "repr", "print", "ascii", "type", "isinstance"]
+
+/-- Is `name` passed as an argument to anything else — a user function, a method, a library member?
+Such a callee pins the element type from its own signature (`bump(pq, 3)` with `bump` taking a
+`list[int]`), so widening the local to `PyAny` behind its back would clash at the call. -/
+partial def passedToTypedCallee (name : String) (json : Json) : Bool :=
+  let hitHere : Bool :=
+    nodeTypeOf json == some "Call"
+      && ((json.getObjValAs? (Array Json) "args").toOption.getD #[]).any (nameId? · == some name)
+      && !((getField json "func").bind nameId?).any pyAnyServiceableBuiltins.contains
+  hitHere || (match json with
+    | .arr xs => xs.any (passedToTypedCallee name)
+    | .obj fs => fs.toList.any (fun (_, v) => passedToTypedCallee name v)
+    | _ => false)
+
+/-- Locals that inference typed as a container whose element stayed `unknown`, that are only ever
+bound from an empty literal, and that are used in a `PyAny`-serviceable position: fill the element
+with `any` so they are ascribed `List PyAny` / `Std.HashMap PyAny PyAny`.
+
+Without this a `let mut out := []` reaches Lean with nothing to pin `α`, and `PyIterable ?α` /
+`PyLen ?α` go stuck. Parameters already degrade this way (`usedInPyAnyPosition` at `stampFunction`);
+this is the same fallback for locals, which otherwise fail where a parameter would have compiled. -/
+def anyFillLocals (env : Env) (body : Array Json) : Env :=
+  let root := Json.arr body
+  env.fold (fun m name t =>
+    if t.isContainer && !t.isKnown && (containerFillAny t).needsAscription
+       && usedInPyAnyPosition name root
+       && !passedToTypedCallee name root
+       && (let (sawEmpty, sawOther) := boundOnlyEmpty name root; sawEmpty && !sawOther)
+    then m.insert name (containerFillAny t) else m) env
+
 /-- Add `_ty` to each unannotated parameter we could type (a nested capture, or a rare
 un-hinted param). An explicit annotation, or an existing `_ty`, always wins. -/
 def stampParams (env : Env) (fn : Json) : Json :=
@@ -1380,7 +1450,7 @@ partial def stampFunction (sigs : Sigs) (outer hints : Env) (fn : Json) : Json :
         -- The return type from its annotation if it has one (a union like `int | str` reads as
         -- `.any`), else the inferred one. `.any` means the returns genuinely disagree → box; a fully
         -- known type is stamped as `_ret_ty` so codegen can ascribe it (a recursive or effectful def
-        -- needs its return type in the signature — this is what annotate_python's `-> T` provided).
+        -- needs its return type in the signature, which a written `-> T` would otherwise supply).
         let annotated := match getField fn "returns" with | some r => !r.isNull | none => false
         -- A NESTED def is absent from the interprocedural `sigs` (`collectSigs` walks only top level), so
         -- `sigs.get? name` is `unknown` for it; recover its return type from THIS body's inferred `env`
@@ -1458,7 +1528,7 @@ partial def stampFunction (sigs : Sigs) (outer hints : Env) (fn : Json) : Json :
       | some nm, some t => if (t.getObjValAs? String "id").toOption == some "PyAny" then m.insert nm .any else m
       | _, _ => m) env
     fn.setObjVal! "body"
-      (Json.arr (((((((((body.map (stampStmt sigs env body)).map (markTuples sigs env)).map (markOptAttrs sigs boxedEnv noneTested)).map
+      (Json.arr (((((((((body.map (stampStmt sigs (anyFillLocals env body) body)).map (markTuples sigs env)).map (markOptAttrs sigs boxedEnv noneTested)).map
         (markNarrowed sigs boxedEnv)).map (markAttrErrors sigs boxedEnv)).map
         (stampArraySeqs eligible)).map (stampCompTargets sigs env)).map (stampKeyLambdas sigs env)).map
         (stampInBounds env eligible (Json.arr body))))

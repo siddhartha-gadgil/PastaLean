@@ -44,11 +44,6 @@ def pyDictSetdefaultRest [BEq α] [Hashable α] (m : Std.HashMap α β) (key : �
   | some _ => m
   | none => m.insert key default
 
-/-- Public runtime surface for Python `update()`. -/
-def pyUpdate [BEq α] [Hashable α] (m : Std.HashMap α β) (updates : List (α × β)) : Std.HashMap α β :=
-  pyDictUpdate m updates
-
-
 /--
 Optional form of `dict.get(key)`.
 

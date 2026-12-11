@@ -2,6 +2,7 @@ import PALC.PyAPI.TestStrings
 import PALC.PyAPI.TestLists
 import PALC.PyAPI.TestDicts
 import PALC.PyAPI.TestCommonProtocols
+import PALC.PyAPI.TestSharedMethodProtocols
 import PALC.PyAPI.TestBuiltins
 import PALC.PyAPI.TestTypes
 import PALC.PyAPI.TestCasting

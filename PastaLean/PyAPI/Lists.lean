@@ -1,4 +1,5 @@
 import PastaLean.Imports
+import PastaLean.PyAPI.PyPanic
 
 namespace PastaLean
 
@@ -50,6 +51,13 @@ def pyListIndex [DecidableEq α] (xs : List α) (elem : α) : Int :=
   match xs.findIdx? (fun x => x = elem) with
   | some idx => idx
   | none => panic! s!"ValueError: Element is not in list"
+
+/-- API for `list.remove(elem)`: drop the FIRST equal element. Python raises `ValueError` when the
+element is absent. -/
+def pyListRemove [DecidableEq α] (xs : List α) (elem : α) : List α :=
+  match xs.findIdx? (fun x => x = elem) with
+  | some idx => xs.eraseIdx idx
+  | none => pyPanic "ValueError: list.remove(x): x not in list"
 
 def pyListFind [DecidableEq α] (xs : List α) (elem : α) : Int :=
   match xs.findIdx? (fun x => x = elem) with
@@ -188,6 +196,10 @@ Only the left-end operations need their own helpers. -/
 
 /-- `deque.appendleft(x)`: `pyAppendLeft [2, 3] 1 = [1, 2, 3]`. -/
 def pyAppendLeft (xs : List α) (x : α) : List α := x :: xs
+
+/-- `deque.extendleft(ys)`: each element of `ys` is pushed on the left in turn, so the result is
+`ys` reversed in front of `xs` — `pyExtendLeft [3, 4] [2, 1] = [1, 2, 3, 4]`. -/
+def pyExtendLeft (xs : List α) (ys : List α) : List α := ys.reverse ++ xs
 
 /-- The element `deque.popleft()` returns: the head, or `default` when empty. -/
 def pyPopLeftValue [Inhabited α] (xs : List α) : α := xs.headD default

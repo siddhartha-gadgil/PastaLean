@@ -125,12 +125,90 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
 
 ## Translator
 
-- **A user function that mutates a list parameter THROUGH a library mutator loses the mutation.**
-  `def bump(h, x): heapq.heappush(h, x)` is emitted returning `Unit`, so the caller never sees the
-  push and gets `[]`. The mutated-parameter threading in `driver.py` recognises a direct assignment
-  to a parameter but not a library member's `mutator` writing through it, so the function is never
-  marked as threading `h`. Pre-existing and independent of `stateful_iter.py`, which only made it
-  easy to hit.
+- **`classRegistry` leaks across FILES in a warm backend, so a user function is lowered as a
+  constructor.** `PastaLean/Codegen.lean:519` registers every generated class in a process-global
+  ref that is never cleared, so once any file in a batch defines `class Counter`, a LATER file's
+  plain `def Counter(xs)` lowers its call to `Counter.new` — "Unknown constant
+  `PastaLean.User.Root.Counter.new`". Verified: a program with `def Counter` passes
+  `lake exe palc libraries` on its own and fails the full `lake exe palc` pass, where
+  `example_scripts/general/default_arguments.py` runs first. It affects `pastalean batch` and any
+  `Session` reused over several files, not only the test harness. The fix wants a per-file reset at
+  the backend's natural file boundary (the `inferTypes` task, which receives the whole module);
+  `heapContainerFieldsRegistry`, `noncomputableDefRegistry` and `idDefRegistry` are the same shape
+  and want the same reset. Until then `example_scripts/libraries/library_name_shadowing.py` uses
+  `OrderedDict` in place of the `Counter` the audit's report named.
+
+- **`s.remove(x)` on a set does not raise `KeyError` when `x` is absent** (`pySetRemove`, a
+  documented alias of `discard`). `xs.remove(x)` on a list now raises the Python `ValueError`
+  through `pyPanic`, so the two disagree. Changing `pySetRemove` is held back by
+  `PastaBench/leetcode/LongestConsecutiveSequence/Proofs.lean`, which reasons about its current
+  total definition.
+
+- **A boxed (`PyAny`) receiver with a concrete needle fails for `PyContains` only.** `2 in xs` where
+  `xs` is boxed reports "failed to synthesize `PyContains PyAny ℤ`": the needle keeps its ascribed
+  type, so no coercion fires, and `PyContains`'s `β` is an `outParam` (deliberately, to pin an
+  otherwise-unconstrained argument), which rejects the generic `[PyToValue β]` instance that fixes
+  `PyCount`/`PyFind`/`PyIndex`/`PyRemove` — "cannot find synthesization order".
+
+- **`d.update(xs)` with a LIST of pairs no longer compiles.** `PyUpdate` pairs a dict with a dict and
+  a set with a set; `pyDictUpdate` still takes the pair list, so only the dispatch entry is missing.
+
+- **`PastaBench/leetcode/LongestConsecutiveSequence` goldens are stale.** `s.remove(y)` now emits
+  `pyRemove`, not `pySetRemove`; `Generated.lean` and `Proofs.lean` need regenerating (the instance
+  reduces to `pySetRemove`, so the proofs should carry over under the rename).
+
+- **`PyAny` has no `tuple`, `set` or class-instance arm, so those cannot be boxed.** A container
+  that widens to `List PyAny` boxes an `int`/`bool`/`str`/`float`/`list`/`dict` element through the
+  existing `CoeTail`/`CoeHead`/`PyToValue` instances and compiles; an element of any other kind has
+  no coercion and the program is rejected with a raw Lean "Application type mismatch". Confirmed for
+  `h.append((1, 2))`, `h.append({1, 2})`, `h.append(P(1))` and for a function whose returns mix a
+  tuple with a string (`_box_return`). The fix is new `PyAny` constructors, not a codegen coercion:
+  `PyToValue (α × β)` already exists and flattens a pair to `PyAny.list`, which would make
+  `print` show `[1, 2]` where CPython shows `(1, 2)` — a wrong answer in place of a compile error.
+  A `tuple` arm costs ~48 pattern sites (19 in `PyAPI/PyAny.lean`, the rest in `PyAPI/Types.lean`
+  and `PyVerify/Refute/{ArbPy,Solve,Obligation}.lean`), the hand-written mutual `DecidableEq`, and
+  the `PALC/PyAPI/` guards.
+
+- **A MODULE-LEVEL empty container whose element stays un-inferred still goes stuck.** `out = []`
+  followed only by `len(out)` / `print(out)` at module scope emits a bare `let out := []` and Lean
+  reports "Failed to infer type of definition". The same shape inside a function now degrades to
+  `List PyAny` (`anyFillLocals`, `TypeInfer/Solve/Stamp.lean`), but `stampNodeWith` deliberately
+  writes only `_bench_ty` at module scope and inside the `__main__` guard, to keep value-mode output
+  byte-identical, so no `_ty` reaches codegen there.
+
+- **A bare `None` written into an already-boxed container is not boxed.** `h.append(None)` with
+  `h : List PyAny` emits `pyAppend h none`, i.e. `Option.none : Option ?α`, and instance search is
+  stuck on `PyToValue ?α`. `None` INSIDE a heterogeneous literal is fine — `lowerAgainstType` lowers
+  it under `withBoxReturnContext`, which emits `PyAny.none` (`PyGens/Basic.lean`, the `.null` case).
+  The write site has no such context: codegen would need to know the receiver's element type, which
+  `PyGen.State` records only for scalar slots (`pyAnySlotVars`), not for container elements.
+
+- **A class method that mutates a NON-`self` parameter loses the mutation.** `class S: def fill(self,
+  xs): xs.append(1)` emits `let _ := S.fill s a`, so the caller's `a` stays `[]`.
+  `annotate_threaded_params` (`driver.py`) builds its function table only from module-level
+  `FunctionDef`s, so methods are never entered into it and their parameters are never threaded back.
+
+- **Six libraries declare no `Behaviour` at all.** Every member of `re`, `random`, `operator`,
+  `string`, `pandas` and `passta` infers as `.unknown`; `re.findall` → `list[str]` and `re.match` →
+  `Optional[Match]` are the ones worth having. They are exempted wholesale in `noBehaviourAllowed`
+  (`PALC/Libraries/TestBehaviourSync.lean`), which guards every other mapped member. `scipy.odeint`
+  is the one straggler inside a covered library.
+
+- **`random.shuffle` and `numpy.put` declare no `mutator`,** so codegen lowers the call to a
+  discarded `let _ := …` and the mutation is lost (differential-verified for `shuffle`: Lean
+  `[1,2,3,4,5]` vs CPython `[2,3,1,5,4]`). Listed in `knownMissingMutators`
+  (`PALC/Libraries/TestBehaviourSync.lean`), whose guard fires once either is fixed. `random`'s
+  members are `IO`, so the mutator has to thread the generator state as well as the list.
+
+- **`popitem` has no rebuild runtime.** It is a declared mutator (`Libraries.builtinMutator?`), so
+  every analysis threads it, but `statementMutatorRebuild?` has no `pyDictPopitem*` to rebuild with
+  and lists it as an exception; `d.popitem()` fails to elaborate. Python pops the LAST inserted
+  item, which `Std.HashMap` does not model, so the runtime needs a decision first.
+
+- **A library mutator cannot declare that it GROWS its argument.** `bodyGrowsListVar`
+  (`PyGens/UseCases/ControlFlow.lean`) gives `for x in q` the re-reading index-`while` lowering when
+  the body grows `q`, reading `BuiltinMutator.grows`; `LibraryMutator` has no such field, so a BFS
+  queue grown by `heapq.heappush` inside the loop still iterates a snapshot.
 
 - **A generically-converted library needs an explicit lawfulness binder to carry a contract, and
   only `PyAny` has one.** `Generic.LawfulPyOrd` (`PyAPI/CommonProtocols/Sorting.lean`) is the three

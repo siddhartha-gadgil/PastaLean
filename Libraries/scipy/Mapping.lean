@@ -7,28 +7,31 @@ namespace Libraries.scipy
 
 /-- Library-local registry for Python's `scipy` members (flattened across its submodules
 `special` / `constants` / `stats` / `linalg`). -/
-def pythonScipyMemberMap? (member : String) : Option Lean.Name :=
-  match member with
-  -- scipy.constants
-  | "pi" => some ``pyScipyPi
-  | "golden" => some ``pyScipyGolden
-  | "golden_ratio" => some ``pyScipyGolden
+def scipyMembers : List (String × Lean.Name) :=
+  [ -- scipy.constants
+  ("pi", ``pyScipyPi),
+  ("golden", ``pyScipyGolden),
+  ("golden_ratio", ``pyScipyGolden),
   -- scipy.special
-  | "factorial" => some ``pyScipyFactorial
-  | "comb" => some ``pyScipyComb
-  | "perm" => some ``pyScipyPerm
-  | "gamma" => some ``pyScipyGamma
-  | "erf" => some ``pyScipyErf
+  ("factorial", ``pyScipyFactorial),
+  ("comb", ``pyScipyComb),
+  ("perm", ``pyScipyPerm),
+  ("gamma", ``pyScipyGamma),
+  ("erf", ``pyScipyErf),
   -- scipy.stats
-  | "tmean" => some ``pyScipyTmean
-  | "gmean" => some ``pyScipyGmean
-  | "hmean" => some ``pyScipyHmean
+  ("tmean", ``pyScipyTmean),
+  ("gmean", ``pyScipyGmean),
+  ("hmean", ``pyScipyHmean),
   -- scipy.linalg
-  | "norm" => some ``pyScipyNorm
-  | "det" => some ``pyScipyDet
+  ("norm", ``pyScipyNorm),
+  ("det", ``pyScipyDet),
   -- scipy.integrate
-  | "odeint" => some ``pyScipyOdeint
-  | _ => none
+  ("odeint", ``pyScipyOdeint)
+  ]
+
+/-- Lookup over `scipyMembers` — the list is the source of truth, so the members stay
+enumerable (`Registry.libraryMembers`). -/
+def pythonScipyMemberMap? (member : String) : Option Lean.Name := scipyMembers.lookup member
 
 /-- Exact (`ℝ`) versions of scipy scalar members, used in the default numeric mode.
 `none` for everything else (those keep their regular `pythonScipyMemberMap?` mapping). -/

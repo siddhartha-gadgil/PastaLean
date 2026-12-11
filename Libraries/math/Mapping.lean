@@ -7,52 +7,55 @@ namespace Libraries.math
 open Libraries
 
 /-- Library-local registry for Python's `math` module members. -/
-def pythonMathMemberMap? (member : String) : Option Lean.Name :=
-  match member with
-  | "pi" => some ``pyMathPi
-  | "e" => some ``pyMathE
-  | "tau" => some ``pyMathTau
-  | "inf" => some ``pyMathInf
-  | "nan" => some ``pyMathNan
-  | "sqrt" => some ``pyMathSqrt
-  | "sin" => some ``pyMathSin
-  | "cos" => some ``pyMathCos
-  | "tan" => some ``pyMathTan
-  | "asin" => some ``pyMathAsin
-  | "acos" => some ``pyMathAcos
-  | "atan" => some ``pyMathAtan
-  | "sinh" => some ``pyMathSinh
-  | "cosh" => some ``pyMathCosh
-  | "tanh" => some ``pyMathTanh
-  | "expm1" => some ``pyMathExpm1
-  | "log1p" => some ``pyMathLog1p
-  | "isnan" => some ``pyMathIsnan
-  | "isinf" => some ``pyMathIsinf
-  | "isfinite" => some ``pyMathIsfinite
-  | "copysign" => some ``pyMathCopysign
-  | "fmod" => some ``pyMathFmod
-  | "dist" => some ``pyMathDist
-  | "prod" => some ``pyMathProd
-  | "log" => some ``pyMathLog
-  | "log2" => some ``pyMathLog2
-  | "log10" => some ``pyMathLog10
-  | "exp" => some ``pyMathExp
-  | "fabs" => some ``pyMathFabs
-  | "floor" => some ``pyMathFloor
-  | "ceil" => some ``pyMathCeil
-  | "trunc" => some ``pyMathTrunc
-  | "pow" => some ``pyMathPow
-  | "atan2" => some ``pyMathAtan2
-  | "hypot" => some ``pyMathHypot
-  | "radians" => some ``pyMathRadians
-  | "degrees" => some ``pyMathDegrees
-  | "factorial" => some ``pyMathFactorial
-  | "gcd" => some ``pyMathGcd
-  | "lcm" => some ``pyMathLcm
-  | "isqrt" => some ``pyMathIsqrt
-  | "comb" => some ``pyMathComb
-  | "perm" => some ``pyMathPerm
-  | _ => none
+def mathMembers : List (String × Lean.Name) :=
+  [ ("pi", ``pyMathPi),
+    ("e", ``pyMathE),
+    ("tau", ``pyMathTau),
+    ("inf", ``pyMathInf),
+    ("nan", ``pyMathNan),
+    ("sqrt", ``pyMathSqrt),
+    ("sin", ``pyMathSin),
+    ("cos", ``pyMathCos),
+    ("tan", ``pyMathTan),
+    ("asin", ``pyMathAsin),
+    ("acos", ``pyMathAcos),
+    ("atan", ``pyMathAtan),
+    ("sinh", ``pyMathSinh),
+    ("cosh", ``pyMathCosh),
+    ("tanh", ``pyMathTanh),
+    ("expm1", ``pyMathExpm1),
+    ("log1p", ``pyMathLog1p),
+    ("isnan", ``pyMathIsnan),
+    ("isinf", ``pyMathIsinf),
+    ("isfinite", ``pyMathIsfinite),
+    ("copysign", ``pyMathCopysign),
+    ("fmod", ``pyMathFmod),
+    ("dist", ``pyMathDist),
+    ("prod", ``pyMathProd),
+    ("log", ``pyMathLog),
+    ("log2", ``pyMathLog2),
+    ("log10", ``pyMathLog10),
+    ("exp", ``pyMathExp),
+    ("fabs", ``pyMathFabs),
+    ("floor", ``pyMathFloor),
+    ("ceil", ``pyMathCeil),
+    ("trunc", ``pyMathTrunc),
+    ("pow", ``pyMathPow),
+    ("atan2", ``pyMathAtan2),
+    ("hypot", ``pyMathHypot),
+    ("radians", ``pyMathRadians),
+    ("degrees", ``pyMathDegrees),
+    ("factorial", ``pyMathFactorial),
+    ("gcd", ``pyMathGcd),
+    ("lcm", ``pyMathLcm),
+    ("isqrt", ``pyMathIsqrt),
+    ("comb", ``pyMathComb),
+    ("perm", ``pyMathPerm)
+  ]
+
+/-- Lookup over `mathMembers` — the list is the source of truth, so the members stay
+enumerable (`Registry.libraryMembers`). -/
+def pythonMathMemberMap? (member : String) : Option Lean.Name := mathMembers.lookup member
 
 /-- Exact (`ℝ`) versions of the transcendental members, used in the default numeric mode.
 `none` for non-transcendental members (those keep their regular `pythonMathMemberMap?` mapping). -/

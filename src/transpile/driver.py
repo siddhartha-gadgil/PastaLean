@@ -2,8 +2,6 @@ import copy
 import json
 import ast
 import atexit
-import functools
-import importlib
 import re
 from pathlib import Path
 import subprocess
@@ -14,6 +12,9 @@ from .toplevel_state import (
     annotate_main_entrypoint,
     annotate_toplevel_state,
     annotate_if_assigned_names,
+    is_library_mutator_call,
+    set_mutating_methods,
+    set_library_mutator_members,
     _MUTATING_METHODS,
 )
 from .contract_passta import CONTRACT_FUNCS as PASSTA_STAR_MEMBERS
@@ -314,10 +315,15 @@ _IO_EFFECTFUL_LIBRARIES: set[str] = set()
 #: one is an exception effect, like a `raise`.
 _RAISING_LIBRARY_MEMBERS: set[str] = set()
 
+#: Module -> every member name it declares, from `Libraries.libraryMembers`. What `from <lib> import
+#: *` binds (`_library_star_members`). Empty until the backend is reachable, which binds nothing —
+#: exactly what the previous `importlib` lookup did for an uninstalled package.
+_LIBRARY_MEMBERS: dict[str, frozenset[str]] = {}
+
 
 def refresh_library_info(client):
     """Pull library facts from the Lean registry once per backend process."""
-    global _IO_EFFECTFUL_LIBRARIES, _RAISING_LIBRARY_MEMBERS
+    global _IO_EFFECTFUL_LIBRARIES, _RAISING_LIBRARY_MEMBERS, _LIBRARY_MEMBERS
     try:
         info = client.library_info()
     except Exception:  # noqa: BLE001  (a missing enrichment must never break translation)
@@ -328,6 +334,19 @@ def refresh_library_info(client):
     raising = info.get("raisingLibraryMembers")
     if isinstance(raising, list):
         _RAISING_LIBRARY_MEMBERS = {n for n in raising if isinstance(n, str)}
+    mutators = info.get("builtinMutatorNames")
+    if isinstance(mutators, list):
+        set_mutating_methods([n for n in mutators if isinstance(n, str)])
+    members = info.get("libraryMembers")
+    if isinstance(members, dict):
+        _LIBRARY_MEMBERS = {
+            mod: frozenset(n for n in names if isinstance(n, str))
+            for mod, names in members.items()
+            if isinstance(names, list)
+        }
+    lib_mutators = info.get("libraryMutatorMembers")
+    if isinstance(lib_mutators, list):
+        set_library_mutator_members([n for n in lib_mutators if isinstance(n, str)])
 
 
 def _is_raising_library_call(func):
@@ -1265,11 +1284,12 @@ def _annotate_library_refs_in_expr(node, import_env, shadowed=frozenset()):
         _annotate_library_refs_in_expr(value, import_env, shadowed)
 
 
-@functools.lru_cache(maxsize=None)
 def _library_star_members(root):
-    """Public names `from <root> import *` brings into scope, taken from the real Python module so
-    the binding set matches CPython. A name the Lean registry lacks still binds, then fails with a
-    precise "unsupported member" error rather than as an unresolved Lean identifier."""
+    """Public names `from <root> import *` brings into scope, taken from the Lean registry
+    (`Libraries.libraryMembers`, served over `libraryInfo`) — every member the library maps or
+    declares a `Behaviour` for. Reading the real CPython module instead would make the emitted Lean
+    depend on which packages happen to be installed: numpy/scipy/pandas/sortedcontainers are not
+    declared dependencies, so a star import of one bound NOTHING on a machine without them."""
     if root == "passta":
         return frozenset(PASSTA_STAR_MEMBERS)
     # `operator` re-exports many builtins (abs, pow, eq, …); `from operator import *` is in every
@@ -1278,13 +1298,9 @@ def _library_star_members(root):
     # else falls through to its builtin (`abs`, `pow`, …).
     if root == "operator":
         return frozenset({"xor", "or_", "and_", "add", "sub", "mul", "mod", "floordiv"})
-    try:
-        module = importlib.import_module(root)
-    except ImportError:
-        return frozenset()
-    exported = getattr(module, "__all__", None)
-    if exported is None:
-        exported = [n for n in dir(module) if not n.startswith("_")]
+    # Python's `import *` skips underscore-prefixed names; a private member (`heapq._heapify_max`)
+    # is still reachable qualified.
+    exported = {m for m in _LIBRARY_MEMBERS.get(root, ()) if not m.startswith("_")}
     # The builtin `pow` is variadic: `pow(b, e, mod)` is modular exponentiation. A library `pow`
     # (e.g. `math.pow`, which is 2-arg and float-only) must never shadow it, or a 3-arg `pow(b, e, mod)`
     # mis-resolves to the 2-arg library function ("Function expected"). Let it fall through to builtin.
@@ -2280,13 +2296,6 @@ def _stamp_class_dispatch(ast_json):
 # Top-level mutated-parameter threading
 # --------------------------------------------------------------------------------------------
 
-# Free functions whose first argument is mutated in place. Mirrors `mutatingFreeFn`
-# (`PyGens/Transform/ClosureConvert.lean`), which codegen already lowers to a receiver rebind.
-_MUTATING_FREE_FNS = frozenset(
-    {"heappush", "heappop", "heapify", "heapreplace", "heappushpop"}
-)
-
-
 def _target_root_name(target):
     """Root `Name` id of `x`, `x[i]`, `x.f`, `x[i].g`; `None` if not rooted at a plain name."""
     while isinstance(target, dict) and target.get("node_type") in ("Subscript", "Attribute"):
@@ -2332,18 +2341,20 @@ def _body_in_place_mutations(fn, thread_table):
             func = node.get("func")
             if not isinstance(func, dict):
                 continue
+            args = node.get("args", [])
+            # A library mutator rebuilds its first argument, whichever spelling the call used
+            # (`heapq.heappush(xs, v)` or a bare `heappush(xs, v)`).
+            if is_library_mutator_call(func):
+                root = args and _target_root_name(args[0])
+                if root:
+                    mutated.add(root)
             if func.get("node_type") == "Attribute":
                 if func.get("attr") in _MUTATING_METHODS:
                     root = _target_root_name(func.get("value"))
                     if root:
                         mutated.add(root)
             elif func.get("node_type") == "Name":
-                callee = func.get("id")
-                args = node.get("args", [])
-                positions = list(thread_table.get(callee, ()))
-                if callee in _MUTATING_FREE_FNS:
-                    positions.append(0)
-                for pos in positions:
+                for pos in thread_table.get(func.get("id"), ()):
                     if pos < len(args):
                         root = _target_root_name(args[pos])
                         if root:

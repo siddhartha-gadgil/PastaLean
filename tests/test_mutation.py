@@ -1,0 +1,35 @@
+"""Differential checks for in-place mutation: each program in `example_scripts/mutation/` must
+print the same under CPython and as translated Lean (`pastalean run`).
+
+PALC only compile-checks, and every mutation bug in this directory COMPILED CLEAN while printing a
+different answer — so a translate-and-elaborate gate would never have caught one of them.
+
+Run with `uv run python tests/test_mutation.py`.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES = ROOT / "example_scripts" / "mutation"
+
+
+def main() -> int:
+    failures = 0
+    for prog in sorted(EXAMPLES.glob("*.py")):
+        expected = subprocess.run([sys.executable, str(prog)], capture_output=True, text=True).stdout
+        got = subprocess.run(["uv", "run", "pastalean", "run", str(prog)], capture_output=True,
+                             text=True, stdin=subprocess.DEVNULL, cwd=ROOT).stdout
+        if got != expected:
+            failures += 1
+            print(f"FAIL {prog.name}\n--- CPython\n{expected}--- Lean\n{got}")
+        else:
+            print(f"ok   {prog.name}")
+    return failures
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

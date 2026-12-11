@@ -144,6 +144,4 @@ This matches `sorted((a, b))` rather than preserving tuple shape.
 instance [Ord α] : PySort (α × α) α where
   pySort p := [p.1, p.2].mergeSort pyOrdLe
 
--- #eval pySort #[3, 1, 4, 1, 5, 9] -- [1, 1, 3, 4, 5, 9]
-
 end PastaLean

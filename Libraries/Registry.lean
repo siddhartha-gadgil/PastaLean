@@ -31,27 +31,34 @@ Registry mapping imported Python library members to Lean runtime functions/const
 This plays the same role for imported libraries that `PastaLean.Attributes` plays for
 Python methods: codegen consults this table once an AST node has been recognized as
 coming from a specific imported module.
+
+It is a LIST, not a `match`, so the members stay enumerable: `libraryMembers` derives the
+star-import set the Python driver is served, and the drift guards in
+`PALC/Libraries/TestBehaviourSync.lean` walk it.
 -/
+def libraryMemberTable : List (String × List (String × Lean.Name)) :=
+  [ ("bisect",      bisect.bisectMembers),
+    ("collections", collections.collectionsMembers),
+    ("functools",   functools.functoolsMembers),
+    ("hashlib",     hashlib.hashlibMembers),
+    ("json",        json.jsonMembers),
+    ("re",          re.reMembers),
+    ("heapq",       heapq.heapqMembers),
+    ("itertools",   itertools.itertoolsMembers),
+    ("math",        math.mathMembers),
+    ("operator",    operator.operatorMembers),
+    ("string",      string.stringMembers),
+    ("numpy",       numpy.numpyMembers),
+    ("passta",      passta.passtaMembers),
+    ("random",      random.randomMembers),
+    ("scipy",       scipy.scipyMembers),
+    ("pandas",      pandas.pandasMembers),
+    ("sortedcontainers", sortedcontainers.sortedcontainersMembers)
+  ]
+
+@[inherit_doc libraryMemberTable]
 def pythonLibraryMap? (moduleName member : String) : Option Lean.Name :=
-  match moduleName with
-  | "bisect" => bisect.pythonBisectMemberMap? member
-  | "collections" => collections.pythonCollectionsMemberMap? member
-  | "functools" => functools.pythonFunctoolsMemberMap? member
-  | "hashlib" => hashlib.pythonHashlibMemberMap? member
-  | "json" => json.pythonJsonMemberMap? member
-  | "re" => re.pythonReMemberMap? member
-  | "heapq" => heapq.pythonHeapqMemberMap? member
-  | "itertools" => itertools.pythonItertoolsMemberMap? member
-  | "math" => math.pythonMathMemberMap? member
-  | "operator" => operator.pythonOperatorMemberMap? member
-  | "string" => string.pythonStringMemberMap? member
-  | "numpy" => numpy.pythonNumpyMemberMap? member
-  | "passta" => passta.pythonPasstaMemberMap? member
-  | "random" => random.pythonRandomMemberMap? member
-  | "scipy" => scipy.pythonScipyMemberMap? member
-  | "pandas" => pandas.pythonPandasMemberMap? member
-  | "sortedcontainers" => sortedcontainers.pythonSortedcontainersMemberMap? member
-  | _ => none
+  (libraryMemberTable.lookup moduleName).bind (·.lookup member)
 
 /-- Proof-mode (`PyProofM`) registry: the `IO`-effectful library members whose pure, state-threaded
 twins run in the proof monad. Codegen consults this FIRST when `shouldUseProofMonad` (exact mode), so
@@ -85,34 +92,41 @@ def pythonLibraryMapExact? (moduleName member : String) : Option Lean.Name :=
   | "numpy" => numpy.pythonNumpyMemberMapExact? member
   | _ => none
 
+/-- Every library's full `Behaviour` declarations — the codegen view, so a record carrying a checked
+`Lean.Name` (`mutator`, `keyedVariant`) is read from the library's own `Mapping.lean` and the rest
+from the Mathlib-free `TypeBehaviour.lean`. A list, so `libraryMutatorMembers` and the drift guards
+can enumerate it. -/
+def behaviourTable : List (String × List (String × Behaviour)) :=
+  [ ("heapq",       heapq.heapqBehaviours),
+    ("itertools",   itertools.itertoolsBehaviours),
+    ("collections", collections.collectionsBehaviours),
+    ("bisect",      bisect.bisectBehaviours),
+    ("functools",   functools.functoolsBehaviours),
+    ("hashlib",     hashlib.hashlibBehaviours),
+    ("json",        json.jsonBehaviours),
+    ("math",        math.mathBehaviours),
+    ("scipy",       scipy.scipyBehaviours),
+    ("numpy",       numpy.numpyBehaviours),
+    ("sortedcontainers", sortedcontainers.sortedcontainersBehaviours)
+  ]
+
 /-- The `Behaviour` of a **qualified** library member `module.member` — the single record carrying
 its return shape, mutation, and iterator kind. Adding a library member is one entry in that library's
-own `Mapping.lean`; this dispatch and the derived views below never change. -/
+own behaviour table; this dispatch and the derived views below never change. -/
 def memberBehaviour? (moduleName member : String) : Option Behaviour :=
-  match moduleName with
-  | "heapq"       => heapq.heapqBehaviour? member
-  | "itertools"   => itertools.itertoolsBehaviour? member
-  | "collections" => collections.collectionsBehaviour? member
-  | "bisect"      => bisect.bisectBehaviour? member
-  | "functools"   => functools.functoolsBehaviour? member
-  | "hashlib"     => hashlib.hashlibBehaviour? member
-  | "json"        => json.jsonBehaviour? member
-  | "math"        => math.mathBehaviour? member
-  | "scipy"       => scipy.scipyBehaviour? member
-  | "numpy"       => numpy.numpyBehaviour? member
-  | "sortedcontainers" => sortedcontainers.sortedcontainersBehaviour? member
-  | _ => none
+  (behaviourTable.lookup moduleName).bind (·.lookup member)
 
-/-- The `Behaviour` of a BARE callable name (a builtin, or a star-imported library member) — the entry
-point TypeInfer consults for a `Name` call. Excludes `math`/`scipy`/`numpy`, which are qualified-only,
-so a user function named `pow`/`sqrt`/`dot` is not shadowed by the library. -/
+/-- The libraries whose members are reachable under a BARE name (a star import, or
+`from heapq import heappush`), in precedence order — a builtin wins over all of them. Excludes
+`math`/`scipy`/`numpy`, which are qualified-only, so a user function named `pow`/`sqrt`/`dot` is not
+shadowed by the library. The inference twin is `bareTypeLibraries`. -/
+def bareLibraries : List String :=
+  ["itertools", "heapq", "collections", "functools", "bisect"]
+
+/-- The `Behaviour` of a BARE callable name — the entry point codegen consults for a `Name` call. -/
 def bareBehaviour? (name : String) : Option Behaviour :=
   (builtinBehaviour? name).orElse fun _ =>
-  (itertools.itertoolsBehaviour? name).orElse fun _ =>
-  (heapq.heapqBehaviour? name).orElse fun _ =>
-  (collections.collectionsBehaviour? name).orElse fun _ =>
-  (functools.functoolsBehaviour? name).orElse fun _ =>
-  (bisect.bisectBehaviour? name)
+    bareLibraries.findSome? (memberBehaviour? · name)
 
 /-! ### Views derived from `memberBehaviour?` — one field each, so existing call sites are unchanged. -/
 
@@ -148,6 +162,25 @@ enclosing function exception-effectful exactly as a `raise` does. Read by the dr
 `ioEffectfulLibraries`. -/
 def raisingLibraryMembers : List String :=
   json.jsonRaisingMembers.map ("json." ++ ·)
+
+/-- Every member name each library declares, anywhere: its `pythonLibraryMap?` entry, its
+`Behaviour` record, or both (`heapq` declares only behaviours; `math.pi` only a mapping). This is
+what `from <lib> import *` binds, served to the Python driver over the `libraryInfo` task so the
+binding set is a property of the registry rather than of the contributor's installed packages. -/
+def libraryMembers : List (String × List String) :=
+  let modules := (libraryMemberTable.map (·.1) ++ behaviourTable.map (·.1)).eraseDups
+  modules.map fun m =>
+    let mapped := ((libraryMemberTable.lookup m).getD []).map (·.1)
+    let declared := ((behaviourTable.lookup m).getD []).map (·.1)
+    (m, (mapped ++ declared).eraseDups)
+
+/-- Qualified names (`"heapq.heappush"`) of the library members that mutate an argument in place. A
+`mutator` carries a checked `Lean.Name`, so it can only be declared in a library's own
+`Mapping.lean`; filtering the behaviour table therefore enumerates every one of them. The Python
+driver's top-level state threading reads this over `libraryInfo` instead of mirroring the lists. -/
+def libraryMutatorMembers : List String :=
+  behaviourTable.flatMap fun (m, members) =>
+    members.filterMap fun (name, b) => if b.mutator.isSome then some s!"{m}.{name}" else none
 
 /-- Does this member construct a library-owned object (`hashlib.md5()`)? Codegen tags the assigned
 variable with the owning module so its methods route through `libraryMethod?`. -/

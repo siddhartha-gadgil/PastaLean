@@ -55,10 +55,23 @@ def applyMutation (sigs : Sigs) (env : Env) (value : Json) : Env :=
       -- A method's RECEIVER is effective argument 0, so `xs.append(v)` and `heappush(h, v)` share one
       -- path — the member's `Behaviour.teaches?` says which effective arg is the container and which
       -- is the element, and how (list / set / spliced-elements). The engine hardcodes no member name.
+      -- The library member this callee was resolved to, if any (see `TypeInfer.typeOfCall`). A
+      -- library mutator reaches inference ONLY through this stamp: bare (`heappush(h, x)` under an
+      -- import) and qualified (`heapq.heappush(h, x)`) then teach the same thing, and an unimported
+      -- name that merely collides with a library member stays the user's own function.
+      let libRef? : Option (String × String) :=
+        match (func.getObjValAs? String "library_module").toOption,
+              (func.getObjValAs? String "library_member").toOption with
+        | some m, some mem => some (m, mem)
+        | _, _ => none
+      let libBeh? : Option Libraries.Behaviour :=
+        libRef?.bind fun (m, mem) => Libraries.memberTypeBehaviour? m mem
       let behArgs? : Option (Libraries.Behaviour × List Json) := match nodeTypeOf func with
-        | some "Name" =>
-            (Libraries.bareTypeBehaviour? ((func.getObjValAs? String "id").toOption.getD "")).map (·, args)
-        | some "Attribute" => match getField func "value" with
+        | some "Name" => libBeh?.map (·, args)
+        -- A module-qualified member takes its container as a real argument, so the module receiver
+        -- is NOT effective argument 0 the way a method's receiver is.
+        | some "Attribute" => if libBeh?.isSome then libBeh?.map (·, args) else
+            match getField func "value" with
             | some recv =>
                 -- A user class instance's method (`node.insert(...)`) must NOT be read as a same-named
                 -- container method (`list.insert`): that would re-teach the receiver as a list and

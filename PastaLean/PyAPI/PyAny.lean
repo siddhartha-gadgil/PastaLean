@@ -14,6 +14,11 @@ import PastaLean.PyAPI.Strings
 import PastaLean.PyAPI.Lists
 import PastaLean.PyAPI.CommonProtocols.Membership
 import PastaLean.PyAPI.CommonProtocols.Count
+import PastaLean.PyAPI.CommonProtocols.Clear
+import PastaLean.PyAPI.CommonProtocols.Remove
+import PastaLean.PyAPI.CommonProtocols.Update
+import PastaLean.PyAPI.CommonProtocols.Find
+import PastaLean.PyAPI.CommonProtocols.Index
 import PastaLean.PyAPI.CommonProtocols.Sorting
 
 /-!
@@ -480,9 +485,6 @@ partial def PyAny.pyHash : PyAny → UInt64
   | .dict kvs => kvs.foldl (fun h (k, v) => mixHash h (mixHash k.pyHash v.pyHash)) 19
 instance : Hashable PyAny := ⟨PyAny.pyHash⟩
 
-/-- `sep.join(xs)` where each boxed item stringifies (Python str-joins any iterable of str-likes). -/
-instance : PyStringJoin PyAny where toJoinString := PyAny.toStr false
-
 /-- `float('inf')`/`float('nan')` in a boxed slot becomes a boxed float. -/
 instance : PyNonFinite PyAny where nonFinite s := .float (PyNonFinite.nonFinite s)
 
@@ -516,15 +518,52 @@ instance : PyCount PyAny PyAny where
     | .list xs, v => pyListCount xs v
     | .str s, .str t => pyStringCount s t
     | _, _ => 0
-instance : PyCount PyAny Int where
-  pyCount
-    | .list xs, x => pyListCount xs (PyAny.int x)
-    | _, _ => 0
-instance : PyCount PyAny String where
-  pyCount
-    | .list xs, x => pyListCount xs (PyAny.str x)
-    | .str s, t => pyStringCount s t
-    | _, _ => 0
+
+/-- `x.index(v)` / `x.find(v)` on a boxed list (element position) or string (substring position).
+`index` raises when absent, `find` returns `-1`; both honour Python's optional `start`. -/
+instance : PyIndex PyAny PyAny where
+  pyIndex v needle start :=
+    match v, needle with
+    | .list xs, _ => PyIndex.pyIndex xs needle start
+    | .str s, .str t => pyStringIndex s t start
+    | _, _ => pyPanic "ValueError: value not found"
+instance : PyFind PyAny PyAny where
+  pyFind v needle start :=
+    match v, needle with
+    | .list xs, _ => PyFind.pyFind xs needle start
+    | .str s, .str t => pyStringFind s t start
+    | _, _ => -1
+
+/-- `x.remove(v)` on a boxed list drops the first equal element; other tags pass through. -/
+instance : PyRemove PyAny PyAny where
+  pyRemove
+    | .list xs, v => .list (pyListRemove xs v)
+    | v, _ => v
+
+/-- `x.clear()` empties a boxed list or dict; other tags pass through. -/
+instance : PyClear PyAny where
+  pyClear
+    | .list _ => .list []
+    | .dict _ => .dict []
+    | v => v
+
+/-- `x.update(y)` on a boxed dict: `y`'s pairs overwrite `x`'s. -/
+instance : PyUpdate PyAny PyAny where
+  pyUpdate
+    | .dict kvs, .dict other => .dict (other.foldl (fun acc (k, v) => PyAny.dictSet acc k v) kvs)
+    | v, _ => v
+
+/-! A boxed receiver with a CONCRETE needle (`xs.count(2)` where only `xs` was boxed). The needle
+type is an input to these classes, and codegen ascribes it, so no coercion fires: one generic
+instance per class boxes it instead, replacing the per-needle-type copies this file used to carry. -/
+instance (priority := low) {β} [PyToValue β] : PyCount PyAny β where
+  pyCount v x := pyCount v (toValue x)
+instance (priority := low) {β} [PyToValue β] : PyFind PyAny β where
+  pyFind v x start := pyFind v (toValue x) start
+instance (priority := low) {β} [PyToValue β] : PyIndex PyAny β where
+  pyIndex v x start := pyIndex v (toValue x) start
+instance (priority := low) {β} [PyToValue β] : PyRemove PyAny β where
+  pyRemove v x := pyRemove v (toValue x)
 
 /-- `sum(x)` over a boxed iterable: each element is already a `PyAny`, folded with boxed `+`. -/
 instance : PySummand PyAny PyAny := ⟨id⟩

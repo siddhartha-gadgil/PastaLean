@@ -455,15 +455,6 @@ partial def assignTargetMutatesName (target : Json) (name : String) : Bool :=
       (target.getObjVal? "value").toOption.any (fun v => assignTargetMutatesName v name)
   | _ => false
 
-/-- Python list/set/dict methods that mutate their receiver in place. Codegen lowers each as a
-reassignment of the (immutable-value) receiver, so a parameter used as the receiver of one of
-these must be shadowed by `let mut`. Over-inclusion is harmless (an unused shadow). -/
-def inPlaceMutatingMethods : List String :=
-  [ "append", "extend", "insert", "remove", "pop", "clear", "sort", "reverse",
-    "add", "discard", "update", "setdefault", "popitem",
-    "intersection_update", "difference_update", "symmetric_difference_update",
-    "appendleft", "popleft", "appendright" ]
-
 /-- Is `name` mutated (an `=`, augmented `op=`, annotated assignment, or `for` target — including
 unpacking and subscript-assignment) anywhere in this subtree, without descending into a nested
 function/lambda/class scope (which rebinds the name in a separate scope)? Used to decide which
@@ -502,14 +493,16 @@ partial def jsonMutatesName (json : Json) (name : String) : Bool :=
                 | some funcJson =>
                     (funcJson.getObjValAs? String "node_type" == .ok "Attribute"
                       && (match funcJson.getObjValAs? String "attr" with
-                          | .ok m => inPlaceMutatingMethods.contains m
+                          | .ok m => Libraries.isBuiltinMutator m
                           | _ => false)
                       && (funcJson.getObjVal? "value").toOption.any
                           (fun recv => assignTargetMutatesName recv name))
-                    || ((libraryMutatorOf? funcJson).isSome
-                      && (match (json.getObjValAs? (Array Json) "args").toOption with
-                          | some args => args[0]?.any (fun a => assignTargetMutatesName a name)
-                          | none => false))
+                    || (match libraryMutatorOf? funcJson with
+                        | some spec =>
+                            let args := (json.getObjValAs? (Array Json) "args").toOption.getD #[]
+                            spec.mutates.any fun i =>
+                              args[i]?.any (fun a => assignTargetMutatesName a name)
+                        | none => false)
                 | none => false
             | _ => false
           mutatedHere || fields.toList.any (fun (_, v) => jsonMutatesName v name)
