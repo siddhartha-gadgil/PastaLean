@@ -639,7 +639,7 @@ private def shortCircuitOpOf? (old : String) (shape : ComprShape) : Option Strin
 condition — an `and`/`or`-chain with `old` in its LAST operand — lowered into per-item statements that
 preserve the short-circuit: bind `cond` to the (dfs-free) prefix, run the threaded last operand only in
 the guarded branch (`if not cond`/`if cond`), then append `X if cond else Y`. `none` if it isn't this
-shape (e.g. `old` in a branch, or not a chain), leaving it on the rejecting path. -/
+shape (e.g. `old` in a branch, or not a chain), leaving it to the general lowering of guarded calls. -/
 private def ifExpCondLower? (old : String) (elt items : Json) : Option (Array Json) :=
   if jsonNodeType? elt != some "IfExp" then none else
   match elt.getObjVal? "test", elt.getObjVal? "body", elt.getObjVal? "orelse" with
@@ -1028,7 +1028,8 @@ partial def rewriteThreadedStmts (old new : String) (captures threaded origParam
           continue
     -- An `if any(dfs(v) for v):` test: hoist the comprehension to a temp BEFORE the `if` (its
     -- accumulator loop threads the state once), then the simplified `if <temp>:` recurses normally.
-    -- A `while` test can't (it re-evaluates each iteration) — that stays rejected below.
+    -- A `while` test can't be hoisted once (it re-evaluates each iteration): the `While` case below moves it
+    -- into the loop instead.
     if jsonNodeType? stmt == some "If" then
       if let .ok test := stmt.getObjVal? "test" then
         let (test', prelude) ← hoistThreadedComprs old counter test
