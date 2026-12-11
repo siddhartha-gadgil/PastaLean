@@ -414,7 +414,9 @@ def cmd_batch(args) -> int:
             else:
                 if out_dir:
                     (out_dir / f"{path.stem}.lean").write_text(result.lean_code + "\n", encoding="utf-8")
-                status = "degraded" if result.unsupported else "ok"
+                # `degraded` also greps the emitted Lean, catching a placeholder that the
+                # driver's own list missed — otherwise silently-degraded output passes as OK.
+                status = "degraded" if result.degraded else "ok"
                 if args.check:
                     check = lean_tools.compile_check(result.lean_code, timeout=args.timeout)
                     if not check.ok:
@@ -422,8 +424,6 @@ def cmd_batch(args) -> int:
                         record["error"] = check.first_error()
                 tally[status] += 1
                 record["status"] = status
-                # `degraded` also greps the emitted Lean, catching a placeholder that the
-                # driver's own list missed — otherwise silently-degraded output passes as OK.
                 if result.degraded:
                     record["unsupported"] = (result.unsupported
                                              or ["pyUnsupported placeholder in emitted Lean"])

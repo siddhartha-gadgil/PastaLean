@@ -59,11 +59,25 @@ class RunResult:
 
 
 def parse_diagnostics(output: str) -> list[Diagnostic]:
-    """Pull `line:col: severity: message` entries out of Lean's combined output."""
-    found = []
+    """Pull `line:col: severity: message` entries out of Lean's combined output.
+
+    A Lean message runs over several lines (the expected/actual types, the class it could not
+    synthesize); every line until the next header belongs to the message in progress."""
+    found: list[Diagnostic] = []
+    continuation: list[str] = []
+
+    def flush():
+        if found and continuation:
+            while continuation and not continuation[-1].strip():
+                continuation.pop()
+            if continuation:
+                found[-1].message += "\n" + "\n".join(continuation)
+        continuation.clear()
+
     for line in output.splitlines():
         match = DIAGNOSTIC_RE.match(line.strip())
         if match:
+            flush()
             found.append(
                 Diagnostic(
                     line=int(match["line"]),
@@ -72,6 +86,9 @@ def parse_diagnostics(output: str) -> list[Diagnostic]:
                     message=match["message"],
                 )
             )
+        elif found:
+            continuation.append(line.rstrip())
+    flush()
     return found
 
 
