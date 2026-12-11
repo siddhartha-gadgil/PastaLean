@@ -148,9 +148,8 @@ structure State where
   operation). Set comparisons (`==`, `<=`, …) are order-independent, unlike the list-backed `==`/`≤`
   the same `List` value would otherwise use — see the `Compare` lowering. -/
   setVars : HashSet Name := HashSet.emptyWithCapacity 16
-  /-- Variables known to hold a dict `keys()`/`items()` view (assigned from such a call). Python
-  compares and combines views as SETS (`d.keys() <= e.keys()` is subset), but the runtime keeps a view
-  as a plain list, so the `Compare`/`BinOp` lowering wraps a view operand in `pySetFromList`. -/
+  /-- Variables known to hold a dict `keys()` view. Python treats a view as set-like but the
+  runtime keeps a plain list, so the `Compare`/`BinOp` lowering wraps it in `pySetFromList`. -/
   keysViewVars : HashSet Name := HashSet.emptyWithCapacity 16
   /-- Variables holding a `sortedcontainers.SortedList` (assigned from `SortedList(...)`). Their
   `add`/`remove`/`discard` maintain sort order instead of set semantics; the value is a plain sorted
@@ -415,7 +414,7 @@ def setSetVar (name : Name) (isSet : Bool) : PygenM Unit := do
 def isKeysViewVar (name : Name) : PygenM Bool := do
   return (← get).keysViewVars.contains name
 
-/-- Mark (`isView := true`) or unmark a variable as holding a dict `keys()`/`items()` view. -/
+/-- Mark (`isView := true`) or unmark a variable as holding a dict `keys()` view. -/
 def setKeysViewVar (name : Name) (isView : Bool) : PygenM Unit := do
   modify fun st => { st with keysViewVars := if isView then st.keysViewVars.insert name else st.keysViewVars.erase name }
 
@@ -464,10 +463,8 @@ partial def jsonIsSortedListExpr (json : Lean.Json) : PygenM Bool := do
                    | _ => pure false
   | _ => pure false
 
-/-- Whether `json` denotes a dict view, which Python treats as set-like: a no-argument `x.keys()` or
-`x.items()` call, or a `Name` already known to hold one. A call on a user-class instance (stamped
-`_receiver_class` / `_static_class`) is that class's own method, not a view. `values()` is not
-set-like, so it is left out. -/
+/-- Whether `json` is a dict `keys()` view: a no-argument `x.keys()` call (not on a user class) or
+a name known to hold one. `items()` is excluded: a set of its pairs needs `Hashable` values. -/
 def jsonIsKeysViewExpr (json : Lean.Json) : PygenM Bool := do
   match (json.getObjValAs? String "node_type").toOption with
   | some "Name" => match json.getObjValAs? String "id" with
@@ -476,7 +473,7 @@ def jsonIsKeysViewExpr (json : Lean.Json) : PygenM Bool := do
   | some "Call" =>
       let isViewMethod := match json.getObjVal? "func" with
         | .ok f => (f.getObjValAs? String "node_type") == .ok "Attribute"
-                    && ((f.getObjValAs? String "attr") == .ok "keys" || (f.getObjValAs? String "attr") == .ok "items")
+                    && (f.getObjValAs? String "attr") == .ok "keys"
         | _ => false
       let noArgs := ((json.getObjValAs? (Array Lean.Json) "args").toOption.getD #[]).isEmpty
       let isPlainCall := (json.getObjValAs? String "_receiver_class").toOption.isNone

@@ -854,9 +854,7 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
                 supported; pass a mapping or an iterable of pairs."
             if funcName == "dict" && argsArray.size > 1 then
               throwError "dict() expects at most one positional argument."
-            -- `sum(xs, start)`: `pySum`'s defaulted start still demands `OfNat γ 0`, which a list start
-            -- (`sum(rows, [])`) cannot satisfy, so an explicit start goes to `pySumFrom`. The start may
-            -- also be the keyword `start`. A bare `sum(xs)` falls through to the builtin mapping.
+            -- An explicit start uses `pySumFrom`, which needs no `OfNat γ 0` (lists have none).
             if funcName == "sum" then
               for (kwName, _) in keyWordsMap.toList do
                 unless kwName == "start" do

@@ -3,9 +3,8 @@ import PastaLean.PyAPI.CommonProtocols.Iterable
 
 namespace PastaLean
 
-/-- What `dict(...)` and `dict.update(...)` accept: another mapping, or an iterable of key/value pairs
-(`[(k, v), …]`, `zip(ks, vs)`). The mapping instance is declared later and at default priority, so a
-dict whose keys are themselves pairs still copies as a mapping, not as its key iteration. -/
+/-- What `dict(...)` and `dict.update(...)` accept: a mapping or an iterable of key/value pairs.
+Mapping instances outrank the low-priority iterable one, so pair-keyed dicts copy as mappings. -/
 class PyDictSource (γ : Type) (α β : outParam Type) where
   toPairs : γ → List (α × β)
 

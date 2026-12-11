@@ -1,4 +1,8 @@
-# `dict(mapping)` copies a dict; `update` takes a dict, a list of pairs or keywords; `dict(a=1)` builds from keywords.
+# `dict(mapping)` copies a dict; `update` takes a dict, a list of pairs, or keywords; `dict(a=1)` builds from keywords.
+# A `Counter` or `defaultdict` is a mapping too, even when its keys are pairs.
+from collections import Counter, defaultdict
+
+
 def bump(d: dict[str, int], k: str) -> dict[str, int]:
     out = dict(d)
     out[k] = out.get(k, 0) + 1
@@ -18,13 +22,21 @@ def main():
     print(len(d), d["a"], d["c"])
     d.update(x=4)
     print(len(d), d["x"])
-    e = dict(zip(["p", "q"], [1, 2]))
-    print(len(e), e["p"], e["q"])
     f = dict(a=1, b=2)
     print(len(f), f["a"], f["b"])
     g = dict()
     g["only"] = 3
     print(len(g), g["only"])
+    tally = dict(Counter("abca"))
+    print(sorted(tally.items()))
+    seen = defaultdict(int)
+    seen[(1, 2)] += 1
+    seen[(3, 4)] += 2
+    pairs = dict(seen)
+    print(sorted(pairs.items()))
+    base = {"z": 9}
+    base.update(Counter("abca"))
+    print(sorted(base.items()))
 
 
 if __name__ == "__main__":

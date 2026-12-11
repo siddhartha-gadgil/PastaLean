@@ -1,8 +1,22 @@
 # `del xs[a:b:c]` removes the elements the slice selects, with the same bounds rules as reading the slice.
+# Lists built from a literal and only indexed, measured and iterated are deleted from the same way.
 def tail_trimmed(xs: list[int], i: int) -> list[int]:
     ys = list(xs)
     del ys[i:]
     return ys
+
+
+def trimmed_literals():
+    xs = [5, 3, 8, 1, 9]
+    del xs[1:3]
+    print(len(xs))
+    for x in xs:
+        print(x)
+    ys = [7, 6, 5, 4]
+    del ys[0]
+    print(len(ys))
+    for y in ys:
+        print(y)
 
 
 def main():
@@ -41,6 +55,7 @@ def main():
     del ys[1]
     print(ys)
     print(base)
+    trimmed_literals()
 
 
 if __name__ == "__main__":

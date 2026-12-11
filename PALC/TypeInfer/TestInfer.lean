@@ -134,3 +134,19 @@ private def exprS (v : Json) : Json := Json.mkObj [("node_type", .str "Expr"), (
   let c2 := funcDefP "c2" [] [exprS (call (name "sink") [const (.str "s")])]
   let (_, params) := collectSigs (module [sink, c1, c2])
   (params.get? "sink").getD #[] == #[PyType.any]
+
+/-! ### `listUsePorted`: a `del` from a list keeps it off `Array` backing -/
+
+private def sliceOf (lo hi : Json) : Json :=
+  Json.mkObj [("node_type", .str "Slice"), ("lower", lo), ("upper", hi), ("step", Json.null)]
+private def delStmt (targets : List Json) : Json :=
+  Json.mkObj [("node_type", .str "Delete"), ("targets", Json.arr targets.toArray)]
+
+-- `del xs[i]` and `del xs[a:b]` rebuild `xs` through `List`-only runtime functions: not `Array`-portable.
+#guard !listUsePorted "xs" true (delStmt [subscript (name "xs") (const (.num 0))])
+#guard !listUsePorted "xs" true (delStmt [subscript (name "xs") (sliceOf (const (.num 1)) (const (.num 3)))])
+#guard !listUsePorted "xs" true
+  (delStmt [subscript (name "ys") (const (.num 0)), subscript (name "xs") (const (.num 1))])
+-- Deleting from another list, or reading `xs[i]`, leaves `xs` portable.
+#guard listUsePorted "xs" true (delStmt [subscript (name "ys") (const (.num 0))])
+#guard listUsePorted "xs" true (subscript (name "xs") (const (.num 0)))

@@ -49,7 +49,7 @@ open PastaLean
 #guard_msgs in
 #eval pySumFrom ([[1, 2], [3]] : List (List Int)) ([] : List Int)
 
-/-- info: 16 -/
+/-- info: 20 -/
 #guard_msgs in
 #eval pySumFrom ([1, 2, 3, 4] : List Int) (10 : Int)
 

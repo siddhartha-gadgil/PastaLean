@@ -459,10 +459,9 @@ def deleteSyntax : (kind : SyntaxNodeKind) → Json →
       s!"Delete node does not have a 'targets' field or it is not a JSON value: {json}"
     let .ok targets := targetsJson.getArr? | throwError
       s!"Delete node 'targets' field is not an array: {targetsJson}"
-    -- `del container[i]` removes an element and `del container[a:b:c]` the elements a slice selects:
-    -- rebuild and reassign the (mut) container variable. `del x` on a plain name is a binding removal
-    -- with no runtime effect here. Attribute targets and subscripts of anything but a name are
-    -- refused instead of staying silent no-ops.
+    -- `del container[i]` removes an element: rebuild and reassign the (mut) container variable.
+    -- `del x` on a plain name is a binding removal with no runtime effect here. Other targets
+    -- (attributes, subscripts of non-names) are refused; a slice of a name rebuilds like an index.
     let unsupportedTarget :=
       "del on this target is not supported; only `del name`, `del name[index]` and `del name[a:b:c]` are."
     let mut elems : Array (TSyntax `doElem) := #[]
@@ -633,7 +632,7 @@ def compareApplyTerm (op : String) (leftJson : Json) (leftCode rightCode : TSynt
     (rightJson : Option Json := none) (classCmp : Bool := false) : PygenM (TSyntax `term) := do
   -- Set comparisons are order-independent (subset / set-equality), unlike the list-backed `==`/`≤`
   -- the same `List` value would otherwise select. Fires when either operand is statically a set, or
-  -- when both are dict views (`d.keys() <= e.keys()`), which Python compares as sets too.
+  -- when both are `keys()` views (`d.keys() <= e.keys()`), which Python compares as sets too.
   let lView ← jsonIsKeysViewExpr leftJson
   let rView ← (rightJson.mapM jsonIsKeysViewExpr).map (·.getD false)
   if (← jsonIsSetExpr leftJson) || (← (rightJson.mapM jsonIsSetExpr).map (·.getD false))
@@ -743,9 +742,7 @@ def binOpSyntax : (kind : SyntaxNodeKind) → Json →
         return ← `($repeatIdent $(← rawListOperand leftJson) $rightCode)
       else if rightJson.getObjValAs? String "node_type" == .ok "List" then
         return ← `($repeatIdent $(← rawListOperand rightJson) $leftCode)
-    -- `a.keys() & b.keys()` (and `|`, `^`, `-`): a dict view is set-like in Python but a plain list at
-    -- runtime, so wrap each view operand in `pySetFromList` and let the `PySet` operators combine them.
-    -- Only when both sides are set-like; a view against anything else keeps the plain lowering.
+    -- Dict views are set-like in Python but plain lists at runtime: wrap them for `& | ^ -`.
     if op == "bitand" || op == "bitor" || op == "bitxor" || op == "sub" then
       let lView ← jsonIsKeysViewExpr leftJson
       let rView ← jsonIsKeysViewExpr rightJson

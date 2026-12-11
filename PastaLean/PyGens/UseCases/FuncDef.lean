@@ -389,10 +389,7 @@ def optionalReturnAscription? (json : Json) : PygenM (Option (TSyntax `term)) :=
           let body := (json.getObjValAs? (Array Json) "body").toOption.getD #[]
           if (← bodyCallsNoncomputable body) || (← bodyNeedsNoncomputable body) then pure none
           else functionArgTypeSyntax? r
-      -- `return {}` (or `return dict()`) under a `-> dict[K, V]` annotation: the empty literal's key and
-      -- value types are otherwise stuck metavariables (`Hashable ?m`), so pin the codomain from the
-      -- annotation. Gated to bodies whose every value return is the empty literal, so an annotation
-      -- that disagrees with an inferred body type can never newly reject a program that translates.
+      -- Only when every value return is `{}`: its key and value types come from the annotation.
       | .dict _ _ =>
           let body := Json.arr ((json.getObjValAs? (Array Json) "body").toOption.getD #[])
           if bodyAnyReturn isEmptyDictReturn body
