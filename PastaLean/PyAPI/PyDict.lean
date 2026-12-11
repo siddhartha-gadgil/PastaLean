@@ -112,6 +112,11 @@ position. -/
 instance : PyDictUpdate (PyDict κ ν) κ ν where
   update d updates := updates.foldl (fun acc (k, v) => acc.insert k v) d
 
+/-- `a | b` and `a |= b` (Python 3.9): `a`'s pairs, then `b`'s; a key in both keeps `a`'s position and
+takes `b`'s value. -/
+instance : PyBitOr (PyDict κ ν) (PyDict κ ν) (PyDict κ ν) where
+  bitOr a b := b.toPairs.foldl (fun acc (k, v) => acc.insert k v) a
+
 instance : PyContains (PyDict κ ν) κ where
   contains d k := d.map.contains k
 

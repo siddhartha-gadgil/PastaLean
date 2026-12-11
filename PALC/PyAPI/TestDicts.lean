@@ -130,6 +130,9 @@ private def abcDict : PyDict String Int := PyDict.ofList [("a", 1), ("b", 2), ("
 -- `dict.fromkeys(keys, value)` keeps each key once, in first-seen order.
 #guard pyItems (pyDictFromKeys ["x", "y", "x"] (0 : Int) : PyDict String Int) == [("x", 0), ("y", 0)]
 
+-- `a | b` keeps `a`'s positions, takes `b`'s values, and appends `b`'s new keys.
+#guard pyItems (pyBitOr abcDict (PyDict.ofList [("b", 20), ("z", 26)] : PyDict String Int)) == [("a", 1), ("b", 20), ("c", 3), ("z", 26)]
+
 -- `sorted(d)` sorts the keys, and `clear()` empties the dict.
 #guard pySort (PyDict.ofList [("b", 1), ("a", 2)] : PyDict String Int) == ["a", "b"]
 #guard pyLen (pyClear abcDict) == 0
