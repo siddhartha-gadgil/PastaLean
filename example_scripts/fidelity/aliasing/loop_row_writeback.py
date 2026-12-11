@@ -1,6 +1,8 @@
 # A loop that mutates each row in place writes the rows back into the iterated list.
 def main():
-    image = [[1, 0, 1], [0, 1, 1]]
+    image = []
+    image.append([1, 0, 1])
+    image.append([0, 1, 1])
     for row in image:
         row.reverse()
         for i in range(len(row)):

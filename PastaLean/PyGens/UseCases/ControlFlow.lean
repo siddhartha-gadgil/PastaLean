@@ -291,6 +291,9 @@ partial def bodyReboundsName (name : String) (json : Json) : Bool :=
     | .obj fs => fs.toList.any (fun (_, v) => bodyReboundsName name v)
     | _ => false)
 
+/-- The container a `for x in C:` loop writes `x`'s in-place changes back into, or none. The Python
+driver repeats this test in `_alias_writes_back` (src/transpile/driver.py) to know which loops keep `C`
+up to date, so the two must change together. -/
 def forElemWriteback? (iterJson targetJson : Json) (bodyElems : Array Json) : Option String :=
   if jsonNodeType? iterJson != some "Name" || jsonNodeType? targetJson != some "Name" then none
   else do
@@ -329,7 +332,9 @@ partial def bodyWritesThroughName (name : String) (json : Json) : Bool :=
 
 /-- `(C, x)` for a `for x in C:` whose body writes through `x` in place but leaves early or grows `C`, so
 `forElemWriteback?` declines and nothing carries the change back into `C`. A body that rebinds `x`
-(`x = x[:]`, then writes) changes a copy, so it is left alone. -/
+anywhere is left alone here: a write after the rebind changes a copy, and a write before it is lost like
+the others, which the Python driver reports when it follows `C` (`_alias_writes_back` in
+src/transpile/driver.py repeats `forElemWriteback?`). -/
 def forElemWriteLost? (iterJson targetJson : Json) (bodyElems : Array Json) : Option (String × String) := do
   guard (jsonNodeType? iterJson == some "Name" && jsonNodeType? targetJson == some "Name")
   let iterName ← (iterJson.getObjValAs? String "id").toOption
