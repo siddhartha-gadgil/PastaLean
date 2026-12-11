@@ -222,10 +222,8 @@ private def pyCasedBeyondIgnorable (cs : List Char) : Bool :=
   | [] => false
   | d :: _ => pyCharIsCased d
 
-/-- The characters Python's `lower` gives for `c`, one character of a string. `before` is the characters that
-precede `c`, nearest first, and `rest` those that follow it. Only a capital sigma depends on its neighbors: it
-becomes a final sigma (U+03C2) when a cased character precedes it and none follows, skipping case-ignorable
-characters on both sides, and an ordinary sigma otherwise. -/
+/-- Python's `lower` of `c`, given its neighbors `before` (nearest first) and `rest`.
+Only a capital sigma depends on them: it can become a final sigma (U+03C2). -/
 private def pyLowerCharIn (before rest : List Char) (c : Char) : List Char :=
   if c.val == 0x3A3 && pyCasedBeyondIgnorable before && !(pyCasedBeyondIgnorable rest) then
     [Char.ofNat 0x3C2]
@@ -256,9 +254,8 @@ def pyStringCapitalize : String → String
     -- Python lowercases the tail, unlike Lean's `String.capitalize` which leaves it unchanged.
     | c :: rest => String.ofList (pyLowerFrom [c] (pyCharTitleChars c).reverse rest)
 
-/-- Walk a string for Python `title`: a character that follows a cased character is lowercased, any other is
-titlecased. `prevCased` is whether the previous character is cased, which a letter is and an apostrophe or a
-digit is not. `acc` is the result so far, reversed. -/
+/-- Walk a string for Python `title`: a character after a cased one is lowercased, any other is
+titlecased. `acc` is the result so far, reversed. -/
 private def pyTitleFrom (before : List Char) (prevCased : Bool) (acc : List Char) :
     List Char → List Char
   | [] => acc.reverse

@@ -1,8 +1,4 @@
-# str.isidentifier() of one character built with chr() and of "x" followed by that character, for a table of
-# code points (ASCII letters, digits, underscore and punctuation, controls, Latin-1 letters and symbols,
-# Arabic-Indic digits, CJK, Roman numerals, a combining mark, the zero-width space, a private-use character, an
-# astral digit, a Greek letter, a Hebrew letter). The answer packs both tests: 10 for the character alone, 1 for
-# "x" plus the character.
+# The answer packs both tests: 10 for the character alone, 1 for "x" plus the character.
 def identifier_flags(code: int) -> int:
     s = chr(code)
     a = 0

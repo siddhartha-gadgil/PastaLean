@@ -1,4 +1,5 @@
 import PastaLean.PyAPI.UnicodeProps
+import PastaLean.PyAPI.Strings
 
 open PastaLean
 
@@ -76,7 +77,8 @@ private def smallTable : Array (UInt32 × UInt32) :=
 #guard rangesAscend (UnicodeProps.titleMapTable.map fun e => (e.1, e.1))
 #guard rangesAscend (UnicodeProps.foldMapTable.map fun e => (e.1, e.1))
 
--- The tables agree with the core functions that answer for ASCII, which every query tries first.
+-- The tables agree with the core functions that answer for ASCII, which most queries try first.
+-- The case-ignorable, space, printable and identifier queries have no ASCII branch and are not compared here.
 #guard asciiChars.all fun c => UnicodeProps.inRanges UnicodeProps.alphaTable c == c.isAlpha
 #guard asciiChars.all fun c =>
   UnicodeProps.decimalValue? c == (if c.isDigit then some (c.toNat - 48) else none)

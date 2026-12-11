@@ -38,11 +38,18 @@ open PastaLean
 #guard pyParseIntLiteral? (String.ofList [' ', Char.ofNat 0xA0, '5', ' ']) == some 5
 #guard pyParseIntLiteral? (String.ofList ['5', Char.ofNat 0xA0, '5']) == none
 
+-- Around the text, ASCII ignores a space and U+0009 to U+000D (vertical tab, form feed), but not U+001C to U+001F.
+#guard pyParseIntLiteral? (String.ofList [Char.ofNat 0x0B, '5']) == some 5
+#guard pyParseIntLiteral? (String.ofList ['5', Char.ofNat 0x0C]) == some 5
+#guard pyParseIntLiteral? (String.ofList [Char.ofNat 0x1C, '5']) == none
+#guard pyParseIntLiteral? (String.ofList ['5', Char.ofNat 0x1F]) == none
+
 -- `int(s, base)` reads the same digits.
 #guard pyIntBase (String.singleton (Char.ofNat 0x663)) 8 == 3
 #guard pyIntBase ("f" ++ String.singleton (Char.ofNat 0x663)) 16 == 243
 #guard pyIntBase "ff" 16 == 255
 #guard pyIntBase "  -0b101 " 2 == (-5)
+#guard pyIntBase (String.ofList [Char.ofNat 0x0B, 'f', 'f', Char.ofNat 0x0C]) 16 == 255
 
 -- `float(str)` must actually parse decimals (a stub once returned 0.0 for everything but
 -- inf/nan, silently breaking `float(input())`). Only exact-in-binary values are guarded.

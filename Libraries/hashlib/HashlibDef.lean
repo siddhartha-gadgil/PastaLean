@@ -97,7 +97,7 @@ private def chunkText (b : PastaLean.PyBytes) : String :=
   | some s => s
   | none => PastaLean.pyPanic "ValueError: hashlib in this runtime hashes only bytes that are valid UTF-8"
 
-/-- `hashlib.md5()` / `hashlib.md5(data)` — the hash object, modelled as its accumulated message. -/
+/-- `hashlib.md5()` / `hashlib.md5(data)`: the hash object, modelled as its accumulated message. -/
 def pyMd5 (data : PastaLean.PyBytes := default) : String := chunkText data
 
 /-- `h.update(chunk)`: append to the accumulated message (Python mutates in place; codegen rebinds). -/

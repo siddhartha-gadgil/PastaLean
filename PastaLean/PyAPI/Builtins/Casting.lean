@@ -41,10 +41,10 @@ instance : PyIntCast Bool where
     | true => 1
     | false => 0
 
-/-- Whether `int(...)` ignores `c` at either end of its text: ASCII whitespace, and beyond ASCII every
-character Python counts as a space, such as the no-break space and the ideographic space. -/
+/-- Whether `int(...)` ignores `c` at its ends: a space, U+0009 to U+000D, or any non-ASCII space.
+U+001C to U+001F are spaces for `str.isspace` but not here. -/
 private def isIntSpace (c : Char) : Bool :=
-  if c.val < 0x80 then c.isWhitespace else pyCharIsSpace c
+  if c.val < 0x80 then c.val == 0x20 || (c.val ≥ 9 && c.val ≤ 13) else pyCharIsSpace c
 
 /-- Drop the leading characters that `int(...)` ignores. -/
 private def dropIntSpace : List Char → List Char

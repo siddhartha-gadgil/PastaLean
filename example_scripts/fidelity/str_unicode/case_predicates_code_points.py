@@ -1,8 +1,4 @@
-# isalpha(), isalnum() and isdigit() of one character over a table of code points (ASCII letters, digits and
-# punctuation, Latin-1 letters and the superscript and fraction characters, the sharp s, the dotted and dotless I,
-# the Greek sigmas, Arabic-Indic and Devanagari digits, fullwidth digits, CJK, a combining mark, circled and
-# subscript digits, Roman numerals and an astral digit), packed into one integer: 100 for isalpha, 10 for isalnum,
-# 1 for isdigit. A second table packs isdecimal (10) and isnumeric (1), whose answers differ from isdigit's.
+# isdecimal (10) and isnumeric (1) get their own table, since their answers differ from isdigit's.
 def flags(code: int) -> int:
     s = chr(code)
     a = 0

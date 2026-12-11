@@ -19,12 +19,14 @@ private def sample : String := String.ofList [Char.ofNat 0x68, Char.ofNat 0xE9, 
 #guard pyLen (pyStringEncode "abc" "ascii") == 3
 #guard pyLen (pyStringEncode eAcute "latin-1") == 1
 #guard pyLen (pyStringEncode eAcute "ISO_8859_1") == 1
+#guard pyLen (pyStringEncode eAcute "latin") == 1
 #guard pyLen (pyStringEncode eAcute "UTF_8") == 2
 
 -- `decode` undoes `encode`.
 #guard pyBytesDecode (pyStringEncode sample) == sample
 #guard pyBytesDecode (pyStringEncode sample "utf8") "UTF-8" == sample
 #guard pyBytesDecode (pyStringEncode eAcute "latin-1") "latin-1" == eAcute
+#guard pyBytesDecode (pyStringEncode eAcute "latin-1") "latin" == eAcute
 #guard pyBytesDecode (pyStringEncode "abc" "ascii") "ascii" == "abc"
 
 -- A character a codec cannot hold, bytes a codec cannot read and an unknown codec are runtime errors

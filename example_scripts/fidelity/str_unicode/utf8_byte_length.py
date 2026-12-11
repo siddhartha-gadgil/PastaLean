@@ -12,6 +12,7 @@ def main():
     print(10, chr(0x20AC).encode("utf-8").decode("utf-8") == chr(0x20AC))
     print(11, "ab".encode("ascii").decode("ascii"))
     print(12, len(chr(233).encode("latin-1")))
+    print(13, len(chr(233).encode("latin")))
 
 
 if __name__ == "__main__":

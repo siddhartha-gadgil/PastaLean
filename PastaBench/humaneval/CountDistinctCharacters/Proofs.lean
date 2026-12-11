@@ -53,9 +53,8 @@ private theorem pySetFromList_len_le {α} [BEq α] (xs : List α) : (PastaLean.p
       · rw [if_neg h]; have := ih (acc ++ [y]); simp only [List.length_append, List.length_cons, List.length_nil] at this; omega
   have := gen xs []; simpa [PastaLean.pySetFromList] using this
 
-/-- The number of distinct characters is at most the length of the lowercased text. It is not bounded by the
-length of `string` itself: lowercasing can turn one character into several (U+0130 gives two), in Python as
-here. -/
+/-- The count is at most the length of the lowercased text, not of `string`: lowercasing can turn
+one character into several (U+0130 gives two). -/
 @[taste_ingr]
 theorem count_distinct_characters_correct :
     ∀ (string : String),

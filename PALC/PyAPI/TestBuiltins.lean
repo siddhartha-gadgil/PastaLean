@@ -73,10 +73,7 @@ open PastaLean
 #guard_msgs in
 #eval pyMap (fun s : String => s) (Std.HashMap.ofList [("b", 1), ("a", 2)] : Std.HashMap String Int) |>.mergeSort (fun a b => compare a b != Ordering.gt)
 
--- `chr` of a surrogate code point (U+D800 to U+DFFF) is a ValueError (`pyPanic`, so the logical value is
--- the empty string): a Lean `Char` cannot hold one, and the result used to be a NUL character.
-#guard (pyChr 0xD800).length == 0
-#guard (pyChr 0xDFFF).length == 0
+-- `chr` of a surrogate (U+D800 to U+DFFF) aborts the process, so tests/fidelity_abort covers it, not a `#guard`.
 
 -- The code points next to the surrogate range, and the top of the code space, still round-trip.
 #guard pyOrd (pyChr 0xD7FF) == 0xD7FF

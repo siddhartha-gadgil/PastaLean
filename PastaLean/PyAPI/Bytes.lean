@@ -6,11 +6,7 @@ import PastaLean.Imports
 namespace PastaLean
 
 /-!
-Python's `bytes`, as returned by `str.encode` and consumed by `bytes.decode`.
-
-`PyBytes` is its own type over `ByteArray`, so that `len` counts bytes while `len` of a `str` still counts
-code points. Only `len`, `decode`, equality and printing exist: iterating, indexing, slicing, `in` and
-hashing are left out on purpose, so a program that needs one fails to elaborate instead of misbehaving.
+Bytes iteration, indexing, slicing, `in` and hashing are left out, so using one fails to elaborate.
 -/
 
 /-- A Python `bytes` value. -/
@@ -42,7 +38,7 @@ def pyStringEncode (s : String) (encoding : String := "utf-8") : PyBytes :=
       if s.toList.any (fun c => c.val > 0x7F) then
         PastaLean.pyPanic "UnicodeEncodeError: 'ascii' codec can't encode character"
       else ⟨s.toUTF8⟩
-  | "latin-1" | "latin1" | "iso-8859-1" | "iso8859-1" | "l1" =>
+  | "latin-1" | "latin" | "latin1" | "iso-8859-1" | "iso8859-1" | "l1" =>
       if s.toList.any (fun c => c.val > 0xFF) then
         PastaLean.pyPanic "UnicodeEncodeError: 'latin-1' codec can't encode character"
       else ⟨s.toList.foldl (fun b c => b.push c.val.toUInt8) ByteArray.empty⟩
@@ -63,16 +59,15 @@ def pyBytesDecode (b : PyBytes) (encoding : String := "utf-8") : String :=
       if b.toList.any (fun u => u > 0x7F) then
         PastaLean.pyPanic "UnicodeDecodeError: 'ascii' codec can't decode bytes"
       else String.ofList (b.toList.map fun u => Char.ofNat u.toNat)
-  | "latin-1" | "latin1" | "iso-8859-1" | "iso8859-1" | "l1" =>
+  | "latin-1" | "latin" | "latin1" | "iso-8859-1" | "iso8859-1" | "l1" =>
       String.ofList (b.toList.map fun u => Char.ofNat u.toNat)
   | _ => PastaLean.pyPanic s!"LookupError: encoding not supported by this runtime: {encoding}"
 
 private def hexDigitChar (n : Nat) : Char :=
   Char.ofNat (if n < 10 then 48 + n else 87 + n)
 
-/-- Python's `repr` of a bytes value: `b'...'`, double-quoted when the bytes hold a `'` and no `"`. The
-backslash, the active quote, `\t`, `\n` and `\r` are escaped, and every other byte outside 0x20-0x7E is
-`\xHH` in lowercase hex. -/
+/-- Python's `repr` of bytes: `b'...'`, double-quoted when they hold a `'` and no `"`.
+Escaped: the backslash, the quote, `\t`, `\n`, `\r`, and lowercase `\xHH` outside 0x20-0x7E. -/
 def pyBytesRepr (b : PyBytes) : String :=
   let bytes := b.toList
   let quote : UInt8 := if bytes.contains 0x27 && !bytes.contains 0x22 then 0x22 else 0x27

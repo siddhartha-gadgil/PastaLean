@@ -1,7 +1,4 @@
-# lower(), upper() and casefold() of one character over a table of code points (ASCII, Latin-1 letters, the
-# sharp s, the dotted and dotless I, the Greek sigmas, the Kelvin and ohm signs, titlecase and ligature letters,
-# fullwidth and astral letters), and of two-character words for the final-sigma rule. Each result is reduced to
-# an integer digest of its code points, so a two-character result differs visibly from a one-character one.
+# Each result is reduced to a digest, so a two-character result differs from a one-character one.
 def digest(s: str) -> int:
     h = 0
     for c in s:

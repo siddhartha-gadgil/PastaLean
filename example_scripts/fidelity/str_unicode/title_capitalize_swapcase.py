@@ -1,7 +1,4 @@
-# title(), capitalize() and swapcase() of one character over a table of code points (ASCII, Latin-1 letters, the
-# sharp s, the dotted and dotless I, the Greek sigmas, titlecase digraphs, ligatures, fullwidth letters), of
-# short ASCII words, and of two-letter Greek words that end in a capital sigma. Each result is reduced to an
-# integer digest of its code points.
+# The two-letter Greek words that end in a capital sigma exercise the final-sigma rule.
 def digest(s: str) -> int:
     h = 0
     for c in s:

@@ -1,7 +1,4 @@
-# str.isprintable() of one character built with chr() for a table of code points (ASCII letters, digits and
-# punctuation, controls, the delete character, C1 controls, the no-break space, the soft hyphen, Latin-1
-# symbols, Arabic-Indic digits, CJK, Roman numerals, a combining mark, the zero-width space, a line separator, a
-# private-use character, an astral digit), and of three texts: the empty string is printable, a tab is not.
+# The empty string is printable, a tab is not.
 def printable_flag(code: int) -> int:
     s = chr(code)
     if s.isprintable():

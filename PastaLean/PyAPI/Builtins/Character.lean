@@ -1,4 +1,5 @@
 import PastaLean.PyAPI.PyPanic
+import PastaLean.PyAPI.PyAbort
 import PastaLean.Imports
 
 namespace PastaLean
@@ -12,7 +13,8 @@ def pyChr (n : Int) : String :=
     PastaLean.pyPanic "ValueError: chr() arg not in range(0x110000)"
   -- A Lean `Char` is a scalar value, and `Char.ofNat` turns a surrogate into NUL, so refuse it loudly.
   else if 0xD800 ≤ n && n ≤ 0xDFFF then
-    PastaLean.pyPanic s!"ValueError: chr({n}) is a surrogate code point (0xD800-0xDFFF), which this runtime's strings cannot represent"
+    let hex := (String.ofList (Nat.toDigits 16 n.toNat)).toUpper
+    PastaLean.pyAbort s!"ValueError: chr({n}) is a surrogate code point (U+{hex}), which a Lean string cannot hold; this runtime stops here"
   else
     String.singleton (Char.ofNat n.toNat)
 

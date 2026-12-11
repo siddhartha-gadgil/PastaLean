@@ -3,14 +3,7 @@ import PastaLean.PyAPI.UnicodeTables
 namespace PastaLean
 
 /-!
-Python's character classes and case mappings for all of Unicode.
-
-The Lean core functions on `Char` (`isAlpha`, `isDigit`, `toLower` and the rest) only know ASCII. What Python
-knows beyond ASCII is generated into `PastaLean.UnicodeTables` by `tools/gen_unicode_tables.py`, as packed hex
-strings. This module decodes each string once into a sorted array and answers a query by binary search.
-
-Every query tries ASCII first, with the core function the runtime used before these tables existed, so ASCII
-behaves as it always did and its hot path never touches a table.
+A query with an ASCII branch answers ASCII with the Lean core function, so ASCII behaves as before.
 -/
 
 namespace UnicodeProps
@@ -81,9 +74,8 @@ def decodeRuns (s : String) : Array (UInt32 × UInt32 × UInt32) :=
 def decodeMap (s : String) : Array (UInt32 × List Char) :=
   decodeMapFrom (s.length / 13 + 1) s.toList #[]
 
-/-- Binary search of positions `lo` up to `hi` (exclusive) of `t`, which is sorted by `bounds`, for the entry
-whose inclusive bounds contain `c`. The first of the three numbers is a step budget: it keeps the recursion
-structural, and 32 steps cover any table that fits in memory. -/
+/-- Binary search of `t`, sorted by `bounds`, over positions `lo` to `hi` (exclusive) for the entry
+whose bounds contain `c`. The first number is a step budget: it keeps the recursion structural. -/
 def searchFrom {α : Type} [Inhabited α] (t : Array α) (bounds : α → UInt32 × UInt32) (c : UInt32) :
     Nat → Nat → Nat → Option α
   | 0, _, _ => none
