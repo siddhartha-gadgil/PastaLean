@@ -315,6 +315,17 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
         | .arr arr => arr.mapM inlineEffectfulTerm
         | _ => throwError s!"BoolOp node 'values' field is not an array: {valuesJson}"
       if valuesArray.isEmpty then throwError s!"BoolOp node 'values' array is empty: {valuesJson}"
+      -- `a && (← f x)` runs `f x` first: `do` lifts every `(← …)` to the statement that contains it. When an
+      -- operand after the first awaits, nest it under a `do`-level `if` on the operands before it, the way
+      -- `boolOpValueTerm`'s monadic form does, so it runs only when Python evaluates it.
+      let laterAwaits := (valuesArray.extract 1 valuesArray.size).any (fun c => syntaxHasLift c.raw)
+      if laterAwaits && (op == "and" || op == "or") then
+        return ← valuesArray.toList.dropLast.foldrM (fun c acc =>
+          if syntaxHasLift acc.raw then
+            if op == "and" then `((← do if $c then pure $acc else pure false))
+            else `((← do if $c then pure true else pure $acc))
+          else if op == "and" then `($c && $acc)
+          else `($c || $acc)) valuesArray.back!
       match op with
       | "and" => valuesArray.foldlM (fun a b => `($a && $b)) valuesArray[0]! (start := 1)
       | "or" => valuesArray.foldlM (fun a b => `($a || $b)) valuesArray[0]! (start := 1)
@@ -356,6 +367,29 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
         | [] => getCode json `term
         | [c] => pure c
         | cs => cs.dropLast.foldrM (fun c acc => `(($c, $acc))) cs.getLast!
+  | "IfExp" => do
+      let .ok testJson := json.getObjValAs? Json "test" | throwError s!"IfExp node missing 'test': {json}"
+      let .ok bodyJson := json.getObjValAs? Json "body" | throwError s!"IfExp node missing 'body': {json}"
+      let .ok orelseJson := json.getObjValAs? Json "orelse" | throwError s!"IfExp node missing 'orelse': {json}"
+      -- `ifExpSyntax` lowers the branches with `getCode`, which leaves a raising call unawaited. Await each
+      -- branch inside its own `do` so only the taken one runs (its form for a heap read in a branch). The
+      -- `None`/`Option` forms and a memoized self-call keep `ifExpSyntax`.
+      let memo ← match ← getMemoizeSelf with
+        | some (memoName, _) => pure (jsonCallsName memoName bodyJson || jsonCallsName memoName orelseJson)
+        | none => pure false
+      if memo || isNoneConstantJson bodyJson || isNoneConstantJson orelseJson
+          || json.getObjValAs? Bool "_branch_opt" == .ok true then
+        let s ← getCode json `term
+        if basicJsonUsesMonadicEffect json then return ← `((← $s:term))
+        return s
+      let testCode ←
+        if basicJsonUsesMonadicEffect testJson then truthyConditionTerm testJson (← inlineEffectfulTerm testJson)
+        else truthyConditionTerm testJson (← withPropCondition true (getCode testJson `term))
+      let bodyCode ← inlineEffectfulTerm bodyJson
+      let orelseCode ← inlineEffectfulTerm orelseJson
+      if syntaxHasLift bodyCode.raw || syntaxHasLift orelseCode.raw then
+        return ← `((← if $testCode then (do return $bodyCode) else (do return $orelseCode)))
+      `(if $testCode then $bodyCode else $orelseCode)
   | _ =>
       -- No in-place lowering for this node: await it whole when it is itself an action.
       let s ← getCode json `term

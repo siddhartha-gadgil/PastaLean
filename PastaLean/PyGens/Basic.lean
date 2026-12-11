@@ -758,12 +758,14 @@ partial def syntaxHasLift : Syntax → Bool
 `Bool` — `x or '0'` yields the string. `a or b … = <first truthy, else last>`, `a and b … = <first
 falsy, else last>`, lowered to nested `if pyTruthy … then … else …`. Only valid when the operands
 share a Lean type (the common `<expr> or <default>` idiom); used by `return`/assignment where the
-result is consumed as a value, not by condition positions (which keep the `Bool` form). -/
-def boolOpValueTerm (json : Json) : PygenM (TSyntax `term) := do
+result is consumed as a value, not by condition positions (which keep the `Bool` form). `lowerOperand`
+lowers each operand; a caller inside a `do` passes one that awaits an operand's action. -/
+def boolOpValueTerm (json : Json) (lowerOperand : Json → PygenM (TSyntax `term) := (getCode · `term)) :
+    PygenM (TSyntax `term) := do
   let .ok op := json.getObjValAs? String "op" | throwError s!"BoolOp is missing 'op': {json}"
   let .ok valuesJson := json.getObjValAs? (Array Json) "values" | throwError
     s!"BoolOp is missing 'values': {json}"
-  let codes ← valuesJson.mapM (getCode · `term)
+  let codes ← valuesJson.mapM lowerOperand
   let some last := codes.back? | throwError s!"BoolOp has no operands: {json}"
   let t := mkIdent ``PastaLean.pyTruthy
   -- When an operand carries a `←` (heap deref, IO) we are necessarily inside a `do`, and the

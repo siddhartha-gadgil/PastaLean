@@ -129,6 +129,14 @@ def identityComprehensionElement (targetJson eltJson : Json) : Bool :=
       | _, _ => false
   | _, _ => false
 
+/-- Does `json` contain a call stamped as an action (`effect_mode`)? -/
+private partial def containsEffectCall (json : Json) : Bool :=
+  (jsonNodeType? json == some "Call" && (json.getObjValAs? String "effect_mode").isOk)
+    || (match json with
+        | .arr xs => xs.any containsEffectCall
+        | .obj fs => fs.toList.any (fun (_, v) => containsEffectCall v)
+        | _ => false)
+
 /-- Apply a comprehension generator's `pyIter` normalization and `if`-clause filters to an
 already-lowered base iterable term `baseIter`. Factored out so the same logic applies whether
 the iterable is pure or has been awaited from an `IO` action. -/
@@ -146,6 +154,11 @@ def comprehensionFilterOver (compJson : Json) (baseIter : TSyntax `term) : Pygen
   let iterCode ←
     if isRangeIter iterJson then pure baseIter
     else `($(mkIdent ``pyIter) $baseIter)
+  -- The filter is a pure `List.filter` lambda: a condition that calls an action cannot run in it.
+  if let .arr arr := ifsJson then
+    if arr.any containsEffectCall then
+      throwError "a comprehension condition that calls a function which can raise or do I/O is not \
+        supported; write the loop with an if statement."
   -- Each `if` clause is a truthiness context, so a bare non-bool (`if cnt[x+1]`) needs `pyTruthy`.
   let ifTerms ← match ifsJson with
     | .arr arr => arr.mapM (fun ifJson => do
