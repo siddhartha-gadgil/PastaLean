@@ -51,6 +51,12 @@ _MUTATING_METHODS = {
     "setdefault", "difference_update", "intersection_update", "symmetric_difference_update",
 }
 
+# Free functions whose first argument is mutated in place. Mirrors `mutatingFreeFn`
+# (`PyGens/Transform/ClosureConvert.lean`), which codegen already lowers to a receiver rebind.
+_MUTATING_FREE_FNS = frozenset(
+    {"heappush", "heappop", "heapify", "heapreplace", "heappushpop"}
+)
+
 
 def _method_mutation_receiver(value):
     """The Name id a bare `name.method(...)` in-place mutation targets, or None."""

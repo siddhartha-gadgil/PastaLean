@@ -6,6 +6,11 @@ from io import StringIO
 from pathlib import Path
 import tokenize
 
+try:
+    from .toplevel_state import _MUTATING_METHODS, _MUTATING_FREE_FNS
+except ImportError:  # run as a script (`python node_visitor.py file.py`), outside the package
+    from toplevel_state import _MUTATING_METHODS, _MUTATING_FREE_FNS
+
 BINOP_MAP = {
     ast.Add: "add",
     ast.Sub: "sub",
@@ -957,6 +962,25 @@ class ASTToJsonLeanVisitorBase:
             node = node.value
         return self._self_attr_name(node) is not None
 
+    def _calls_mutate_self_attr(self, node):
+        """True if `node`, outside nested functions, lambdas and classes, calls an in-place method on a
+        self attribute (`self.items.append(x)`, `self.g[i].add(x)`) or a heapq function on one
+        (`heapq.heappush(self.h, x)`, `heappop(self.h)`). Codegen rebuilds the field for these, so the
+        method must reassign its receiver."""
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            return False
+        if isinstance(node, ast.Call):
+            f = node.func
+            if (isinstance(f, ast.Attribute) and f.attr in _MUTATING_METHODS
+                    and self._mutates_self_attr(f.value)):
+                return True
+            name = (f.id if isinstance(f, ast.Name)
+                    else f.attr if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)
+                    else None)
+            if name in _MUTATING_FREE_FNS and node.args and self._mutates_self_attr(node.args[0]):
+                return True
+        return any(self._calls_mutate_self_attr(c) for c in ast.iter_child_nodes(node))
+
     def _add_class_field(self, fields, seen, name, annotation, default, init=None, declared=False):
         """Record a class field, merging type/default info if the name is already known.
 
@@ -1053,8 +1077,9 @@ class ASTToJsonLeanVisitorBase:
         return walk(funcdef.body)
 
     def _method_mutates_self_raw(self, funcdef):
-        """True iff the method mutates a self attribute (directly `self.X = v` or through a subscript
-        `self.X[i] = v`), regardless of whether it also returns a value."""
+        """True iff the method mutates a self attribute (directly `self.X = v`, through a subscript
+        `self.X[i] = v`, by a delete `del self.X[k]`, or by an in-place call `self.X.append(v)` /
+        `heappush(self.X, v)`), regardless of whether it also returns a value."""
         def walk(body):
             for stmt in body:
                 if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -1066,6 +1091,12 @@ class ASTToJsonLeanVisitorBase:
                 ):
                     return True
                 if isinstance(stmt, ast.AugAssign) and self._mutates_self_attr(stmt.target):
+                    return True
+                if isinstance(stmt, ast.Delete) and any(
+                    self._mutates_self_attr(t) for t in stmt.targets
+                ):
+                    return True
+                if self._calls_mutate_self_attr(stmt):
                     return True
                 for block_attr in ("body", "orelse", "finalbody"):
                     block = getattr(stmt, block_attr, None)

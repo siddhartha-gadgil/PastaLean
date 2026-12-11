@@ -15,6 +15,7 @@ from .toplevel_state import (
     annotate_toplevel_state,
     annotate_if_assigned_names,
     _MUTATING_METHODS,
+    _MUTATING_FREE_FNS,
 )
 from .contract_passta import CONTRACT_FUNCS as PASSTA_STAR_MEMBERS
 from ..backend import LeanBackendClient
@@ -2261,13 +2262,6 @@ def _stamp_class_dispatch(ast_json):
 # --------------------------------------------------------------------------------------------
 # Top-level mutated-parameter threading
 # --------------------------------------------------------------------------------------------
-
-# Free functions whose first argument is mutated in place. Mirrors `mutatingFreeFn`
-# (`PyGens/Transform/ClosureConvert.lean`), which codegen already lowers to a receiver rebind.
-_MUTATING_FREE_FNS = frozenset(
-    {"heappush", "heappop", "heapify", "heapreplace", "heappushpop"}
-)
-
 
 def _target_root_name(target):
     """Root `Name` id of `x`, `x[i]`, `x.f`, `x[i].g`; `None` if not rooted at a plain name."""

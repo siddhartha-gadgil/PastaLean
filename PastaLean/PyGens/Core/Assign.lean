@@ -907,18 +907,20 @@ def returnSyntax : (kind : SyntaxNodeKind) → Json →
             if (← getValueMutatorContext) then `(doElem| return (default, $(mkIdent `self)))
             else `(doElem| return default)
         | _ =>
-            let lowerValue (value : Json) : PygenM (TSyntax `term) := do
+            -- A call that both yields a value and mutates its receiver (`return heappop(self.h)`): bind
+            -- the value, run the update, then return. The update is observable after the `return` when
+            -- the receiver is a field of `self` (a value+mutate method returns `(v, self)`) or a parameter.
+            let mutPair? ← mutatingCallRhsLowering? value
+            let retv := mkIdent (← freshName `__py_retv)
+            let lowerValue (v : Json) : PygenM (TSyntax `term) := do
               -- `return a or b` returns the deciding *value* (`x or '0'` → the string), not a `Bool`.
-              if jsonNodeType? value == some "BoolOp" then boolOpValueTerm value
-              -- A call that both yields a value and mutates its receiver (`return heappop(h)`):
-              -- the mutation is unobservable after a `return`, so return the value component.
-              else if let some (valueTerm, _) ← mutatingCallRhsLowering? value then
-                pure valueTerm
-              else if jsonUsesIOEffect value || jsonNestedMonadicEffect value then
-                inlineEffectfulTerm value
+              if jsonNodeType? v == some "BoolOp" then boolOpValueTerm v
+              else if mutPair?.isSome && v == value then pure retv
+              else if jsonUsesIOEffect v || jsonNestedMonadicEffect v then
+                inlineEffectfulTerm v
               else
-                let s ← getCode value `term
-                if jsonUsesMonadicEffect value then `((← $s:term)) else pure s
+                let s ← getCode v `term
+                if jsonUsesMonadicEffect v then `((← $s:term)) else pure s
             let retTy := ((← getReturnAnnotation).map (TypeInfer.ofAnnotation · (anyDynamic := true))).getD .unknown
             let valueStx ← lowerAgainstType lowerValue value retTy
             -- In a boxed-return function, ascribe each value to `PyAny` so `try/catch` branches
@@ -937,6 +939,10 @@ def returnSyntax : (kind : SyntaxNodeKind) → Json →
             -- can reassign it — `return v` becomes `return (v, self)`.
             let valueStx ← if (← getValueMutatorContext)
               then `(($valueStx, $(mkIdent `self))) else pure valueStx
+            -- The value read and the receiver update, in that order, ahead of the return.
+            let mut pre : Array Syntax := #[]
+            if let some (valueTerm, update) := mutPair? then
+              pre := #[(← `(doElem| let $retv:ident := $valueTerm)).raw, update.raw]
             -- A simple atom (`return x` / `return 42`) is always narrow, so return it directly.
             -- A wide expression placed directly after `return`, however, can be split onto the
             -- next line by the pretty-printer, which re-parses as `return` (Unit) followed by a
@@ -944,12 +950,13 @@ def returnSyntax : (kind : SyntaxNodeKind) → Json →
             -- to a temporary first and `return <ident>`, which always stays on one line.
             match jsonNodeType? value with
             | some "Name" | some "Constant" =>
-                `(doElem| return $valueStx)
+                if pre.isEmpty then `(doElem| return $valueStx)
+                else pure ⟨mkNullNode (pre.push (← `(doElem| return $valueStx)).raw)⟩
             | _ =>
                 let retIdent := mkIdent (← freshName `__py_ret)
                 let bind ← `(doElem| let $retIdent:ident := $valueStx)
                 let ret ← `(doElem| return $retIdent)
-                pure ⟨mkNullNode #[bind.raw, ret.raw]⟩
+                pure ⟨mkNullNode (pre ++ #[bind.raw, ret.raw])⟩
     | _, _ => throwError s!"Unsupported syntax category for Return node"
 
 end PastaLean
