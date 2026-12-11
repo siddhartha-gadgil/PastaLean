@@ -126,6 +126,17 @@ info: 120
 #guard pyMathLog? (1.0 : Float) == some 0.0
 #guard (pyMathLog? (0.0 / 0.0 : Float)).isSome
 
+-- An int past the largest double still has a logarithm, from its leading bits and bit length.
+#guard PastaLean.pyFloatRepr (pyMathLog ((2 : Int) ^ 1024)) == "709.782712893384"
+#guard PastaLean.pyFloatRepr (pyMathLogBase ((2 : Int) ^ 1024) (2 : Int)) == "1024.0"
+#guard PastaLean.pyFloatRepr (pyMathLog2 ((2 : Int) ^ 1024)) == "1024.0"
+#guard PastaLean.pyFloatRepr (pyMathLogBase ((2 : Int) ^ 100) (2 : Int)) == "100.0"
+#guard PastaLean.pyFloatRepr (pyMathLog ((10 : Int) ^ 400)) == "921.0340371976182"
+#guard PastaLean.pyFloatRepr (pyMathLogBase ((10 : Int) ^ 400) (10 : Int)) == "399.99999999999994"
+#guard pyMathLog? (-((2 : Int) ^ 1024)) == none
+#guard pyMathLog? false == none
+#guard pyMathLog true == 0.0
+
 -- Only the two-argument `log` is arity-dependent; every other call keeps its regular mapping.
 #guard pythonMathMemberMapArity? "log" 2 false == some ``pyMathLogBase
 #guard pythonMathMemberMapArity? "log" 2 true == some ``pyMathLogBaseR
