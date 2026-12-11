@@ -1276,9 +1276,7 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
         -- Reference the function by name in its `_spec`/`_correct` UNLESS the name is a Python builtin
         -- (`sum`, `max`, …), where a `Call` would dispatch to the builtin, not the user def — inline there.
         let refFn := (← builtinMappedName? name).isNone
-        -- Under `--heap` a function in the heap tier (the generic emitter's own test below) takes its
-        -- containers by reference and runs in `HeapM`, which has no Hoare logic yet: it gets no contract
-        -- theorem (tracks P and M skip it) and the generic emitter builds it, `Requires` as checkpoints.
+        -- `HeapM` has no Hoare logic yet, so a heap-tier function gets no contract theorem.
         let heapTier := (← getHeapMode) && ((← needsHeapMonad (stripResultMarkers substantive)) ||
           !(← functionHeapRefParams json).isEmpty || !(← functionHeapCellParams json).isEmpty)
         if let some (cleanBody, letJsons, hypJsons, conclJsons) :=

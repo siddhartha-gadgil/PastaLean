@@ -218,10 +218,8 @@ def tastePrecheck (stx : Syntax) : TacticM Bool := withMainContext do
   let cfg : RefuteConfig := { numInst := 40, maxSize := 12, plausible := false, instrument := false, timeMs := pastalean.taste.refuteMs.get opts,
                               perCaseMs := 50, maxShrinks := 50, enumDepth := 3, enumMax := 400 }
   let saved ← saveState
-  -- Each step below can run out of heartbeats; plain `catch` lets that exception through, so a step
-  -- that does is a step that found nothing.
   -- `grind` first, on a small budget: a model the kernel certifies is the counterexample.
-  if let .refuted o names cert ← (tryCatchRuntimeEx (trySolver ty 100000) fun _ => pure .none) then
+  if let .refuted o names cert ← (try trySolver ty 100000 catch _ => pure .none) then
     logWarning m!"taste?: {describe o names (some cert)}"
     if let some pos := stx.getPos? then
       let j ← counterexampleJson (← Term.getDeclName?) o names (some cert)
@@ -229,14 +227,11 @@ def tastePrecheck (stx : Syntax) : TacticM Bool := withMainContext do
     admitGoal goal
     return true
   saved.restore
-  let r ← tryCatchRuntimeEx (some <$> refuteType ty cfg) fun _ => pure none
+  let r ← try some <$> refuteType ty cfg catch _ => pure none
   let some (o, names) := r | do saved.restore; return false
   let .refuted := o.status | do saved.restore; return false
   let some ws := o.witness? | do saved.restore; return false
-  -- `certify` restores the state on every normal exit, so the exception path does too
-  let beforeCertify ← saveState
-  let cert ← if o.hang then pure none
-    else tryCatchRuntimeEx (certify ty names ws) fun _ => do beforeCertify.restore; pure none
+  let cert ← if o.hang then pure none else certify ty names ws
   logWarning m!"taste?: {describe o names cert}"
   let some _ := cert | return false
   if let some pos := stx.getPos? then

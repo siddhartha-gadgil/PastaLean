@@ -664,8 +664,8 @@ def buildBullets (li : LoopInv) : PygenM (Array (TSyntax `term)) := do
 /-- Build the monadic spec theorem `⦃⌜Requires⌝⦄ fn params ⦃⇓ _ => ⌜True⌝⦄` proven by
 `mvcgen [fn] invariants …` + a trailing `taste?`. Only the precondition is lifted from `Requires`/
 `Assume`; the postcondition stays `True` (`Ensures`/`Assert` are proved as in-body checkpoints).
-`threaded` are the parameters the function hands back: it then returns `(value, threaded…)` (without
-the value when `threadedHasValue` is false) and the postcondition reads the parts of that tuple. -/
+`threaded` are the parameters the function hands back: it returns `(value, threaded…)`, or
+just `threaded…` when `threadedHasValue` is false. -/
 def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable : Bool)
     (argInfos : Array (TSyntax `ident × Option (TSyntax `term)))
     (info : MonadicContract) (threaded : Array String := #[]) (threadedHasValue : Bool := true)
@@ -728,9 +728,6 @@ def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable
     let ensLowered := info.ensures.map (substResult retId)
     let postProps ← ensLowered.mapM (fun e => withPropCondition true (getCode e `term))
     let post ← conjoin postProps
-    -- A function that hands back its mutated parameters has the result `(value, threaded…)`. The
-    -- postcondition binds all of it as `p'_post` and lets-binds the value and each parameter's state
-    -- after the call (`<p>'post`), but only those an `Ensures` reads.
     let pPost := mkIdent `p'_post
     let off := if threadedHasValue then 1 else 0
     let k := threaded.size + off

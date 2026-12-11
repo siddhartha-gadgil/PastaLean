@@ -323,9 +323,8 @@ partial def jsonUsesExceptionEffect (json : Json) : Bool :=
     | .obj fields => fields.toList.any (fun (_, value) => jsonUsesExceptionEffect value)
     | _ => false
 
-/-- Does a call the driver marked as raising (`effect_mode = "except"`: a raising user function or
-library member) sit anywhere in this subtree? Narrower than `jsonUsesExceptionEffect`, which also counts
-a `try` or `raise` of the code itself. -/
+/-- Does a call marked as raising (`effect_mode = "except"`) sit anywhere in this subtree?
+Narrower than `jsonUsesExceptionEffect`, which also counts the code's own `try` or `raise`. -/
 partial def jsonCallsExceptEffect (json : Json) : Bool :=
   if jsonNodeType? json == some "Call" && json.getObjValAs? String "effect_mode" == .ok "except" then
     true
