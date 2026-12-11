@@ -561,8 +561,9 @@ private def boolOpNode (op : String) (values : Array Json) : Json :=
 private def subscriptNode (value slice : Json) : Json :=
   Json.mkObj [("node_type", Json.str "Subscript"), ("value", value), ("slice", slice)]
 
-/-- Builtins that fully consume a generator, so `f(x for …)` equals `f([x for …])` — building the
-list first is semantics-preserving. -/
+/-- Builtins that consume a generator, so `f(x for …)` equals `f([x for …])` and building the list first
+is semantics-preserving. `all` and `any` are the exception: they stop at the element that decides the
+result, so `comprShapeOf?` gives them a loop that stops there too. -/
 private def genConsumers : List String :=
   ["sum", "max", "min", "any", "all", "prod", "list", "set", "tuple", "sorted"]
 
@@ -575,6 +576,7 @@ private structure ComprShape where
   init    : Json                       -- `items = <empty collection>`
   body    : Json → Json                -- `items.append(elt)` / `items[k] = v`, given the items name
   result  : Json → Json                -- final value from the items name
+  stopWhen : Option (Json → Json) := none  -- true once the result is decided (`all`/`any`): the loops stop
 
 /-- Recognise the comprehension a value denotes: a bare `[…]`/`{…}`/`{k:v …}`, or one wrapped in a
 generator-consuming builtin (`sum`/`list`/`sorted`/…). -/
@@ -609,8 +611,18 @@ private def comprShapeOf? (value : Json) : Option ComprShape :=
       let args := (value.getObjValAs? (Array Json) "args").toOption.getD #[]
       guard (args.size == 1 && jsonNodeType? args[0]! == some "GeneratorExp")
       let elt ← (args[0]!.getObjVal? "elt").toOption
-      some (listy elt ((args[0]!.getObjValAs? (Array Json) "generators").toOption.getD #[])
-        (fun items => callNode func #[items]))
+      let gens := (args[0]!.getObjValAs? (Array Json) "generators").toOption.getD #[]
+      if name == "all" || name == "any" then
+        -- `all` stops at the first falsy element and `any` at the first truthy one: the loop records the
+        -- answer and breaks, so a call in a later element is not run.
+        let isAll := name == "all"
+        some { elts := #[elt], gens, init := if isAll then trueNode else falseNode,
+               body := fun items => ifNode (if isAll then notNode elt else elt)
+                 #[assignNode items (if isAll then falseNode else trueNode), breakNode],
+               result := id,
+               stopWhen := some (fun items => if isAll then notNode items else items) }
+      else
+        some (listy elt gens (fun items => callNode func #[items]))
   | _ => none
 
 /-- The short-circuit op (`and`/`or`) of a single-element comprehension `A and dfs(…)` / `A or dfs(…)`
@@ -648,8 +660,10 @@ private def ifExpCondLower? (old : String) (elt items : Json) : Option (Array Js
 
 /-- The per-item accumulator STATEMENTS. A short-circuit element `A and dfs(…)` becomes an `if A` that
 runs the threaded call only in its branch; a conditional `X if (… or dfs) else Y` is lowered by
-`ifExpCondLower?`; anything else uses the shape's own append body. -/
+`ifExpCondLower?`; anything else uses the shape's own append body. An `all`/`any` shape has its own
+test-and-stop statement, whose `if` takes the flag form when the element holds a guarded call. -/
 private def comprPerItem (old : String) (shape : ComprShape) (items : Json) : Array Json :=
+  if shape.stopWhen.isSome then #[shape.body items] else
   match shortCircuitOpOf? old shape with
   | some op =>
       let vals := (shape.elts[0]!.getObjValAs? (Array Json) "values").toOption.getD #[]
@@ -672,14 +686,22 @@ private def comprThreadable (old : String) (shape : ComprShape) : Bool :=
         ((g.getObjValAs? (Array Json) "ifs").toOption.getD #[]).any (containsCallTo old))
 
 /-- Seed + per-item loop for a comprehension's accumulator (the shared spine of both the top-level
-expand and the nested hoist); the caller finishes with the result/rebuild step. -/
+expand and the nested hoist); the caller finishes with the result/rebuild step. An `all`/`any` shape
+breaks out of the innermost loop at the deciding element, so each enclosing loop checks the result
+after its inner loop and stops as well. -/
 private def comprLoopStmts (old : String) (shape : ComprShape) (items : Json) : Array Json :=
-  let loop := shape.gens.foldr (fun g inner =>
+  let stop : Array Json := match shape.stopWhen with
+    | some decided => #[ifNode (decided items) #[breakNode]]
+    | none => #[]
+  -- The state is the loops built so far and whether they are the innermost generator's.
+  let step (g : Json) (state : Array Json × Bool) : Array Json × Bool :=
+    let (inner, innermost) := state
     let target := (g.getObjVal? "target").toOption.getD (nameNode "_")
     let iter := (g.getObjVal? "iter").toOption.getD emptyListNode
     let ifs := (g.getObjValAs? (Array Json) "ifs").toOption.getD #[]
     let guarded := ifs.foldr (fun cond acc => #[ifNode cond acc]) inner
-    #[forNode target iter guarded]) (comprPerItem old shape items)
+    (#[forNode target iter (if innermost then guarded else guarded ++ stop)], false)
+  let (loop, _) := shape.gens.foldr step (comprPerItem old shape items, true)
   #[assignNode items shape.init] ++ loop
 
 /-- `<return/assign> <comprehension>` whose per-item expression calls the threaded helper `old` →
