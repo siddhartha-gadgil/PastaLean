@@ -199,19 +199,15 @@ private def targetHitsName (target : String) (t : Json) : Bool :=
   || (jsonNodeType? t == some "Subscript" && (t.getObjVal? "value").toOption.any
         (fun v => jsonNodeType? v == some "Name" && v.getObjValAs? String "id" == .ok target))
 
-/-- Is `json` the rebinding `Assign` that a threaded helper call became — `stamp(e, 7)` rewritten to
-`e = stamp(e, 7)` by `Transform/ClosureConvert.lean`, which records the plain names the call hands back
-into under `_thread_rebound` — with `name` among them? The helper changed the object `name` holds, so the
-statement counts as an in-place mutation of `name`, never as a rebind to a fresh value. -/
+/-- Is `json` the `Assign` a threaded helper call became (`e = stamp(e, 7)`), handing back `name`
+(`_thread_rebound`)? Such a statement mutates the object `name` holds; it is not a fresh rebind. -/
 private def assignThreadsName (name : String) (json : Json) : Bool :=
   jsonNodeType? json == some "Assign"
     && (json.getObjValAs? (Array String) "_thread_rebound").toOption.any (·.contains name)
 
 /-- Does any statement in `json` reassign `target` — an `Assign`/`AugAssign`/`AnnAssign` to the name
 or to `target[i]`, or an in-place mutating method `target.sort()` / `.append(…)` (which lowers to a
-reassignment)? Searches nested `if`/`for`/`while`/`try` bodies but not nested `def`s. A threaded helper
-call that hands `target` back (`(r, e) = helper(e, v)`) reassigns it too, even when `target` is only one
-element of a tuple target. -/
+reassignment)? Searches nested `if`/`for`/`while`/`try` bodies but not nested `def`s. -/
 partial def bodyReassignsName (target : String) (json : Json) : Bool :=
   match jsonNodeType? json with
   | some "FunctionDef" => false
@@ -262,16 +258,11 @@ partial def targetRootName? (t : Json) : Option String :=
   | some "Subscript" | some "Attribute" => (t.getObjVal? "value").toOption.bind targetRootName?
   | _ => none
 
-/-- Does `json` MUTATE `name` in place — `name[i] = v`, `name.sort()`/`.append(x)`/…, `name += xs`, or a
-call to a helper that mutates its parameter (`stamp(name, v)`, which `ClosureConvert` rewrote to
-`name = stamp(name, v)` and marked with `_thread_rebound`)?
+/-- Does `json` MUTATE `name` in place — `name[i] = v`, `name.sort()`/`.append(x)`/…, `name += xs`?
+`bareAugCounts := false` skips `name += ...` on the bare name, which rebinds an int, str or tuple.
 A `for x in container` whose body mutates `x` in place loses the mutation under value semantics (the
 loop var is a copy), so it must write the element back into `container`. A plain rebind (`x = …`) is
-NOT an in-place mutation.
-
-`bareAugCounts` says whether `name += …` on the bare name counts. For a list element it extends the
-list in place, for an int, str or tuple it rebinds; a loop whose element type is unknown here takes
-the safe side (`false`) so that it never writes a rebound value back. -/
+NOT an in-place mutation. -/
 partial def bodyMutatesElemWith (bareAugCounts : Bool) (name : String) (json : Json) : Bool :=
   let mutMethods := ["append", "sort", "extend", "insert", "pop", "remove", "reverse", "clear",
     "add", "discard", "update", "appendleft", "popleft", "setdefault"]
@@ -309,9 +300,7 @@ def bodyMutatesElemStrict (name : String) (json : Json) : Bool :=
 
 /-- Does the body REBIND `name` with a plain `name = …` (a `Name`-target assign, not a subscript/
 attribute/aug mutation)? Such a rebind gives the loop variable a fresh (possibly differently-typed)
-value, so it is NOT an in-place element mutation — writing it back into the container is wrong. The
-rebind a threaded helper call became (`e = stamp(e, 7)`) is not a fresh value: it carries the mutated
-object, so it does not count. -/
+value, so it is NOT an in-place element mutation — writing it back into the container is wrong. -/
 partial def bodyReboundsName (name : String) (json : Json) : Bool :=
   let here := match jsonNodeType? json with
     | some "Assign" =>
@@ -324,22 +313,13 @@ partial def bodyReboundsName (name : String) (json : Json) : Bool :=
     | .obj fs => fs.toList.any (fun (_, v) => bodyReboundsName name v)
     | _ => false)
 
-/-- Does `json` hand `name` to a threaded helper — contain an `Assign` that `ClosureConvert` marked
+/-- Does `json` hand `name` to a threaded helper: contain an `Assign` that `ClosureConvert` marked
 (`_thread_rebound`) with `name`? -/
 partial def bodyThreadsName (name : String) (json : Json) : Bool :=
   assignThreadsName name json
     || (match json with
         | .arr xs => xs.any (bodyThreadsName name)
         | .obj fs => fs.toList.any (fun (_, v) => bodyThreadsName name v)
-        | _ => false)
-
-/-- Does one threaded helper call in `json` hand back both `a` and `b`? In a loop over a container that
-is the element and its own container (`pin(e, items)` inside `for e in items:`). -/
-partial def bodyThreadsBoth (a b : String) (json : Json) : Bool :=
-  (assignThreadsName a json && assignThreadsName b json)
-    || (match json with
-        | .arr xs => xs.any (bodyThreadsBoth a b)
-        | .obj fs => fs.toList.any (fun (_, v) => bodyThreadsBoth a b v)
         | _ => false)
 
 def forElemWriteback? (iterJson targetJson : Json) (bodyElems : Array Json) : Option String :=
@@ -355,11 +335,12 @@ def forElemWriteback? (iterJson targetJson : Json) (bodyElems : Array Json) : Op
     guard (!bodyElems.any (bodyGrowsListVar iterName))
     pure iterName
 
-/-- The dict and the value variable of a `for v in d.values():` or `for k, v in d.items():` loop, as
-`(d, v)`: `d` is a plain name, the view call has no arguments, and `v` is a plain name (the whole target
-of `values`, the second name of the two-name target of `items`). -/
+/-- `(d, v)` for `for v in d.values():` and `for k, v in d.items():` over a plain name `d`. A call
+that class dispatch resolved to a method (`_receiver_class`, `_static_class`) does not match. -/
 def dictViewLoopShape? (iterJson targetJson : Json) : Option (String × String) := do
   guard (jsonNodeType? iterJson == some "Call")
+  guard ((iterJson.getObjValAs? String "_receiver_class").toOption.isNone)
+  guard ((iterJson.getObjValAs? String "_static_class").toOption.isNone)
   let f ← (iterJson.getObjVal? "func").toOption
   guard (jsonNodeType? f == some "Attribute")
   let view ← (f.getObjValAs? String "attr").toOption
@@ -380,11 +361,8 @@ def dictViewLoopShape? (iterJson targetJson : Json) : Option (String × String) 
     pure (dName, valueName)
   else none
 
-/-- `for v in d.values():` / `for k, v in d.items():` whose body mutates `v` in place. Walking the dict's
-values hands the body a copy of each one, so the mutation is lost unless the loop stores `v` back into `d`
-under its key. Returns `d`'s name when that write-back applies: the same guards as `forElemWriteback?`
-(no rebind of `v`, no break/continue), plus no direct change to `d` in the body, since the walk reads a
-snapshot of the pairs. -/
+/-- `d` when `for v in d.values():` or `for k, v in d.items():` mutates `v` in place, so the loop
+stores `v` back under its key. Guards as `forElemWriteback?`; the body must not change `d`. -/
 def forDictWriteback? (iterJson targetJson : Json) (bodyElems : Array Json) : Option String := do
   let (dName, valueName) ← dictViewLoopShape? iterJson targetJson
   guard (bodyElems.any (bodyMutatesElemStrict valueName))
@@ -408,37 +386,34 @@ def forEnumerateContainerMut? (iterJson : Json) (bodyElems : Array Json) : Optio
   guard (!bodyElems.any (jsonContainsNodeType · ["Break", "Continue"]))
   pure cName
 
-/-- The names a `for a, b in zip(xs, ys):` or `for i, e in enumerate(xs):` loop takes from plain-name
-containers, as `(name, container)` pairs: every name of a `zip` over plain names (one name per source),
-the second name of an `enumerate` over one plain name. `none` for any other iterable or target. -/
+/-- `(name, container)` pairs of a `zip` over plain names (one per source) or an `enumerate` over
+one plain name (its second name), else `none`. The `enumerate` start value is never read. -/
 def pairLoopSources? (iterJson targetJson : Json) : Option (Array (String × String)) := do
   guard (jsonNodeType? iterJson == some "Call")
   let f ← (iterJson.getObjVal? "func").toOption
   guard (jsonNodeType? f == some "Name")
   let fname ← (f.getObjValAs? String "id").toOption
   let args ← (iterJson.getObjValAs? (Array Json) "args").toOption
-  guard (args.all (jsonNodeType? · == some "Name"))
+  let walked := if fname == "enumerate" then args.extract 0 1 else args
+  guard (walked.all (jsonNodeType? · == some "Name"))
   guard (jsonNodeType? targetJson == some "Tuple")
   let elts ← (targetJson.getObjValAs? (Array Json) "elts").toOption
   guard (elts.all (jsonNodeType? · == some "Name"))
-  let sources ← args.mapM (·.getObjValAs? String "id" |>.toOption)
+  let sources ← walked.mapM (·.getObjValAs? String "id" |>.toOption)
   let names ← elts.mapM (·.getObjValAs? String "id" |>.toOption)
   if fname == "zip" then
     guard (sources.size ≥ 2)
     guard (sources.size == names.size)
     pure (names.zip sources)
   else if fname == "enumerate" then
+    guard (args.size == 1 || args.size == 2)
     guard (sources.size == 1)
     guard (names.size == 2)
     pure #[(names[1]!, sources[0]!)]
   else none
 
-/-- `for a, e in zip(xs, ys):` / `for i, e in enumerate(xs):` whose body mutates `e` in place. The pair
-walk hands the body a copy of each element, so the mutation is lost unless the loop stores `e` back into
-the container it came from. Returns the `(name, container)` pairs to store back, one per mutated name
-that the body does not rebind to a fresh value. The other guards of `forElemWriteback?` apply (no
-break/continue, no growing of a walked container), and no stored container may be changed directly in
-the body, nor appear twice (`zip(xs, xs)` names one list twice). -/
+/-- `(name, container)` pairs a `zip` or `enumerate` loop stores back when its body mutates `name`.
+Guards as `forElemWriteback?`; a stored container is not changed in the body or named twice. -/
 def forPairWriteback? (iterJson targetJson : Json) (bodyElems : Array Json) :
     Option (Array (String × String)) := do
   let sources ← pairLoopSources? iterJson targetJson
@@ -451,59 +426,81 @@ def forPairWriteback? (iterJson targetJson : Json) (bodyElems : Array Json) :
   guard (sources.all fun (_, c) => (sources.filter fun (_, other) => other == c).size == 1)
   pure writes
 
-/-- The tuple-target names of a `zip` or `enumerate` loop that bind container elements (every name for
-`zip`, the second for `enumerate`), whatever the iterable's arguments are. -/
+/-- Names of a `zip` or `enumerate` loop target that bind elements of a plain-name container. Other
+members have no container to store into, so their change is neither written back nor reported. -/
 def pairLoopElems? (iterJson targetJson : Json) : Option (Array String) := do
   guard (jsonNodeType? iterJson == some "Call")
   let f ← (iterJson.getObjVal? "func").toOption
   guard (jsonNodeType? f == some "Name")
   let fname ← (f.getObjValAs? String "id").toOption
+  let args := (iterJson.getObjValAs? (Array Json) "args").toOption.getD #[]
   guard (jsonNodeType? targetJson == some "Tuple")
   let elts ← (targetJson.getObjValAs? (Array Json) "elts").toOption
   guard (elts.all (jsonNodeType? · == some "Name"))
   let names ← elts.mapM (·.getObjValAs? String "id" |>.toOption)
-  if fname == "zip" then pure names
-  else if fname == "enumerate" then pure (names.extract 1 2)
+  if fname == "zip" then
+    pure ((names.zip args).filterMap fun (name, arg) =>
+      if jsonNodeType? arg == some "Name" then some name else none)
+  else if fname == "enumerate" then
+    pure (if (args[0]?).any (jsonNodeType? · == some "Name") then names.extract 1 2 else #[])
   else none
 
-/-- The name whose in-place change a loop would silently lose, when no write-back above can carry it, or
-may not (it would be wrong). A loop is judged only in the shapes the write-backs above cover:
-- `for e in xs:` when a threaded helper call changes `e`, and the loop breaks or continues, grows `xs`, or
-  hands the helper `e` together with `xs` itself (one call then changes both, and no store-back order
-  matches Python). A change made through `e.append(…)` or `e[k] = …` there keeps its plain lowering.
-- `for v in d.values():` / `for k, v in d.items():` when the body changes `v` and then breaks, continues,
-  or changes `d` itself.
-- `for a, e in zip(…):` / `for i, e in enumerate(…):` when the body changes a name and no pair write-back
-  applies (a source that is not a plain name, one list named twice, a break, …).
-A name the body rebinds to a fresh value is never lost: Python changes only that fresh value. -/
+/-- Does a statement before `name`'s first plain rebind satisfy `changes`? Python applies it to the
+loop's object, and the rebind then stops every write-back. A statement with both is skipped. -/
+def changedBeforeRebind (changes : Json → Bool) (name : String) (bodyElems : Array Json) : Bool :=
+  match bodyElems.findIdx? (bodyReboundsName name) with
+  | some k => (bodyElems.extract 0 k).any changes
+  | none => false
+
+/-- The name whose in-place change a loop over a list, dict view, `zip` or `enumerate` would lose
+silently, when no write-back above can carry it or carrying it would be wrong. -/
 def forLostWriteback? (iterJson targetJson : Json) (bodyElems : Array Json) : Option String := do
-  let exits := bodyElems.any (jsonContainsNodeType · ["Break", "Continue"])
+  let exits := (bodyElems.any (jsonContainsNodeType · ["Break", "Continue"])
+    || bodyElems.any stmtHasReachableReturn)
   if jsonNodeType? iterJson == some "Name" then
     guard (jsonNodeType? targetJson == some "Name")
     let iterName ← (iterJson.getObjValAs? String "id").toOption
     let tgtName ← (targetJson.getObjValAs? String "id").toOption
-    guard (bodyElems.any (bodyThreadsName tgtName))
-    guard (!bodyElems.any (bodyReboundsName tgtName))
-    guard (bodyElems.any (bodyThreadsBoth tgtName iterName) || exits
-      || bodyElems.any (bodyGrowsListVar iterName))
-    pure tgtName
+    if bodyElems.any (bodyReboundsName tgtName) then
+      guard (changedBeforeRebind (bodyThreadsName tgtName) tgtName bodyElems)
+      pure tgtName
+    else
+      guard (bodyElems.any (bodyThreadsName tgtName))
+      guard (exits || bodyElems.any (bodyGrowsListVar iterName)
+        || bodyElems.any (bodyMutatesElemInPlace iterName))
+      pure tgtName
   else if let some (dName, valueName) := dictViewLoopShape? iterJson targetJson then
-    guard (bodyElems.any (bodyMutatesElemStrict valueName))
-    guard (!bodyElems.any (bodyReboundsName valueName))
-    guard (exits || bodyElems.any (bodyMutatesElemInPlace dName))
-    pure valueName
+    if bodyElems.any (bodyReboundsName valueName) then
+      guard (changedBeforeRebind (bodyMutatesElemStrict valueName) valueName bodyElems)
+      pure valueName
+    else
+      guard (bodyElems.any (bodyMutatesElemStrict valueName))
+      guard (exits || bodyElems.any (bodyMutatesElemInPlace dName))
+      pure valueName
   else
     let elems ← pairLoopElems? iterJson targetJson
-    let lost := elems.filter fun name =>
+    let changed := elems.filter fun name =>
       bodyElems.any (bodyMutatesElemStrict name) && !bodyElems.any (bodyReboundsName name)
+    let storable := !exits && (forPairWriteback? iterJson targetJson bodyElems).isSome
+    let lost := elems.filter fun name =>
+      (changedBeforeRebind (bodyMutatesElemStrict name) name bodyElems
+        || (changed.contains name && !storable))
     guard (!lost.isEmpty)
-    guard ((forPairWriteback? iterJson targetJson bodyElems).isNone)
     pure lost[0]!
 
 /-- The identifier a plain variable name lowers to at this point of generation, with the SSA rename of a
 rebound name applied. -/
 def plainNameIdent (name : String) : PygenM (TSyntax `ident) :=
   getCode (Json.mkObj [("node_type", "Name"), ("id", name)]) `ident
+
+/-- Refuse a write-back into `container` unless this scope may assign it (not an enclosing loop's
+variable, not a name defined outside the function): the store could not compile. -/
+def requireStorable (element container : String) (containerIdent : TSyntax `ident) : PygenM Unit := do
+  unless (← hasVar containerIdent.getId) do
+    throwError s!"the loop changes '{element}' in place, but the change cannot be written back to \
+      '{container}', which is the variable of an enclosing loop or not a local variable here. Loop over \
+      the indexes of the outer list instead (for i in range(len(xs)): row = xs[i], change row, then \
+      xs[i] = row)."
 
 /-- Lower a for-loop target into a binder and optional destructuring prelude. A target name the
 `bodyElems` reassign gets a mutable shadow (`let mut`) instead of an immutable binder, so the
@@ -932,9 +929,14 @@ def forSyntax : (kind : SyntaxNodeKind) → Json →
               -- A loop that changes a name in place where no write-back below can carry the change
               -- would drop it silently: refuse it instead.
               if let some lost := forLostWriteback? iterJson targetJson bodyElems then
+                let rewrite :=
+                  if (dictViewLoopShape? iterJson targetJson).isSome then
+                    "Loop over the keys (for k in d) and update d[k]."
+                  else
+                    "Loop over the indexes (for i in range(len(xs))) and update xs[i], or bind the \
+                      iterable to a list first."
                 throwError s!"the loop changes '{lost}' in place, but the change cannot be written back \
-                  to the container it came from. Loop over the indexes (for i in range(len(xs))) and \
-                  update xs[i], or bind the iterable to a list first."
+                  to the container it came from. {rewrite}"
               -- `for x in q` where the body GROWS `q` (`q.append(...)`, the BFS/topological idiom):
               -- Python re-reads the list each step and visits appended items, but a Lean `for` snapshots
               -- the iterable. Lower to an index `while` that re-reads `pyLen q`. Advance at the TOP so a
@@ -965,6 +967,10 @@ def forSyntax : (kind : SyntaxNodeKind) → Json →
                   -- this pattern.
                   let cIdent ← getCode iterJson `ident
                   let rowIdent ← getCode targetJson `ident
+                  -- Only helper-call changes are checked; a direct change keeps its old lowering.
+                  let rowName := (targetJson.getObjValAs? String "id").toOption.getD ""
+                  if bodyElems.any (bodyThreadsName rowName) then
+                    requireStorable rowName ((iterJson.getObjValAs? String "id").toOption.getD "") cIdent
                   let idx := mkIdent (← freshName `__fi')
                   let seed ← `(doElem| let mut $idx:ident : Int := -1)
                   let whileLoop ← `(doElem|
@@ -975,11 +981,9 @@ def forSyntax : (kind : SyntaxNodeKind) → Json →
                       $cIdent:ident := $setId $cIdent $idx $rowIdent)
                   pure #[seed, whileLoop]
               | none, none, some dName, _ =>
-                  -- `for v in d.values():` / `for k, v in d.items():` whose body mutates `v` in place —
-                  -- walk the `(key, value)` pairs, run the body on the copy `v`, then STORE `v` back into
-                  -- `d` under its key. The key is read from the pair, so the body cannot redirect the
-                  -- store by rebinding the key variable. `d` is made mutable by `jsonMutatesName`.
+                  -- The key comes from the pair, so rebinding it cannot redirect the store.
                   let dIdent ← plainNameIdent dName
+                  requireStorable (((dictViewLoopShape? iterJson targetJson).map (·.2)).getD "") dName dIdent
                   let pairsTerm ← `($(mkIdent ``pyIter) ($(mkIdent ``PastaLean.pyItems) $dIdent))
                   if jsonNodeType? targetJson == some "Tuple" then
                     -- `items`: `targetIdent` is the pair binder, and `bodyStxArray` already unpacks it.
@@ -1004,14 +1008,8 @@ def forSyntax : (kind : SyntaxNodeKind) → Json →
                         $dIdent:ident := $setId $dIdent $keyTerm $valueIdent)
                     pure #[forLoop]
               | none, none, none, some writes =>
-                  -- `for a, e in zip(xs, ys):` / `for i, e in enumerate(xs):` whose body mutates `e` in
-                  -- place — keep the pair iteration and its unpacking prelude as they are, count the
-                  -- iterations, and STORE each mutated name back into the container it came from.
-                  -- Each container is made mutable by `jsonMutatesName`. The counter is named after the
-                  -- pair binder, which was reserved before the body was lowered: a counter taken now
-                  -- could repeat the name of one a nested loop took inside the body, and that one would
-                  -- shadow it at the store.
-                  let idx := mkIdent (targetIdent.getId.appendAfter "_idx")
+                  -- Counter stem: the reserved pair binder; `freshName` numbers it to stay unique.
+                  let idx := mkIdent (← freshName (targetIdent.getId.appendAfter "_idx"))
                   let seed ← `(doElem| let mut $idx:ident : Int := -1)
                   let bump ← `(doElem| $idx:ident := $idx +ₚ (1 : Int))
                   let iterCode ← rangeIterSyntax iterJson
@@ -1019,6 +1017,7 @@ def forSyntax : (kind : SyntaxNodeKind) → Json →
                   for (elem, container) in writes do
                     let elemIdent ← plainNameIdent elem
                     let cIdent ← plainNameIdent container
+                    requireStorable elem container cIdent
                     stores := stores.push (← `(doElem| $cIdent:ident := $setId $cIdent $idx $elemIdent))
                   let loopBody := #[bump] ++ bodyStxArray ++ stores
                   let forLoop ← `(doElem| for $targetIdent:ident in ($iterCode) do

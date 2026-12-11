@@ -769,11 +769,11 @@ def threadedTargetsFor (threaded origParams : Array String) (callArgs : Array Js
         | none => nameNode name
     | none => nameNode name
 
-/-- The plain names a threaded call hands back into: its `Name` arguments at the threaded parameter
-positions. Rebinding one of them (`stamp(e, 7)` becomes `e = stamp(e, 7)`) changes the object the name
-holds, which a `for` loop over a container has to write back. -/
-def threadedReboundNames (threaded origParams : Array String) (callArgs : Array Json) : Array String :=
-  threaded.filterMap fun name =>
+/-- The plain names a threaded call hands back into: its `Name` arguments at the threaded positions
+whose callee changes the parameter in place and never hands it back as a copy (`inPlace`). -/
+def threadedReboundNames (threaded origParams inPlace : Array String) (callArgs : Array Json) :
+    Array String :=
+  (threaded.filter inPlace.contains).filterMap fun name =>
     match origParams.findIdx? (· == name) with
     | some i =>
         match callArgs[i]? with
@@ -787,6 +787,11 @@ by `bodyMutatesElemInPlace` (`ControlFlow.lean`). -/
 private def markThreadRebound (assign : Json) (names : Array String) : Json :=
   if names.isEmpty then assign
   else assign.setObjVal! "_thread_rebound" (Json.arr (names.map Json.str))
+
+/-- The threaded parameters of a call's callee that the callee changes in place, as the driver stamps
+them (`_threaded_inplace`); empty for a call without the stamp. -/
+private def threadedInPlaceOf (call : Json) : Array String :=
+  (call.getObjValAs? (Array String) "_threaded_inplace").toOption.getD #[]
 
 mutual
 
@@ -809,7 +814,7 @@ partial def hoistThreadedCalls (old new : String) (captures threaded origParams 
     let temp := s!"p'_thread_t{n + 1}"
     let target := tupleNode (#[nameNode temp] ++ threadedTargetsFor threaded origParams rewrittenArgs)
     let assign := markThreadRebound (assignNode target call)
-      (threadedReboundNames threaded origParams rewrittenArgs)
+      (threadedReboundNames threaded origParams (threadedInPlaceOf expr) rewrittenArgs)
     return (nameNode temp, prelude.push assign)
   match expr with
   | .arr elems =>
@@ -898,7 +903,7 @@ partial def rewriteThreadedStmts (old new : String) (captures threaded origParam
               pure (#[nameNode s!"p'_thread_t{n + 1}"] ++ threadedNodes)
             else pure threadedNodes
           out := out.push (markThreadRebound (assignNode (tupleNode targets) call)
-            (threadedReboundNames threaded origParams args))
+            (threadedReboundNames threaded origParams (threadedInPlaceOf value) args))
           continue
     -- `x = dfs(i, j)`: bind the value and the threaded names together.
     if jsonNodeType? stmt == some "Assign" then
@@ -918,7 +923,7 @@ partial def rewriteThreadedStmts (old new : String) (captures threaded origParam
           let tgt := (tupleNode (#[target] ++ threadedNodes)).setObjVal! "_thread_unpack" (Json.bool true)
           out := out ++ tgtPre
           out := out.push (markThreadRebound (assignNode tgt call)
-            (threadedReboundNames threaded origParams args))
+            (threadedReboundNames threaded origParams (threadedInPlaceOf value) args))
           continue
 
     -- Anywhere else the call sits inside an expression: hoist it to a temporary first.
@@ -1278,7 +1283,7 @@ private partial def stripThreadStamps (json : Json) : Json :=
     | .obj fields =>
         Json.mkObj (fields.toList.filter fun (k, _) =>
           !(#["_threaded_params", "_threaded_positions", "_threaded_origparams",
-             "_threaded_has_value"] : Array String).contains k)
+             "_threaded_has_value", "_threaded_inplace"] : Array String).contains k)
     | other => other
 
 /-- Turn every call to a threaded top-level function in `stmts` into a rebinding statement

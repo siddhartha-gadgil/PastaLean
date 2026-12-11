@@ -15,6 +15,7 @@ from .toplevel_state import (
     annotate_toplevel_state,
     annotate_if_assigned_names,
     _MUTATING_METHODS,
+    _target_assigned_names,
 )
 from .contract_passta import CONTRACT_FUNCS as PASSTA_STAR_MEMBERS
 from ..backend import LeanBackendClient
@@ -2268,6 +2269,13 @@ _MUTATING_FREE_FNS = frozenset(
     {"heappush", "heappop", "heapify", "heapreplace", "heappushpop"}
 )
 
+# Methods that change their receiver in place, as `bodyMutatesElemWith` (`PyGens/UseCases/ControlFlow.lean`)
+# lists them for a loop variable; `_body_mutates_element` follows that predicate, so it reads the same list.
+_ELEMENT_MUTATING_METHODS = frozenset(
+    {"append", "sort", "extend", "insert", "pop", "remove", "reverse", "clear",
+     "add", "discard", "update", "appendleft", "popleft", "setdefault"}
+)
+
 
 def _target_root_name(target):
     """Root `Name` id of `x`, `x[i]`, `x.f`, `x[i].g`; `None` if not rooted at a plain name."""
@@ -2296,7 +2304,7 @@ def _target_in_place_roots(target):
     return roots
 
 
-def _nodes_in_place_mutations(nodes, thread_table):
+def _nodes_in_place_mutations(nodes, thread_table, chained_targets=True):
     """Names the IR `nodes` mutate in place. `thread_table` maps a top-level function name to the
     parameter positions it threads, so a call `g(xs, …)` to an already-threading `g` counts as
     mutating `xs` — this is what carries `_siftdown`'s mutation out through `heappush`."""
@@ -2305,9 +2313,11 @@ def _nodes_in_place_mutations(nodes, thread_table):
         node_type = node.get("node_type")
         if node_type in ("Assign", "AnnAssign", "AugAssign"):
             mutated |= _target_in_place_roots(node.get("target"))
-            # A chained assignment (`m = d[k] = v`) carries a `targets` list instead of one `target`.
-            for target in node.get("targets", []) or []:
-                mutated |= _target_in_place_roots(target)
+            # A chained assignment (`m = d[k] = v`) carries a `targets` list instead of one `target`;
+            # `chained_targets=False` leaves those targets out.
+            if chained_targets:
+                for target in node.get("targets", []) or []:
+                    mutated |= _target_in_place_roots(target)
         elif node_type == "Delete":
             # `del xs[0]` / `del d[k]` mutates the container through a subscript, exactly as an
             # indexed write does; `del x` on a bare name only unbinds a local.
@@ -2377,13 +2387,90 @@ def _body_has_loop_exit(nodes):
     return any(node.get("node_type") in ("Break", "Continue") for node in nodes)
 
 
-def _loop_write_back_shape(loop):
+def _body_mutates_element(nodes, name, thread_table, rebound_positions):
+    """Does any node change the loop variable `name` in place? Follows `bodyMutatesElemStrict`
+    (`ControlFlow.lean`): an indexed or attribute write rooted at `name`, a receiver-changing method
+    called on `name`, or a call that hands `name` to a threaded position. A bare `name += …` does not
+    count, although the generator's plain list loop writes it back: that loop does so for an int element
+    too, and threading the list would hand the rebound ints to the caller. Handing the bare `name` to a
+    position the callee may hand back as a copy (`rebound_positions`) changes the copy, not the element.
+    `del name[k]` and the heapq functions do not count: the generator writes neither back."""
+    for node in nodes:
+        node_type = node.get("node_type")
+        if node_type in ("Assign", "AugAssign"):
+            targets = [node.get("target"), *(node.get("targets") or [])]
+            if any(name in _target_in_place_roots(target) for target in targets):
+                return True
+        elif node_type == "Call":
+            func = node.get("func")
+            if _node_type(func) == "Attribute":
+                receiver = func.get("value")
+                if (
+                    func.get("attr") in _ELEMENT_MUTATING_METHODS
+                    and _node_type(receiver) == "Name"
+                    and receiver.get("id") == name
+                ):
+                    return True
+            elif _node_type(func) == "Name":
+                callee = func.get("id")
+                args = node.get("args") or []
+                for pos in thread_table.get(callee, ()):
+                    if pos >= len(args) or _target_root_name(args[pos]) != name:
+                        continue
+                    if _node_type(args[pos]) != "Name" or pos not in rebound_positions.get(callee, ()):
+                        return True
+    return False
+
+
+def _rebound_names(fn):
+    """Names `fn` binds afresh anywhere in its body: plain and annotated assignment, `for` and walrus
+    targets, `del`, `with … as` and `except … as`. A parameter in this set may name a copy by the time
+    the function changes it. Nested function bodies are read too, which can only make the set larger."""
+    names = set()
+    for node in _walk_json_nodes(fn.get("body", [])):
+        node_type = _node_type(node)
+        if node_type in ("Assign", "AnnAssign", "For", "NamedExpr"):
+            for target in [node.get("target"), *(node.get("targets") or [])]:
+                names |= _target_assigned_names(target)
+        elif node_type == "Delete":
+            for target in node.get("targets") or []:
+                names |= _target_assigned_names(target)
+        elif node_type == "withitem":
+            names |= _target_assigned_names(node.get("optional_vars"))
+        elif node_type == "ExceptHandler" and isinstance(node.get("name"), str):
+            names.add(node["name"])
+    return names
+
+
+def _stmts_definitely_return(stmts):
+    """Does the statement list return or raise on every path? The part of
+    `statementListDefinitelyReturns` (`PyGens/Core/Utils.lean`) that reads `return`, `raise` and an `if`
+    whose two branches both return. It accepts nothing that check refuses, so a function it accepts is
+    never refused for falling off the end once it is threaded."""
+    for stmt in stmts or []:
+        node_type = _node_type(stmt)
+        if node_type in ("Return", "Raise"):
+            return True
+        if (
+            node_type == "If"
+            and stmt.get("orelse")
+            and _stmts_definitely_return(stmt.get("body"))
+            and _stmts_definitely_return(stmt.get("orelse"))
+        ):
+            return True
+    return False
+
+
+def _loop_write_back_shape(loop, class_methods):
     """`(pairs, kind)` for a `for` loop of a shape the code generator writes elements back from, else
     `None`. `pairs` lists `(element name, container name)`; `kind` is `"list"` for `for e in xs:`
     (`forElemWriteback?`), `"dict"` for `for v in d.values():` and `for k, v in d.items():`
     (`forDictWriteback?`, which names the value variable `v`), and `"pair"` for `for a, e in zip(xs, ys):`
     and `for i, e in enumerate(xs):` (`forPairWriteback?`). Twins of those predicates' shape checks, in
-    `PyGens/UseCases/ControlFlow.lean`."""
+    `PyGens/UseCases/ControlFlow.lean`. `enumerate`'s second argument is its start value, which the store
+    position never reads. The generator skips a `values()` or `items()` call that class dispatch resolves
+    to a method; this scan runs before that dispatch, so it skips the view name altogether when a class of
+    the module defines a method of that name (`class_methods`)."""
     target, iterable = loop.get("target"), loop.get("iter")
     if _node_type(iterable) == "Name":
         if _node_type(target) == "Name":
@@ -2393,7 +2480,7 @@ def _loop_write_back_shape(loop):
         return None
     func, args = iterable.get("func"), iterable.get("args") or []
     if _node_type(func) == "Attribute":
-        if args or _node_type(func.get("value")) != "Name":
+        if args or _node_type(func.get("value")) != "Name" or func.get("attr") in class_methods:
             return None
         container = func["value"]["id"]
         if func.get("attr") == "values" and _node_type(target) == "Name":
@@ -2404,25 +2491,30 @@ def _loop_write_back_shape(loop):
         return None
     if _node_type(func) == "Name" and func.get("id") in ("zip", "enumerate"):
         elts = target.get("elts") or [] if _node_type(target) == "Tuple" else []
-        if not all(_node_type(node) == "Name" for node in (*args, *elts)):
+        walked = args[:1] if func["id"] == "enumerate" else args
+        if not all(_node_type(node) == "Name" for node in (*walked, *elts)):
             return None
-        names, sources = [elt["id"] for elt in elts], [arg["id"] for arg in args]
+        names, sources = [elt["id"] for elt in elts], [arg["id"] for arg in walked]
         if func["id"] == "zip" and len(sources) >= 2 and len(sources) == len(names):
             return list(zip(names, sources)), "pair"
-        if func["id"] == "enumerate" and len(sources) == 1 and len(names) == 2:
+        if func["id"] == "enumerate" and len(args) <= 2 and len(sources) == 1 and len(names) == 2:
             return [(names[1], sources[0])], "pair"
     return None
 
 
-def _loop_write_back_roots(loop, thread_table):
+def _loop_write_back_roots(loop, thread_table, rebound_positions, class_methods):
     """Containers a `for` loop writes its mutated elements back into. Value semantics hands the loop
     body a copy of each element, so `for e in xs: stamp(e, 7)` stores the changed `e` back into `xs`
-    (`forElemWriteback?` in `ControlFlow.lean`) — which makes the loop a mutation of `xs`, and of the
-    caller's list when `xs` is a parameter. Same shapes and guards as the generator's predicates: the
-    body mutates the element in place without rebinding it and has no `break`/`continue`; a list loop
-    does not grow the list it walks; a dict or pair loop does not change a container it stores into
-    directly, and a pair loop does not grow any container it walks or name one twice."""
-    shape = _loop_write_back_shape(loop)
+    (`forElemWriteback?` in `ControlFlow.lean`), which makes the loop a mutation of `xs`, and of the
+    caller's list when `xs` is a parameter. Same shapes as the generator's predicates, with those of their
+    guards that do not depend on `thread_table`: the body mutates the element in place without rebinding
+    it and has no `break`/`continue`; a list loop does not grow the list it walks; a pair loop does not
+    grow any container it walks or name one twice. The generator's further veto, a stored container the
+    body also changes directly, is not copied: what counts as a change grows with `thread_table`, so the
+    veto could drop a root an earlier round added and keep the fixpoint from settling. Leaving it out loses
+    nothing: the generator refuses such a loop loudly (`forLostWriteback?`), and a container the body
+    changes directly is a change the function makes anyway."""
+    shape = _loop_write_back_shape(loop, class_methods)
     if shape is None:
         return set()
     pairs, kind = shape
@@ -2431,18 +2523,17 @@ def _loop_write_back_roots(loop, thread_table):
         for stmt in loop.get("body", [])
         for node in _walk_json_nodes(stmt, skip_nested_function_bodies=True)
     ]
-    mutated = _nodes_in_place_mutations(body, thread_table)
     writes = [
         (element, container)
         for element, container in pairs
-        if element in mutated and not _body_rebinds_name(body, element)
+        if _body_mutates_element(body, element, thread_table, rebound_positions)
+        and not _body_rebinds_name(body, element)
     ]
     containers = [container for _, container in pairs]
     if (
         not writes
         or _body_has_loop_exit(body)
         or (kind == "list" and _body_grows_name(body, containers[0]))
-        or (kind != "list" and any(container in mutated for _, container in writes))
         or (kind == "pair" and any(_body_grows_name(body, c) for c in containers))
         or (kind == "pair" and len(set(containers)) != len(containers))
     ):
@@ -2450,14 +2541,32 @@ def _loop_write_back_roots(loop, thread_table):
     return {container for _, container in writes}
 
 
-def _body_in_place_mutations(fn, thread_table):
+def _body_in_place_mutations(fn, thread_table, rebound_positions, class_methods):
     """Names `fn`'s own body mutates in place: what its statements mutate directly, plus the
     containers its `for` loops write mutated elements back into."""
     mutated = _nodes_in_place_mutations(_func_own_body_nodes(fn), thread_table)
     for node in _func_own_body_nodes(fn):
         if node.get("node_type") == "For":
-            mutated |= _loop_write_back_roots(node, thread_table)
+            mutated |= _loop_write_back_roots(node, thread_table, rebound_positions, class_methods)
     return mutated
+
+
+def _threading_fixpoint(funcs, params, scan):
+    """The parameter positions each function of `funcs` threads: the least table in which every function
+    threads the parameters that `scan(name, fn, table)` names for it. `scan` must name at least the
+    parameters it named under a smaller `table`; then each round's positions contain the previous round's,
+    and the loop stops after at most one changing round per parameter."""
+    table = {name: [] for name in funcs}
+    changed = True
+    while changed:
+        changed = False
+        for name, fn in funcs.items():
+            mutated = scan(name, fn, table)
+            positions = [i for i, p in enumerate(params[name]) if p and p in mutated]
+            if positions != table[name]:
+                table[name] = positions
+                changed = True
+    return table
 
 
 def _name_used_as_value(module_json, name):
@@ -2519,19 +2628,61 @@ def annotate_threaded_params(module_json):
         name: [a.get("arg") for a in (fn.get("args") or {}).get("args", []) if isinstance(a, dict)]
         for name, fn in funcs.items()
     }
+    class_methods = set()
+    for info in _collect_class_table(body).values():
+        class_methods |= info["methods"]
+
+    # A function that returns a value but can fall off its end is refused once it threads anything.
+    direct_table = _threading_fixpoint(
+        funcs,
+        params,
+        lambda name, fn, table: _nodes_in_place_mutations(
+            _func_own_body_nodes(fn), table, chained_targets=False
+        ),
+    )
+    falls_off = {
+        name
+        for name, fn in funcs.items()
+        if _has_valued_return(fn) and not _stmts_definitely_return(fn.get("body"))
+    }
+
+    def mutation_scan(copy_positions):
+        def scan(name, fn, table):
+            if name in falls_off:
+                return {params[name][i] for i in direct_table[name]}
+            return _body_in_place_mutations(fn, table, copy_positions, class_methods)
+
+        return scan
+
+    # With no copy positions, every call that hands a loop variable to a threaded position counts as a
+    # change of it, so `upper` threads at least every position that the table below threads.
+    upper = _threading_fixpoint(funcs, params, mutation_scan({}))
+
+    # Positions a function may hand back as a copy (`row = list(row)`), directly or via a callee.
+    rebound_positions = {}
+    for name, fn in funcs.items():
+        rebound = _rebound_names(fn)
+        rebound_positions[name] = {i for i, p in enumerate(params[name]) if p and p in rebound}
+    grown = True
+    while grown:
+        grown = False
+        for name, fn in funcs.items():
+            for node in _func_own_body_nodes(fn):
+                if node.get("node_type") != "Call" or _node_type(node.get("func")) != "Name":
+                    continue
+                callee = node["func"].get("id")
+                args = node.get("args") or []
+                for j in sorted(rebound_positions.get(callee, ())):
+                    if j >= len(args) or _node_type(args[j]) != "Name" or j not in upper.get(callee, ()):
+                        continue
+                    for i, p in enumerate(params[name]):
+                        if p and p == args[j].get("id") and i not in rebound_positions[name]:
+                            rebound_positions[name].add(i)
+                            grown = True
 
     # Monotone fixpoint: a function threads a parameter it mutates directly, or passes to a
     # function that threads that position.
-    table = {name: [] for name in funcs}
-    changed = True
-    while changed:
-        changed = False
-        for name, fn in funcs.items():
-            mutated = _body_in_place_mutations(fn, table)
-            positions = [i for i, p in enumerate(params[name]) if p and p in mutated]
-            if positions != table[name]:
-                table[name] = positions
-                changed = True
+    table = _threading_fixpoint(funcs, params, mutation_scan(rebound_positions))
 
     threaded = {name: pos for name, pos in table.items() if pos}
     if not threaded:
@@ -2572,6 +2723,10 @@ def annotate_threaded_params(module_json):
         node["_threaded_positions"] = list(positions)
         node["_threaded_origparams"] = [p for p in params[callee] if p]
         node["_threaded_has_value"] = _has_valued_return(funcs[callee])
+        # Threaded parameters the callee changes in place and never hands back as a copy.
+        node["_threaded_inplace"] = [
+            params[callee][i] for i in positions if i not in rebound_positions[callee]
+        ]
 
 
 def _has_valued_return(fn):

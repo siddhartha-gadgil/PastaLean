@@ -4,7 +4,9 @@ def push(xs: list[int], v: int) -> None:
 
 
 def main():
-    lists: list[list[int]] = [[0], [1]]
+    lists: list[list[int]] = []
+    lists.append([0])
+    lists.append([1])
     for e in lists:
         push(e, 7)
     print(len(lists[0]), len(lists[1]), sum(lists[0]), sum(lists[1]))

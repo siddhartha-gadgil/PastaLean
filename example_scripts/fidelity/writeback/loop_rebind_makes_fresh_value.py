@@ -4,7 +4,9 @@ def push(xs: list[int], v: int) -> None:
 
 
 def main():
-    rows: list[list[int]] = [[1], [2, 3]]
+    rows: list[list[int]] = []
+    rows.append([1])
+    rows.append([2, 3])
     for w in rows:
         w = list(w)
         w.append(9)

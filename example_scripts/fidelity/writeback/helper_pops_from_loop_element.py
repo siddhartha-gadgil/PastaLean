@@ -4,7 +4,9 @@ def take(xs: list[int]) -> None:
 
 
 def main():
-    lists: list[list[int]] = [[0, 5], [1, 6]]
+    lists: list[list[int]] = []
+    lists.append([0, 5])
+    lists.append([1, 6])
     for e in lists:
         take(e)
     print(len(lists[0]), len(lists[1]), sum(lists[0]), sum(lists[1]))
