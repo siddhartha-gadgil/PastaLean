@@ -357,6 +357,7 @@ def statementMutatorRebuild? (attr : String) : Option (Lean.Name × List Nat) :=
   | "remove"     => some (``pySetRemove,   [1])
   | "pop"        => some (``pyPopRest,     [0, 1, 2])
   | "popleft"    => some (``pyPopLeftRest, [0])
+  | "popitem"    => some (``pyPopItemRest, [0])
   | "setdefault" => some (``pyDictSetdefaultRest, [2])
   | _            => none
 

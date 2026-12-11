@@ -191,7 +191,7 @@ def augAssignSyntax : (kind : SyntaxNodeKind) → Json →
 /-- In-place mutating methods that codegen lowers to a reassignment `x := f x`. -/
 def mutatingMethods : List String :=
   ["sort", "append", "appendleft", "extend", "reverse", "insert", "remove", "clear",
-   "pop", "popleft", "add", "discard", "update"]
+   "pop", "popleft", "popitem", "add", "discard", "update", "setdefault"]
 
 /-- Does the assignment target `t` write `target` — the bare `Name`, or a subscript `target[i] = v`? -/
 private def targetHitsName (target : String) (t : Json) : Bool :=
@@ -257,7 +257,7 @@ loop var is a copy), so it must write the element back into `container`. A plain
 NOT an in-place mutation. -/
 partial def bodyMutatesElemInPlace (name : String) (json : Json) : Bool :=
   let mutMethods := ["append", "sort", "extend", "insert", "pop", "remove", "reverse", "clear",
-    "add", "discard", "update", "appendleft", "popleft", "setdefault"]
+    "add", "discard", "update", "appendleft", "popleft", "popitem", "setdefault"]
   let here :=
     match jsonNodeType? json with
     | some "Assign" =>

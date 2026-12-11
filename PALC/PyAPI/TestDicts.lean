@@ -123,6 +123,10 @@ private def abcDict : PyDict String Int := PyDict.ofList [("a", 1), ("b", 2), ("
 #guard pyPopOneValue ([10, 20, 30] : List Int) (-1 : Int) == 30
 #guard pyPopOneRest ([10, 20, 30] : List Int) (0 : Int) == [20, 30]
 
+-- `popitem()` removes the last inserted pair.
+#guard pyPopItemValue abcDict == ("c", 3)
+#guard pyKeys (pyPopItemRest abcDict) == ["a", "b"]
+
 -- `sorted(d)` sorts the keys, and `clear()` empties the dict.
 #guard pySort (PyDict.ofList [("b", 1), ("a", 2)] : PyDict String Int) == ["a", "b"]
 #guard pyLen (pyClear abcDict) == 0

@@ -162,6 +162,19 @@ instance [Inhabited ν] : PyPopOneVal (PyDict κ ν) κ ν where
     | some v => v
     | none => PastaLean.pyPanic "KeyError"
 
+/-- `d.popitem()` removes the last key in insertion order; an empty dict raises `KeyError`. -/
+instance : PyPopItemRest (PyDict κ ν) where
+  popItemRest d :=
+    match d.order.back? with
+    | some k => ⟨d.order.pop, d.map.erase k⟩
+    | none => PastaLean.pyPanic "KeyError: 'popitem(): dictionary is empty'"
+
+instance [Inhabited κ] [Inhabited ν] : PyPopItemVal (PyDict κ ν) κ ν where
+  popItemValue d :=
+    match d.order.back?.bind (fun k => (d.map.get? k).map (fun v => (k, v))) with
+    | some pair => pair
+    | none => PastaLean.pyPanic "KeyError: 'popitem(): dictionary is empty'"
+
 /-- `sorted(d)` sorts a dict's keys. -/
 instance [Ord κ] : PySort (PyDict κ ν) κ where
   pySort d := d.order.toList.mergeSort pyOrdLe

@@ -138,6 +138,8 @@ def valueAndMutateMethod? (attr : String) (args : Array Json) :
       else none
   | "popleft" =>
       if argc == 0 then some (``PastaLean.pyPopLeftValue, ``PastaLean.pyPopLeftRest, 0, 0) else none
+  | "popitem" =>
+      if argc == 0 then some (``PastaLean.pyPopItemValue, ``PastaLean.pyPopItemRest, 0, 0) else none
   -- `d.setdefault(key, default)`: value is `d[key]`-or-default (`pyGetD`), rest inserts when absent.
   | "setdefault" =>
       if argc == 2 then some (``PastaLean.pyGetD, ``PastaLean.pyDictSetdefaultRest, 2, 2) else none

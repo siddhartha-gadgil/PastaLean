@@ -314,7 +314,7 @@ private def isValueMutateCall (j : Json) : Bool :=
          -- `popCallSubscriptParts?` and the field-receiver one via `popCallFieldParts?`.
          (jsonNodeType? f == some "Attribute"
            && (match f.getObjValAs? String "attr" with
-               | .ok a => #["pop", "popleft"].contains a
+               | .ok a => #["pop", "popleft", "popitem"].contains a
                | _ => false)
            && (match (f.getObjVal? "value").toOption with
                | some r => #["Name", "Subscript", "Attribute"].contains (jsonNodeType? r |>.getD "")

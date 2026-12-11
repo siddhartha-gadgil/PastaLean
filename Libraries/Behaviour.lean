@@ -112,6 +112,8 @@ def dictKeys   : Behaviour := { returns := fun as => .list (match arg as 0 with 
 def dictValues : Behaviour := { returns := fun as => .list (match arg as 0 with | .dict _ v => v | _ => .unknown) }
 /-- The receiver dict's `(key, value)` pairs as a list (`d.items()`). -/
 def dictItems  : Behaviour := { returns := fun as => .list (match arg as 0 with | .dict k v => .tuple [k, v] | _ => .unknown) }
+/-- The receiver dict's last `(key, value)` pair (`d.popitem()`). -/
+def dictPopItem : Behaviour := { returns := fun as => match arg as 0 with | .dict k v => .tuple [k, v] | _ => .unknown }
 
 /-- The receiver's value type: a dict's value, else the container's element (`d[k]`-style). -/
 private def valueOf (t : PyType) : PyType := match t with | .dict _ v => v | _ => t.elemType
@@ -179,6 +181,7 @@ def methodBehaviour? (method : String) : Option Behaviour :=
   | "keys"              => some dictKeys
   | "values"            => some dictValues
   | "items"             => some dictItems
+  | "popitem"           => some dictPopItem
   | "get"               => some getShape
   | "pop" | "popleft" | "popright" | "setdefault" => some popShape
   | "copy"              => some (argType 0)      -- returns the receiver's own type

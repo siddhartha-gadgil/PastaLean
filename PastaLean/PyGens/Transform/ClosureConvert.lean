@@ -174,7 +174,7 @@ partial def localAnnotations (stmts : Array Json) : Std.HashMap String Json :=
 /-- Python methods that mutate their receiver, so a captured container they are called on is
 mutated rather than merely read. -/
 private def mutatingMethodName (attr : String) : Bool :=
-  #["append", "appendleft", "extend", "insert", "pop", "popleft", "remove", "clear",
+  #["append", "appendleft", "extend", "insert", "pop", "popleft", "popitem", "remove", "clear",
     "sort", "reverse", "add", "discard", "update", "setdefault"].contains attr
 
 /-- Root `Name` id of `x`, `x[i]`, `x.f`, `x[i].g`. -/

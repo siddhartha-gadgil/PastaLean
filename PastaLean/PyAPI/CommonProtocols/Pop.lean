@@ -125,6 +125,17 @@ instance [BEq α] [Hashable α] [Inhabited β] : PyPopOneVal (Std.HashMap α β)
 def pyDictKeyPopValue [PyDictKeyPop δ κ ν] (d : δ) (key : κ) : ν := PyDictKeyPop.keyPopValue d key
 def pyDictKeyPopRest [PyDictKeyPop δ κ ν] (d : δ) (key : κ) : δ := PyDictKeyPop.keyPopRest d key
 
+/-- `d.popitem()`: the most recently inserted `(key, value)` pair (CPython 3.7+ is LIFO), and the dict
+without it. Value and rest are split so the rest needs no `Inhabited` key or value. -/
+class PyPopItemRest (δ : Type) where popItemRest : δ → δ
+/-- The `(key, value)` pair `d.popitem()` returns. -/
+class PyPopItemVal (δ : Type) (κ ν : outParam Type) where popItemValue : δ → κ × ν
+
+/-- The pair `d.popitem()` returns. -/
+def pyPopItemValue {δ κ ν : Type} [PyPopItemVal δ κ ν] (d : δ) : κ × ν := PyPopItemVal.popItemValue d
+/-- The dict after `d.popitem()` removes its last inserted pair. -/
+def pyPopItemRest {δ : Type} [PyPopItemRest δ] (d : δ) : δ := PyPopItemRest.popItemRest d
+
 /-! Dict `d.pop(key, default)` splits like the list pop: `pyDictPopValue` is `d[key]` (or the default
 when absent), `pyDictPopRest` is the map without that key. Both are polymorphic (`PyDictKeyPop`), so
 `Counter`/`defaultdict.pop(k, dflt)` work as well as a plain dict. -/
