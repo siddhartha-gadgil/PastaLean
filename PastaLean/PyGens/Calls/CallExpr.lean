@@ -492,6 +492,17 @@ def quantifiedAllAnyProp? (funcName : String) (callJson : Json) :
       return some (← `(∃ $targetIdent:ident ∈ $iterList, $body))
 
 
+/-- A value `dict.fromkeys` may store under every key: a constant (`None` included), a negated constant,
+or a tuple of those. CPython shares ONE object across the keys, so only an immutable value can be copied. -/
+partial def isSharedConstantJson (json : Json) : Bool :=
+  match jsonNodeType? json with
+  | some "Constant" => true
+  | some "UnaryOp" =>
+      json.getObjValAs? String "op" == .ok "neg"
+        && ((json.getObjVal? "operand").toOption.any fun o => jsonNodeType? o == some "Constant")
+  | some "Tuple" => ((json.getObjValAs? (Array Json) "elts").toOption.getD #[]).all isSharedConstantJson
+  | _ => false
+
 def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
     let .ok funcJson := json.getObjValAs? Json "func" | throwError
       s!"Call node does not have a 'func' field or it is not a JSON value: {json}"
@@ -587,6 +598,25 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
             return ← buildIOPureApplicationFromArgs allJsons allCodes build
           else
             return ← build allCodes
+
+        -- `dict.fromkeys(keys)` / `dict.fromkeys(keys, value)`: each distinct key once, in first-seen
+        -- order, mapped to one value (`None`, rendered `()`, when omitted). CPython stores ONE shared
+        -- object under every key, so only a constant value is accepted; a list or dict would diverge
+        -- as soon as it is changed in place.
+        if attr == "fromkeys" && jsonNodeType? valueJson == some "Name"
+            && valueJson.getObjValAs? String "id" == .ok "dict" then
+          unless keyWordsMap.isEmpty do
+            throwError "dict.fromkeys() keyword arguments are not supported."
+          let fromKeysIdent := mkIdent ``PastaLean.pyDictFromKeys
+          match argsArray.size with
+          | 1 => return ← `($fromKeysIdent $(argsCodes[0]!) ())
+          | 2 =>
+              unless isSharedConstantJson argsArray[1]! do
+                throwError "dict.fromkeys(keys, value) needs a constant value (a number, string, bool, \
+                  None, or a tuple of those): CPython stores one shared value object under every key."
+              let valueCode ← if isNoneConstantJson argsArray[1]! then `(()) else pure argsCodes[1]!
+              return ← `($fromKeysIdent $(argsCodes[0]!) $valueCode)
+          | _ => throwError "dict.fromkeys() expects one or two positional arguments."
 
         if attr == "get" then
           unless keyWordsMap.isEmpty do

@@ -182,6 +182,8 @@ def methodBehaviour? (method : String) : Option Behaviour :=
   | "values"            => some dictValues
   | "items"             => some dictItems
   | "popitem"           => some dictPopItem
+  -- `dict.fromkeys(keys, value)`: the receiver is the name `dict` (arg 0), then the keys and the value.
+  | "fromkeys"          => some { returns := fun as => .dict (arg as 1).elemType ((as[2]?).getD .none) }
   | "get"               => some getShape
   | "pop" | "popleft" | "popright" | "setdefault" => some popShape
   | "copy"              => some (argType 0)      -- returns the receiver's own type

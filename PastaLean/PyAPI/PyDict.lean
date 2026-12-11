@@ -73,6 +73,10 @@ became `PyDict`. -/
 def pyDictOf {γ : Type} [PyIterable γ (κ × ν)] (pairs : γ) : PyDict κ ν :=
   PyDict.ofList (pyIter pairs)
 
+/-- `dict.fromkeys(keys, value)`: each key once, in first-seen order, all mapped to `value`. -/
+def pyDictFromKeys {γ : Type} [PyIterable γ κ] (keys : γ) (value : ν) : PyDict κ ν :=
+  (pyIter keys).foldl (fun d k => d.insert k value) PyDict.empty
+
 /-! ### Protocol instances: order-observing ones read `order`; lookups use only `map`. -/
 
 /-- `d[k]` reads the value; a missing key panics with a `KeyError`, matching Python's strict `d[k]`. -/

@@ -127,6 +127,9 @@ private def abcDict : PyDict String Int := PyDict.ofList [("a", 1), ("b", 2), ("
 #guard pyPopItemValue abcDict == ("c", 3)
 #guard pyKeys (pyPopItemRest abcDict) == ["a", "b"]
 
+-- `dict.fromkeys(keys, value)` keeps each key once, in first-seen order.
+#guard pyItems (pyDictFromKeys ["x", "y", "x"] (0 : Int) : PyDict String Int) == [("x", 0), ("y", 0)]
+
 -- `sorted(d)` sorts the keys, and `clear()` empties the dict.
 #guard pySort (PyDict.ofList [("b", 1), ("a", 2)] : PyDict String Int) == ["a", "b"]
 #guard pyLen (pyClear abcDict) == 0
