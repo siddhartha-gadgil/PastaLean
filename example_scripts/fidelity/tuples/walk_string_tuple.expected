@@ -10,3 +10,6 @@ True True True False False
 True False False False False False
 ['HOME', 'PATH', 'RUST_LOG']
 RUST_LOG|HOME|PATH
+['RUST_LOG', 'HOME', 'PATH']
+['RUST_LOG', 'HOME', 'PATH'] ['x', 'yz', '']
+['alpha', 'beta', 'gamma'] ['alpha', 'beta', ''] ['alpha', 'beta', 'x']

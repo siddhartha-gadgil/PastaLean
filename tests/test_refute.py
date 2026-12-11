@@ -36,6 +36,8 @@ CASES = {
     "version_compare.py": {"compare_versions": ("REFUTED", False)},
     "local_postcondition.py": {"isqrt": ("REFUTED", False)},
     "assert_precondition.py": {"headline": ("REFUTED", False)},
+    # Tuple membership is equality: "MED" is a substring of "MEDIUM" but not a member.
+    "string_tuple_postcondition.py": {"risk_level": ("REFUTED", True)},
 }
 
 # Run with `smt=True` (an SMT model, re-checked in Lean); skipped when no z3/cvc5 is installed.

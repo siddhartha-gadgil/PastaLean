@@ -1,7 +1,9 @@
-# Every way of reading a tuple of strings sees each member whole, including the last one.
-from typing import List
+# Every way of reading a tuple of strings sees each member whole, including the last one,
+# whether the tuple is a constant, an annotated constant, a parameter or a returned value.
+from typing import List, Tuple
 
 NAMES = ("RUST_LOG", "HOME", "PATH")
+PASSED: Tuple[str, ...] = ("RUST_LOG", "HOME", "PATH")
 
 
 def loop_items() -> List[str]:
@@ -59,6 +61,31 @@ def unpacked() -> str:
     return a + "|" + b + "|" + c
 
 
+def loop_annotated() -> List[str]:
+    out: List[str] = []
+    for item in PASSED:
+        out.append(item)
+    return out
+
+
+def loop_param(t: Tuple[str, str, str]) -> List[str]:
+    out: List[str] = []
+    for item in t:
+        out.append(item)
+    return out
+
+
+def three_names(last: str) -> Tuple[str, str, str]:
+    return ("alpha", "beta", last)
+
+
+def loop_result(last: str) -> List[str]:
+    out: List[str] = []
+    for item in three_names(last):
+        out.append(item)
+    return out
+
+
 def main():
     print(loop_items())
     print(as_list())
@@ -72,6 +99,9 @@ def main():
     print(is_member("PATH"), is_member("PA"), is_member("P"), is_member("RUST"), is_member("L"), is_member("ZZZ"))
     print(unique_sorted())
     print(unpacked())
+    print(loop_annotated())
+    print(loop_param(("RUST_LOG", "HOME", "PATH")), loop_param(("x", "yz", "")))
+    print(loop_result("gamma"), loop_result(""), loop_result("x"))
 
 
 if __name__ == "__main__":
