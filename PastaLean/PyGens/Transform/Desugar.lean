@@ -309,14 +309,15 @@ private def isValueMutateCall (j : Json) : Bool :=
     ((j.getObjValAs? Bool "_is_value_mutator").toOption.getD false ||
     (match (j.getObjVal? "func").toOption with
      | some f =>
-         -- METHOD form on a Name or single-subscript receiver: `xs.pop(i)`, `dq.popleft()`,
-         -- `g[f].pop()` — the subscript-receiver assign form lowers via `popCallSubscriptParts?`.
+         -- METHOD form on a Name, single-subscript or field receiver: `xs.pop(i)`, `dq.popleft()`,
+         -- `g[f].pop()`, `self.items.pop(k)`. The subscript-receiver assign form lowers via
+         -- `popCallSubscriptParts?` and the field-receiver one via `popCallFieldParts?`.
          (jsonNodeType? f == some "Attribute"
            && (match f.getObjValAs? String "attr" with
                | .ok a => #["pop", "popleft"].contains a
                | _ => false)
            && (match (f.getObjVal? "value").toOption with
-               | some r => #["Name", "Subscript"].contains (jsonNodeType? r |>.getD "")
+               | some r => #["Name", "Subscript", "Attribute"].contains (jsonNodeType? r |>.getD "")
                | none => false))
          -- LIBRARY form: `heapq.heappop(h)` etc, read from the `Libraries` mutator spec so the set
          -- stays in one place — anything declaring `valueRest?` both yields a value and mutates.

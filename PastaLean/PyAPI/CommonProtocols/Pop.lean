@@ -79,14 +79,30 @@ def pyPopValue {σ α : Type} [PyPopValSeq σ α] (xs : σ) (idx : Int := -1) : 
 def pyPopRest {σ : Type} [PyPopRestSeq σ] (xs : σ) (idx : Int := -1) : σ :=
   PyPopRestSeq.popRestAt xs idx
 
+/-- One-argument `pop`: `xs.pop(i)` removes index `i` of a list, `d.pop(k)` removes key `k` of a dict.
+The receiver's type picks the meaning, so codegen needs no dict test for a parameter, a field or a
+subscript. The value and the rest are split, as for `PyPopValSeq` and `PyPopRestSeq`, so the rest needs
+no `Inhabited`. -/
+class PyPopOneRest (σ : Type) (ι : outParam Type) where popOneRest : σ → ι → σ
+/-- The value `pop(i)` or `pop(k)` returns. -/
+class PyPopOneVal (σ : Type) (ι α : outParam Type) where popOneValue : σ → ι → α
+
+instance : PyPopOneRest (List α) Int where popOneRest xs i := PyPopRestSeq.popRestAt xs i
+instance [Inhabited α] : PyPopOneVal (List α) Int α where popOneValue xs i := PyPopValSeq.popValAt xs i
+
+/-- The value `container.pop(key_or_index)` returns. -/
+def pyPopOneValue {σ ι α : Type} [PyPopOneVal σ ι α] (c : σ) (i : ι) : α := PyPopOneVal.popOneValue c i
+/-- The container after `container.pop(key_or_index)`. -/
+def pyPopOneRest {σ ι : Type} [PyPopOneRest σ ι] (c : σ) (i : ι) : σ := PyPopOneRest.popOneRest c i
+
 /-- Instance for popping from a HashMap. -/
 instance [BEq α] [Hashable α] : PyPop (Std.HashMap α β) α β where
   pyPop m key default := pyDictPop m key default
 
 /-- `d.pop(key[, default])` on a dict-like — value at `key` (with an optional default) and the dict
 without it. Polymorphic over the concrete dict type (a plain `Std.HashMap`, a `PyDefaultDict`, …) so one
-call site handles all of them — `d.pop(key)` shares its name with the 1-arg `list.pop(i)`, and the
-codegen routes here once it knows the receiver is a dict. `δ` is the dict type; `κ`/`ν` (its key/value)
+call site handles all of them. The one-argument `d.pop(key)` goes through `PyPopOneVal`/`PyPopOneRest`
+instead, since it shares its name with `list.pop(i)`. `δ` is the dict type; `κ`/`ν` (its key/value)
 are `outParam`s of it. -/
 class PyDictKeyPop (δ : Type) (κ : outParam Type) (ν : outParam Type) where
   keyPopValue : δ → κ → ν          -- `d.pop(key)`  — value at key (its `default` if absent)
@@ -97,6 +113,14 @@ instance [BEq α] [Hashable α] [Inhabited β] : PyDictKeyPop (Std.HashMap α β
   keyPopValue m key := (m.get? key).getD default
   keyGetOr m key d := (m.get? key).getD d
   keyPopRest m key := m.erase key
+
+/-- `d.pop(k)` on a plain `Std.HashMap`: a missing key raises `KeyError`, as in CPython. -/
+instance [BEq α] [Hashable α] : PyPopOneRest (Std.HashMap α β) α where popOneRest m k := m.erase k
+instance [BEq α] [Hashable α] [Inhabited β] : PyPopOneVal (Std.HashMap α β) α β where
+  popOneValue m k :=
+    match m.get? k with
+    | some v => v
+    | none => pyPanic "KeyError"
 
 def pyDictKeyPopValue [PyDictKeyPop δ κ ν] (d : δ) (key : κ) : ν := PyDictKeyPop.keyPopValue d key
 def pyDictKeyPopRest [PyDictKeyPop δ κ ν] (d : δ) (key : κ) : δ := PyDictKeyPop.keyPopRest d key

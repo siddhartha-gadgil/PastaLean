@@ -153,6 +153,15 @@ instance [Inhabited ν] : PyDictKeyPop (PyDict κ ν) κ ν where
   keyGetOr d key dflt := (d.map.get? key).getD dflt
   keyPopRest d key := d.erase key
 
+instance : PyPopOneRest (PyDict κ ν) κ where popOneRest d k := d.erase k
+
+/-- `d.pop(k)` with `k` absent raises `KeyError`, as `d[k]` does. -/
+instance [Inhabited ν] : PyPopOneVal (PyDict κ ν) κ ν where
+  popOneValue d k :=
+    match d.map.get? k with
+    | some v => v
+    | none => PastaLean.pyPanic "KeyError"
+
 /-- `sorted(d)` sorts a dict's keys. -/
 instance [Ord κ] : PySort (PyDict κ ν) κ where
   pySort d := d.order.toList.mergeSort pyOrdLe

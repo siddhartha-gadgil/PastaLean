@@ -148,6 +148,20 @@ def valueAndMutateMethod? (attr : String) (args : Array Json) :
 def arrayPopFns (valueFn restFn : Lean.Name) : Lean.Name × Lean.Name :=
   (Twin.runPrim valueFn, Twin.runPrim restFn)
 
+/-- The runtime pair for `recv.<attr>(args)` and how many leading args each side takes:
+`(value fn, rest fn, value argc, rest argc)`. An `array_ok` receiver in approx mode keeps the `Array`
+twin pair. Any other one-argument `pop` goes through `PyPopOne*`, which reads the receiver's type to
+tell a list index from a dict key (`xs.pop(i)` and `d.pop(k)` share the name). -/
+def popFnsFor? (attr : String) (args : Array Json) (seqIsArray : Bool) :
+    PygenM (Option (Lean.Name × Lean.Name × Nat × Nat)) := do
+  let some (valueFn, restFn, valueArgc, restArgc) := valueAndMutateMethod? attr args | return none
+  if seqIsArray && (← getNumericMode) == .approx then
+    let (vf, rf) := arrayPopFns valueFn restFn
+    return some (vf, rf, valueArgc, restArgc)
+  if attr == "pop" && args.size == 1 && !seqIsArray then
+    return some (``PastaLean.pyPopOneValue, ``PastaLean.pyPopOneRest, 1, 1)
+  return some (valueFn, restFn, valueArgc, restArgc)
+
 /-- Recognize `container.<m>(args…)` for a value-and-mutate method `m` on an already-declared
 mutable variable. Returns the runtime pair, the receiver, the value-form args, and the rest-form
 args (each a prefix of the call's args). A freshly-seen receiver is not a mutation site, so it
@@ -159,20 +173,12 @@ def popCallParts? (value : Json) :
   unless jsonNodeType? funcJson == some "Attribute" do return none
   let .ok attr := funcJson.getObjValAs? String "attr" | return none
   let args := (value.getObjValAs? (Array Json) "args").toOption.getD #[]
-  let some (valueFn, restFn, valueArgc, restArgc) := valueAndMutateMethod? attr args | return none
+  let some (valueFn, restFn, valueArgc, restArgc) ←
+    popFnsFor? attr args (value.getObjValAs? String "_seq" == .ok "array") | return none
   let .ok receiverJson := funcJson.getObjVal? "value" | return none
   unless jsonNodeType? receiverJson == some "Name" do return none
   let receiverIdent ← getCode receiverJson `ident
   unless (← hasVar receiverIdent.getId) do return none
-  -- `d.pop(key)` (1 arg) on a known dict is the DICT pop, not the 1-arg list pop `valueAndMutateMethod?`
-  -- defaults to (that shares the name).
-  let (valueFn, restFn, valueArgc, restArgc) ←
-    if attr == "pop" && args.size == 1 && (← jsonIsDictExpr receiverJson) then
-      pure (``PastaLean.pyDictKeyPopValue, ``PastaLean.pyDictKeyPopRest, 1, 1)
-    else if (value.getObjValAs? String "_seq" == .ok "array") && (← getNumericMode) == .approx then
-      let (vf, rf) := arrayPopFns valueFn restFn
-      pure (vf, rf, valueArgc, restArgc)
-    else pure (valueFn, restFn, valueArgc, restArgc)
   let argCodes ← args.mapM (getCode · `term)
   return some ((valueFn, restFn), receiverIdent, argCodes.extract 0 valueArgc, argCodes.extract 0 restArgc)
 
@@ -187,7 +193,7 @@ def popCallSubscriptParts? (value : Json) :
   unless jsonNodeType? funcJson == some "Attribute" do return none
   let .ok attr := funcJson.getObjValAs? String "attr" | return none
   let args := (value.getObjValAs? (Array Json) "args").toOption.getD #[]
-  let some (valueFn, restFn, valueArgc, restArgc) := valueAndMutateMethod? attr args | return none
+  let some (valueFn, restFn, valueArgc, restArgc) ← popFnsFor? attr args false | return none
   let .ok receiverJson := funcJson.getObjVal? "value" | return none
   unless jsonNodeType? receiverJson == some "Subscript" do return none
   let .ok baseJson := receiverJson.getObjVal? "value" | return none
@@ -200,6 +206,33 @@ def popCallSubscriptParts? (value : Json) :
   let idxTerm ← getCode sliceJson `term
   let argCodes ← args.mapM (getCode · `term)
   return some ((valueFn, restFn), baseIdent, idxTerm, argCodes.extract 0 valueArgc, argCodes.extract 0 restArgc)
+
+/-- Like `popCallParts?` but for a receiver that is a field of a mutable Name (`self.items.pop()`,
+`obj.d.pop(k)`): returns the runtime pair, the object ident, the field's identifier, the field read, and
+the value/rest args. The update rebuilds the object with the field replaced, as an attribute store
+does. Under `--heap`, or for a field read through an `Optional`, it returns `none`. -/
+def popCallFieldParts? (value : Json) :
+    PygenM (Option ((Lean.Name × Lean.Name) × TSyntax `ident × TSyntax `ident × TSyntax `term
+      × Array (TSyntax `term) × Array (TSyntax `term))) := do
+  unless jsonNodeType? value == some "Call" do return none
+  let .ok funcJson := value.getObjVal? "func" | return none
+  unless jsonNodeType? funcJson == some "Attribute" do return none
+  let .ok attr := funcJson.getObjValAs? String "attr" | return none
+  let args := (value.getObjValAs? (Array Json) "args").toOption.getD #[]
+  let some (valueFn, restFn, valueArgc, restArgc) ← popFnsFor? attr args false | return none
+  let .ok receiverJson := funcJson.getObjVal? "value" | return none
+  unless jsonNodeType? receiverJson == some "Attribute" do return none
+  if receiverJson.getObjValAs? Bool "_unwrap_opt" == .ok true then return none
+  if ← getHeapMode then return none
+  let .ok baseJson := receiverJson.getObjVal? "value" | return none
+  let .ok field := receiverJson.getObjValAs? String "attr" | return none
+  unless jsonNodeType? baseJson == some "Name" do return none
+  let baseIdent ← getCode baseJson `ident
+  unless (← hasVar baseIdent.getId) do return none
+  let fieldTerm ← getCode receiverJson `term
+  let argCodes ← args.mapM (getCode · `term)
+  return some ((valueFn, restFn), baseIdent, mkIdent field.toName, fieldTerm,
+    argCodes.extract 0 valueArgc, argCodes.extract 0 restArgc)
 
 /-- A user value+mutate method (`x = uf.union(a,b)`): the method returns `(value, self)`, so the
 value is `(C.union uf a b).1` and the mutation reassigns `uf := (C.union uf a b).2`. Both read the
@@ -237,6 +270,14 @@ def mutatingCallRhsLowering? (value : Json) :
     let recvTerm ← `($getIdent $baseIdent $idxTerm)
     let valueTerm ← `($(mkIdent valueFn) $recvTerm $valueArgs*)
     let update ← `(doElem| $baseIdent:ident := $setIdent $baseIdent $idxTerm ($(mkIdent restFn) $recvTerm $restArgs*))
+    return some (valueTerm, update)
+  if let some ((valueFn, restFn), baseIdent, fieldIdent, fieldTerm, valueArgs, restArgs) ←
+      popCallFieldParts? value then
+    -- `x = self.items.pop(k)`: read the field's value, and rebuild the object with the field popped.
+    let valueTerm ← `($(mkIdent valueFn) $fieldTerm $valueArgs*)
+    let restApplied ← `($(mkIdent restFn) $fieldTerm $restArgs*)
+    let fields := #[← `(Lean.Parser.Term.structInstField| $fieldIdent:ident := $restApplied)]
+    let update ← `(doElem| $baseIdent:ident := { $baseIdent:term with $fields:structInstField,* })
     return some (valueTerm, update)
   match ← popCallParts? value with
   | none =>

@@ -51,6 +51,16 @@ instance [Inhabited ν] : PastaLean.PyDictKeyPop (PyDefaultDict κ ν) κ ν whe
   keyGetOr d key dflt := (d.map.get? key).getD dflt
   keyPopRest d key := { d with map := d.map.erase key, order := d.order.filter (· != key) }
 
+/-- One-argument `d.pop(k)` on a `defaultdict`/`Counter`: a missing key raises `KeyError` and does not
+call the default factory, as in CPython. -/
+instance : PastaLean.PyPopOneRest (PyDefaultDict κ ν) κ where
+  popOneRest d k := { d with map := d.map.erase k, order := d.order.filter (· != k) }
+instance [Inhabited ν] : PastaLean.PyPopOneVal (PyDefaultDict κ ν) κ ν where
+  popOneValue d k :=
+    match d.map.get? k with
+    | some v => v
+    | none => PastaLean.pyPanic "KeyError"
+
 /-- Count occurrences of each element: `ofIterable ['a','b','a'] = {'a' ↦ 2, 'b' ↦ 1}`. -/
 def PyDefaultDict.ofIterable {α : Type} [PyIterable α κ] (xs : α) : PyDefaultDict κ Int :=
   (pyIter xs).foldl (fun d k => d.insert k (d.map.getD k 0 + 1)) (PyDefaultDict.empty 0)

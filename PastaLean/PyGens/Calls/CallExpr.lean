@@ -294,6 +294,10 @@ partial def assignBackToReceiver (recvJson : Json) (newVal : TSyntax `term) :
         let .ok recv := recvJson.getObjVal? "value" | throwError s!"Attribute receiver missing 'value': {recvJson}"
         let .ok attr := recvJson.getObjValAs? String "attr" | throwError s!"Attribute receiver missing 'attr': {recvJson}"
         attrRecordUpdateDoElem recv attr newVal (recvJson.getObjValAs? Bool "_unwrap_opt" == .ok true)
+  | some "Call" =>
+      throwError "A mutating method on the result of a call (`f().append(v)`, `d.setdefault(k, x).append(v)`) \
+        is not supported under value semantics: the change cannot be stored back into the object the \
+        call returned."
   | _ =>
       throwError "A mutating method needs a variable, subscript, or attribute receiver (`xs.append(v)`, \
         `g[i].append(v)`, `self.h.append(v)`) under value semantics."
@@ -619,6 +623,9 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
         -- lowering, where `x = container.pop(...)` is handled as a statement (value bind +
         -- container update). `pop` in any other expression position stays a clear error.
         if attr == "pop" then
+          if jsonNodeType? valueJson == some "Call" then
+            throwError "pop() on the result of a call is not supported under value semantics: the removal \
+              cannot be stored back into the object the call returned."
           throwError "pop() returns a value *and* mutates its receiver; it is only supported as \
             a direct assignment `x = container.pop(...)`, not as a sub-expression."
 
@@ -1094,12 +1101,12 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
                   throwError "d.pop(key, default) as a statement with a default that has side effects \
                     is not supported."
                 pure (``PastaLean.pyDictPopRest, argCodes.extract 0 1)
-              -- `d.pop(key)` on a dict removes the key (shares the name with 1-arg `list.pop(i)`);
-              -- route it to the polymorphic dict rebuild when the receiver is known to be a dict.
-              else if attr == "pop" && argsArray.size == 1 && (← jsonIsDictExpr valueJson) then
-                pure (``PastaLean.pyDictKeyPopRest, argCodes)
               else if (json.getObjValAs? String "_seq" == .ok "array") && (← getNumericMode) == .approx then
                 pure (Twin.runPrim rebuildFn, argCodes)
+              -- `xs.pop(i)` and `d.pop(k)` share the name; the receiver's type picks which one, so a
+              -- dict held in a parameter, a field or a subscript needs no dict test here.
+              else if attr == "pop" && argsArray.size == 1 && json.getObjValAs? String "_seq" != .ok "array" then
+                pure (``PastaLean.pyPopOneRest, argCodes)
               else pure (rebuildFn, argCodes)
             let fnIdent := mkIdent rebuildFn
             return ← mutatingMethodDoElem valueJson fun recv => `($fnIdent $recv $rebuildArgs*)
