@@ -328,7 +328,108 @@ private def isValueMutateCall (j : Json) : Bool :=
 
 /-! `setdefault` is deliberately NOT hoisted. It yields a *reference* the caller then mutates
 (`d.setdefault(k, []).append(v)`); binding it to a temporary would append to the temporary and
-silently lose the write, which is worse than the current clear error. -/
+silently lose the write. `splitSetdefaultChains` below handles the chain whose default is a fresh
+container by storing it under the key and then changing `d[k]`; any other chain stays a clear error. -/
+
+/-- A name or a constant: reading it twice is the same as reading it once. -/
+private def isSimpleIndex (j : Json) : Bool :=
+  jsonNodeType? j == some "Name" || jsonNodeType? j == some "Constant"
+
+/-- A receiver whose evaluation has no effect, so reading it again (`R[k]` after `R.setdefault(k, …)`)
+gives the same object: a name, an attribute chain on one, or a subscript on one with name or constant
+indexes. -/
+private partial def isPureReceiver (r : Json) : Bool :=
+  match jsonNodeType? r with
+  | some "Name" => true
+  | some "Attribute" => (r.getObjVal? "value").toOption.any isPureReceiver
+  | some "Subscript" =>
+      (r.getObjVal? "value").toOption.any isPureReceiver
+        && (r.getObjVal? "slice").toOption.any isSimpleIndex
+  | _ => false
+
+/-- A default that `setdefault` stores as a NEW object: a container display, a comprehension, or a call
+to a container constructor. Changing it through the returned reference is then the same as changing
+`R[k]` afterwards. A default that names an existing object is not fresh: CPython would share it. -/
+private def isFreshDefault (d : Json) : Bool :=
+  match jsonNodeType? d with
+  | some "Dict" | some "List" | some "Set" | some "DictComp" | some "ListComp" | some "SetComp" => true
+  | some "Call" =>
+      (d.getObjVal? "func").toOption.any fun f =>
+        jsonNodeType? f == some "Name"
+          && (match f.getObjValAs? String "id" with
+              | .ok id => #["list", "dict", "set", "defaultdict", "Counter", "deque"].contains id
+              | _ => false)
+  | _ => false
+
+private def hasNoKeywords (call : Json) : Bool :=
+  match call.getObjVal? "keywords" with
+  | .ok kw => (match kw.getObj? with | .ok m => m.isEmpty | _ => false)
+  | _ => true
+
+/-- `R.setdefault(K, D)` with a pure `R`, a fresh `D` and no keywords: its parts `(R, K, D)`. -/
+private def setdefaultCallParts? (call : Json) : Option (Json × Json × Json) := do
+  guard (jsonNodeType? call == some "Call" && hasNoKeywords call)
+  let func ← (call.getObjVal? "func").toOption
+  guard (jsonNodeType? func == some "Attribute" && func.getObjValAs? String "attr" == .ok "setdefault")
+  let recv ← (func.getObjVal? "value").toOption
+  guard (isPureReceiver recv)
+  let args ← (call.getObjValAs? (Array Json) "args").toOption
+  guard (args.size == 2 && isFreshDefault args[1]!)
+  pure (recv, args[0]!, args[1]!)
+
+/-- The in-place methods a chain may end in: the ones codegen rebuilds the receiver for in statement
+position (`statementMutatorRebuild?` in the Calls layer). -/
+private def setdefaultChainMethods : Array String :=
+  #["append", "appendleft", "extend", "update", "clear", "reverse", "insert", "add", "discard", "remove",
+    "pop", "popleft", "popitem", "setdefault"]
+
+/-- A statement that changes the object a `setdefault` call returned: the call, and a function that puts
+another receiver in its place. `R.setdefault(K, D).M(A…)` as a statement, or `R.setdefault(K, D)[K2] = V`
+(also with an augmented assignment). -/
+private def setdefaultChainSite? (stmt : Json) : Option (Json × (Json → Json)) :=
+  match jsonNodeType? stmt with
+  | some "Expr" => do
+      let outer ← (stmt.getObjVal? "value").toOption
+      guard (jsonNodeType? outer == some "Call" && hasNoKeywords outer)
+      let func ← (outer.getObjVal? "func").toOption
+      guard (jsonNodeType? func == some "Attribute")
+      let m ← (func.getObjValAs? String "attr").toOption
+      guard (setdefaultChainMethods.contains m)
+      let inner ← (func.getObjVal? "value").toOption
+      pure (inner, fun e => stmt.setObjVal! "value" (outer.setObjVal! "func" (func.setObjVal! "value" e)))
+  | some "Assign" | some "AugAssign" => do
+      let target ← (stmt.getObjVal? "target").toOption
+      guard (jsonNodeType? target == some "Subscript")
+      let inner ← (target.getObjVal? "value").toOption
+      pure (inner, fun e => stmt.setObjVal! "target" (target.setObjVal! "value" e))
+  | _ => none
+
+/-- `d.setdefault(k, fresh).append(v)` → `d.setdefault(k, fresh)` then `d[k].append(v)`, and likewise for
+`d.setdefault(k, fresh)[k2] = v`. CPython stores the new default under the key and changes the object
+the call returned; under value semantics that is the same as changing `d[k]` after the store. A key
+that is not a name or a constant is bound once first, so it is evaluated once, before the default and
+before the arguments, as in CPython. A default that names an existing object, or a receiver that is
+not pure, is left alone and codegen refuses it. -/
+def splitSetdefaultChains (stmts : Array Json) : DesugarM (Array Json) := do
+  let mut out : Array Json := #[]
+  for stmt in stmts do
+    match setdefaultChainSite? stmt with
+    | none => out := out.push stmt
+    | some (inner, rebuild) =>
+        match setdefaultCallParts? inner with
+        | none => out := out.push stmt
+        | some (recv, key, dflt) =>
+            let mut key' := key
+            if !isSimpleIndex key then
+              let name ← freshVar "__sd_key_"
+              out := out.push (assignStmt (nameLoad name) key)
+              key' := nameLoad name
+            let store := inner.setObjVal! "args" (Json.arr #[key', dflt])
+            let element := Json.mkObj
+              [("node_type", Json.str "Subscript"), ("value", recv), ("slice", key')]
+            out := out.push (Json.mkObj [("node_type", Json.str "Expr"), ("value", store)])
+            out := out.push (rebuild element)
+  return out
 
 /-- Replace each value-and-mutate call in `expr` with a fresh name, returning the assignments that
 must run first. `x = xs.pop()` is already lowered directly, so only NESTED occurrences are hoisted. -/
@@ -853,6 +954,7 @@ def desugarAst (json : Json) : Except String Json := do
     let json ← rewriteStatementLists unfoldWalrusAnd json
     let json ← rewriteStatementLists hoistWalrus json
     let json ← rewriteStatementLists unfoldMutatingComprehension json
+    let json ← rewriteStatementLists splitSetdefaultChains json
     let json ← rewriteStatementLists hoistShortCircuitMutator json
     let json ← rewriteStatementLists hoistConditionalMutator json
     rewriteStatementLists hoistMutatingCalls json

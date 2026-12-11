@@ -68,6 +68,12 @@ def _method_mutation_receiver(value):
     if func.get("attr") not in _MUTATING_METHODS:
         return None
     recv = func.get("value")
+    # `d.setdefault(k, []).append(v)` changes `d`: look through the setdefault call.
+    if (isinstance(recv, dict) and recv.get("node_type") == "Call"
+            and isinstance(recv.get("func"), dict)
+            and recv["func"].get("node_type") == "Attribute"
+            and recv["func"].get("attr") == "setdefault"):
+        recv = recv["func"].get("value")
     if isinstance(recv, dict) and recv.get("node_type") == "Name":
         return recv.get("id")
     return None
