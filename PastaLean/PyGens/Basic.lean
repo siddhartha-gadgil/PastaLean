@@ -408,13 +408,14 @@ def dictSyntax : (kind : SyntaxNodeKind) → Json →
       s!"Dict node does not have an 'entries' field or it is not a JSON array: {json}"
     let ofListIdent := mkIdent ``PastaLean.PyDict.ofList
     -- `{**d1, 'k': v, **d2}`: each entry contributes a `List (κ × ν)` chunk — a singleton for a
-    -- `key: value` pair, the merged dict's `.toPairs` for a `**spread`. Concatenating in source
-    -- order and feeding `ofList` gives Python's rule for a repeated key: the first occurrence fixes
-    -- the position and the last value wins (`ofList` inserts the pairs one by one).
+    -- `key: value` pair, the spread dict's `items()` for a `**spread` (a `PyDict`, a `Counter` or a
+    -- `defaultdict`). Concatenating in source order and feeding `ofList` gives Python's rule for a
+    -- repeated key: the first occurrence fixes the position and the last value wins (`ofList` inserts
+    -- the pairs one by one).
     if entries.any (·.getObjVal? "spread" |>.toOption.isSome) then
       let chunks ← entries.mapM fun entryJson => do
         match entryJson.getObjVal? "spread" with
-        | .ok spreadJson => `($(mkIdent ``PastaLean.PyDict.toPairs) $(← getCode spreadJson `term))
+        | .ok spreadJson => `($(mkIdent ``PastaLean.pyItems) $(← getCode spreadJson `term))
         | _ =>
           let .ok keyJson := entryJson.getObjValAs? Json "key" | throwError
             s!"Dict entry is missing a 'key' field: {entryJson}"
