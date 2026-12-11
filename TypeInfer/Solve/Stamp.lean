@@ -225,7 +225,7 @@ def stampParams (env : Env) (fn : Json) : Json :=
                            | none => boxIfStuck ())
                       arg.setObjVal! "_bench_ty" (Json.mkObj [("node_type", Json.str "Name"), ("id", Json.str "Callable")])
                   -- A dict with a KNOWN key but a dynamic value (`dict[str, Any]`, inferred from
-                  -- `for k in list(p.keys()): k.islower()`) is a genuine `PyDict K PyAny` — stamp
+                  -- `for k in list(p.keys()): k.islower()`) is a genuine `PyDict K PyAny`. Stamp
                   -- it even though `.any` makes `isKnown` false (which would otherwise drop it).
                   | some (.dict k v) =>
                       if k.isKnown then
@@ -661,7 +661,7 @@ partial def markOptAttrs (sigs : Sigs) (env : Env) (noneTested : Std.HashSet Str
         | _ => json
       -- `root1 == root2` between two user-class (node) values, OR `cnt1 != cnt2` between two dicts
       -- (`Counter`/`defaultdict`/`dict`): mark `_class_cmp` so codegen compares through `BEq` (`==`)
-      -- even in the exact twin — neither nodes nor `PyDict` have a `DecidableEq` for propositional `=`.
+      -- even in the exact twin: neither nodes nor `PyDict` have a `DecidableEq` for propositional `=`.
       else if nodeTypeOf json == some "Compare" then
         let isBEqOnly := fun (side : String) => match (getField json side).map (typeOfExpr sigs env) with
           | some (.cls _) | some (.opt (.cls _)) | some (.dict _ _) => true

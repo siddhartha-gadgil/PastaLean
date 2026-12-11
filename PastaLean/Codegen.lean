@@ -199,7 +199,7 @@ structure State where
   `(← readRef p).x`. Function-scoped (reset by `withFreshVariables`). -/
   heapVarClasses : List (Name × String) := []
   /-- Under `--heap`, the local/parameter names that hold a mutable container by reference (`xs = []`,
-  or `ys = xs`) — i.e. are a `Ref (List …)`/`Ref (PyDict …)`. Lets container reads (`xs[i]`, `len xs`,
+  or `ys = xs`), i.e. are a `Ref (List ...)`/`Ref (PyDict ...)`. Lets container reads (`xs[i]`, `len xs`,
   `for x in xs`) dereference and mutations (`xs.append`) `modifyRef`. Function-scoped. -/
   heapVarContainers : List Name := []
   /-- Under `--heap`, local/parameter names promoted to a shared **variable cell** because a nested
@@ -519,7 +519,7 @@ def registerClass (name : String) (info : ClassInfo) : PygenM Unit := do
   classRegistry.modify (·.insert name info)
 
 /-- Process-global registry (like `classRegistry`) of which class fields hold a mutable container
-(and are therefore a `Ref (List …)`/`Ref (PyDict …)`), keyed `className → [fieldName]`. Populated by
+(and are therefore a `Ref (List ...)`/`Ref (PyDict ...)`), keyed `className → [fieldName]`. Populated by
 the `HeapPrelude` generator (which sees every class's field types); read by codegen to decide when a
 `self.f`/`obj.f` container access must dereference. -/
 initialize heapContainerFieldsRegistry : IO.Ref (Std.HashMap String (List String)) ←

@@ -23,6 +23,12 @@ The model does not cover:
 * deletions: CPython leaves dummy entries that shift later probes and count toward growth;
 * how CPython sizes the table up front when it builds a set from another set or from a dict (the copy
   that starts `a | b` is one), and the in-place steps of `a ^ b`;
+* the copy-and-discard branch of `a - b`, which CPython takes when `len(a) >> 2 > len(b)`: it copies
+  `a`'s table and removes the elements of `b` in place, where the model rebuilds the result from the
+  elements of `a` that survive;
+* `a -= b`, which CPython runs in place on the table of `a` whatever the sizes of the operands;
+* a constant set display of more than two elements, which CPython builds by merging a frozenset constant
+  into a table that is presized only for more than four constants;
 * element types without a deterministic hash. CPython hashes `str` and `bytes` with a per-process random
   seed, so no fixed order exists to model. Those element types keep insertion order.
 -/

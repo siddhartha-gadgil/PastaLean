@@ -362,8 +362,8 @@ def bodyNeedsHeapMonad (bodyElems : Array Json) : Bool :=
 def needsHeapMonad (bodyElems : Array Json) : PygenM Bool :=
   return (← getHeapMode) && bodyNeedsHeapMonad bodyElems
 
-/-- Under `--heap`, if `json` accesses a mutable container held by reference — a `self.f`/`obj.f`
-where `f` is a registered container field — return the code for that `Ref (List …)`/`Ref (PyDict …)`.
+/-- Under `--heap`, if `json` accesses a mutable container held by reference (a `self.f`/`obj.f` where
+`f` is a registered container field), return the code for that `Ref (List ...)`/`Ref (PyDict ...)`.
 The caller then dereferences (`(← readRef …)`) to read it, or `modifyRef`s it to mutate in place.
 `none` for non-container accesses (so they keep their ordinary lowering). -/
 def heapContainerRef? (json : Json) : PygenM (Option (TSyntax `term)) := do

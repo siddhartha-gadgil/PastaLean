@@ -73,7 +73,7 @@ became `PyDict`. -/
 def pyDictOf {γ : Type} [PyIterable γ (κ × ν)] (pairs : γ) : PyDict κ ν :=
   PyDict.ofList (pyIter pairs)
 
-/-! ### Protocol instances — order-observing ones read `order`; lookups use only `map`. -/
+/-! ### Protocol instances: order-observing ones read `order`; lookups use only `map`. -/
 
 /-- `d[k]` reads the value; a missing key panics with a `KeyError`, matching Python's strict `d[k]`. -/
 instance [Inhabited ν] : PyGetItem (PyDict κ ν) κ ν where
@@ -81,6 +81,14 @@ instance [Inhabited ν] : PyGetItem (PyDict κ ν) κ ν where
     match d.map.get? k with
     | some v => v
     | none => PastaLean.pyPanic "KeyError"
+
+/-- Lean's own indexing, shaped like the `Std.HashMap` instance. Codegen emits `getElem!` for a key
+written as a negated attribute, element or non-integer constant (`d[-o.b]`, `d[-xs[0]]`; see
+`PyGens/Core/Subscript.lean`), and it reads the dict as `d[k]` does, with the same `KeyError`. -/
+instance : GetElem? (PyDict κ ν) κ ν (fun d k => k ∈ d.map) where
+  getElem d k h := d.map.get k h
+  getElem? d k := d.map.get? k
+  getElem! d k := pyGetItem d k
 
 instance : PySetItem (PyDict κ ν) κ ν where
   setItem d k v := d.insert k v
@@ -94,6 +102,11 @@ instance : PyDelItem (PyDict κ ν) κ where
 
 instance : PyMapGet (PyDict κ ν) κ ν where
   get? d k := d.map.get? k
+
+/-- `d.update(pairs)` inserts the pairs in order: a new key goes at the end, an existing key keeps its
+position. -/
+instance : PyDictUpdate (PyDict κ ν) κ ν where
+  update d updates := updates.foldl (fun acc (k, v) => acc.insert k v) d
 
 instance : PyContains (PyDict κ ν) κ where
   contains d k := d.map.contains k

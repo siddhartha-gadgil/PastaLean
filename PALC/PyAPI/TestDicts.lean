@@ -127,3 +127,11 @@ private def abcDict : PyDict String Int := PyDict.ofList [("a", 1), ("b", 2), ("
 #guard pyPrintStr (PyDict.ofList [("b", 2), ("a", 1)] : PyDict String Int) == "{'b': 2, 'a': 1}"
 #guard pyPrintStr (PyDict.empty : PyDict String Int) == "{}"
 #guard PyAny.toStr false (toValue (PyDict.ofList [("b", 2), ("a", 1)] : PyDict String Int)) == "{'b': 2, 'a': 1}"
+
+-- Lean's `getElem!`, which codegen emits for a key written as a negated attribute or element, reads the
+-- dict as `d[k]` does.
+private def signDict : PyDict Int String := PyDict.ofList [(-1, "minus"), (1, "plus")]
+
+#guard getElem! signDict (-1 : Int) == "minus"
+#guard getElem? signDict (-1 : Int) == some "minus"
+#guard getElem? signDict (2 : Int) == (none : Option String)

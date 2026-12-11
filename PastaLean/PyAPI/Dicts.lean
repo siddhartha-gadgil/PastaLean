@@ -57,10 +57,20 @@ def pyDictSetdefaultRest {δ κ ν : Type} [PyMapGet δ κ ν] [PySetItem δ κ 
   | some _ => m
   | none => pySetItem m key default
 
+/-- Containers whose `update(pairs)` stores each pair as `d[k] = v`: `Std.HashMap` here and `PyDict`
+beside its definition. `PyDefaultDict` has no instance: it is also the type of a `Counter`, whose
+`update` adds counts instead of storing values, and the type cannot tell the two apart. `.update` on
+it stays a compile error. -/
+class PyDictUpdate (δ : Type) (κ ν : outParam Type) where
+  update : δ → List (κ × ν) → δ
+
+instance [BEq κ] [Hashable κ] : PyDictUpdate (Std.HashMap κ ν) κ ν where
+  update m updates := pyDictUpdate m updates
+
 /-- Public runtime surface for Python `update()`: the pairs are stored in order, so a new key goes at
 the end of an insertion-ordered dict and an existing key keeps its position. -/
-def pyUpdate {δ κ ν : Type} [PySetItem δ κ ν] (m : δ) (updates : List (κ × ν)) : δ :=
-  updates.foldl (fun acc (k, v) => pySetItem acc k v) m
+def pyUpdate {δ κ ν : Type} [PyDictUpdate δ κ ν] (m : δ) (updates : List (κ × ν)) : δ :=
+  PyDictUpdate.update m updates
 
 
 /--

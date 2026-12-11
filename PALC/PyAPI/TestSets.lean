@@ -4,9 +4,10 @@ import PastaLean.PyAPI.CommonProtocols.Pop
 
 open PastaLean
 
-/-! Iterating a set of `Int`s follows the slot order of CPython's hash table. Each order below is what
-CPython's `list(set(xs))` returns for that list; the list of five values grows the table past its first
-resize. Element types without a deterministic hash keep insertion order. -/
+/-! Iterating a set of `Int`s follows the slot order of CPython's hash table. Each `Int` and `Bool`
+iteration order below is what CPython's `list(set(xs))` returns for that list; the list of five values
+grows the table past its first resize. The operator and `pop` orders follow the model's insert sequence
+for the result. Element types without a deterministic hash keep insertion order. -/
 
 #guard pyIter (pySetFromList ([3, 1, 2] : List Int)) == [1, 2, 3]
 #guard pyIter (pySetFromList ([10, 2, 7] : List Int)) == [10, 2, 7]

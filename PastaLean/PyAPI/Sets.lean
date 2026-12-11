@@ -55,7 +55,11 @@ def PySet.insert (s : PySet α) (x : α) : PySet α :=
 
 def PySet.contains (s : PySet α) (x : α) : Bool := s.mem.contains x
 
-/-- Build a set from a list, dropping duplicates (used for `{a, b, c}` literals and `set(xs)`). -/
+/-- Build a set from a list, dropping duplicates (used for `{a, b, c}` literals and `set(xs)`). A display
+is replayed in source order, which is CPython's insertion order for a display with a non-constant element
+or at most two elements. CPython builds an all-constant display of more than two elements by merging a
+frozenset constant into a table that is presized only for more than four constants. The model does not
+replay that merge (see `SetOrder.lean`). -/
 def pySetFromList (xs : List α) : PySet α :=
   xs.foldl (fun acc x => acc.insert x) PySet.empty
 
@@ -87,7 +91,12 @@ def pySetIntersection [PySetObservedOrder α] (a b : PySet α) : PySet α :=
   let (walked, other) := if a.order.size < b.order.size then (a, b) else (b, a)
   pySetFromList ((PySetObservedOrder.observe walked.toList).filter (fun x => other.contains x))
 
-/-- Python set difference `a - b`: elements of `a` not in `b`, in `a`'s iteration order. -/
+/-- Python set difference `a - b`: elements of `a` not in `b`. The surviving elements are replayed in
+`a`'s iteration order into a fresh table, which for `a - b` and `a.difference(b)` is CPython's order
+when `len(a) >> 2 <= len(b)`. When `a` is larger, CPython copies `a`'s table and discards the elements
+of `b` in place, and the order can differ; the model does not replay that branch. The statement
+`a -= b` lowers to this function too, but the replay does not model it: CPython runs it in place on
+the table of `a` whatever the sizes (see `SetOrder.lean`). -/
 def pySetDifference [PySetObservedOrder α] (a b : PySet α) : PySet α :=
   pySetFromList ((PySetObservedOrder.observe a.toList).filter (fun x => !b.contains x))
 
@@ -114,7 +123,7 @@ def pySetSuperset (a b : PySet α) : Bool := pySetSubset b a
 /-- Python `a.isdisjoint(b)`: `a` and `b` share no element. -/
 def pySetIsDisjoint (a b : PySet α) : Bool := a.toList.all (fun x => !b.contains x)
 
-/-! ### Protocol instances — order-observing ones read `PySetObservedOrder.observe`; the rest read only
+/-! ### Protocol instances: order-observing ones read `PySetObservedOrder.observe`; the rest read only
 `toList` or `mem`. -/
 
 instance : PyContains (PySet α) α where contains s x := s.mem.contains x
