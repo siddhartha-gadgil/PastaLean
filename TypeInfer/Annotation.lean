@@ -113,39 +113,16 @@ partial def ofAnnotation (json : Json) (anyDynamic : Bool := false) : PyType :=
             else .unknown
         | _ => .unknown
       else
-        -- A dict VALUE written `Any`/`object` is the dynamic top for every reader, as an `Any` list element is
-        -- (see `containerOf`); a value type this reader does not know stays unknown. The KEY stays as written
-        -- (see the NOTE on `baseTypes`). The flag reaches every `Any` inside the value, so `Dict[str, Tuple[int, Any]]`
-        -- reads as `dict[str, tuple[int, Any]]` here, and a reader that leaves `anyDynamic` off reads a
-        -- `Dict[Any, Any]` as `dict[?, Any]`; the readers that decide `boxesAny` all pass it.
-        let isDict := match name with
-          | some n => canonical n == "dict" || canonical n == "defaultdict"
-          | none => false
         let args := match json.getObjVal? "slice" with
           | .ok slice =>
               if nodeType? slice == some "Tuple" then
-                let elts := ((slice.getObjValAs? (Array Json) "elts").toOption.getD #[]).toList
-                match elts with
-                | [k, v] => [ofAnnotation k anyDynamic, ofAnnotation v (anyDynamic || isDict)]
-                | _ => elts.map (ofAnnotation · anyDynamic)
+                ((slice.getObjValAs? (Array Json) "elts").toOption.getD #[]).toList.map (ofAnnotation · anyDynamic)
               else [ofAnnotation slice anyDynamic]
           | _ => []
         match name with
         | some n => (containerOf (canonical n) args).getD .unknown
         | none => .unknown
   | _ => .unknown
-
-/-- A bare `dict` is `dict[Any, Any]` where nothing can refine it. -/
-private def bareDictToAny (e : PyType) : PyType :=
-  if e == .dict .unknown .unknown then .dict .any .any else e
-
-/-- A list or set PARAMETER's type with its bare `dict` elements read as `dict[Any, Any]` (`xs: List[dict]`): a
-parameter has no value to fill them from, and no usage refines them inside a container. A bare `dict` parameter
-itself, a dict value, an `Optional`, a local and a return keep reading as unknown. -/
-partial def liftBareDicts : PyType → PyType
-  | .list e => .list (bareDictToAny (liftBareDicts e))
-  | .set e => .set (bareDictToAny (liftBareDicts e))
-  | t => t
 
 private def nameAnn (id : String) : Json :=
   Json.mkObj [("node_type", .str "Name"), ("id", .str id)]

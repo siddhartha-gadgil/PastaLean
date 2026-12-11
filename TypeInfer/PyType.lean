@@ -137,15 +137,31 @@ decreasing_by
         have := List.sizeOf_lt_of_mem h
         omega
 
-/-- Does a tuple or list type have a dynamic (`any`) part, which values flowing into it must box? Sets,
-dict values and `Optional` payloads count too; an `Optional[Any]` is just `Any` (see `join`), and a dict
-with an `Any` KEY is not boxed (a `dict[Any, Any]` is read as written). -/
+/-- Does a tuple or list type have a dynamic (`any`) part, which values flowing into it must box?
+Sets, dict values and `Optional` payloads count too, but not a dict KEY or an `Optional[Any]`. -/
 def boxesAny : PyType → Bool
   | .any => true
   | .list e | .set e => boxesAny e
   | .opt e => e != .any && boxesAny e
-  | .dict k v => k != .any && boxesAny v
+  | .dict _ v => boxesAny v
   | .tuple es => es.attach.any fun ⟨e, _⟩ => boxesAny e
+  | _ => false
+termination_by t => sizeOf t
+decreasing_by
+  all_goals simp_wf
+  all_goals
+    first
+    | omega
+    | · rename_i h
+        have := List.sizeOf_lt_of_mem h
+        omega
+
+/-- `boxesAny` through `Any`, lists and tuples only: what a return or a local is lowered against
+unconditionally; a dict, set or `Optional` also needs a binding or codomain of that type. -/
+def boxesAnyThroughListsAndTuples : PyType → Bool
+  | .any => true
+  | .list e => boxesAnyThroughListsAndTuples e
+  | .tuple es => es.attach.any fun ⟨e, _⟩ => boxesAnyThroughListsAndTuples e
   | _ => false
 termination_by t => sizeOf t
 decreasing_by
@@ -181,9 +197,8 @@ def needsAscription : PyType → Bool
   | .any => true
   -- A nullable local always needs its ascription: initialised from `None`, `let mut x := Option.none`
   -- fixes the slot to `Option ?α` — a stuck metavariable a later `x = (l, r)` / `x = curr.next` cannot
-  -- back-pin. Ascribe `Option τ` for any fully-known inner `τ` (node class, pair, scalar, container),
-  -- or a declared container with a dynamic part (`Optional[Dict[str, Any]]`; a bare `Optional[Any]` is `Any`).
-  | .opt e => isKnown e || (e != .any && e.isDeclared && e.boxesAny)
+  -- back-pin. Ascribe `Option τ` for any fully-known inner `τ` (node class, pair, scalar, container).
+  | .opt e => isKnown e
   -- A function type must be ascribed whenever it is fully known: a heap `list` of closures builds up
   -- from an empty `allocM []`, which leaves the element's (function) domain universe stuck unless the
   -- local's type pins it — `list[Callable[[], str]]` → `List (Unit → String)`.

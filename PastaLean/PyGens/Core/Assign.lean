@@ -672,14 +672,14 @@ def assignSyntax : (kind : SyntaxNodeKind) → Json →
             let boxedStore := jsonNodeType? target == some "Subscript" && ((target.getObjVal? "slice").toOption.any fun s =>
               s.getObjValAs? Bool "_box_index" == .ok true || s.getObjValAs? Bool "_box_value" == .ok true)
               && (isNoneConstantJson value || jsonNodeType? value == some "Dict" || jsonNodeType? value == some "List")
+            -- An unascribed `Optional[…]` or `Any`-valued dict keeps the type Lean infers.
             let rhs ← if boxedStore then lowerAgainstType lowerRhs value .any
-              else if TypeInfer.PyType.boxesAny annTy then lowerAgainstType lowerRhs value annTy else lowerRhs value
+              else if annTy.boxesAnyThroughListsAndTuples || (annTy.boxesAny && ascribedAsDeclared target annTy)
+              then lowerAgainstType lowerRhs value annTy else lowerRhs value
             -- `node = node.children[idx]`: TypeInfer marked the `Option[Node]` value `_narrow` (the
             -- cursor var is a bare node, and the value is guarded non-`None`). Unwrap it (`.get!`).
             let rhs ← if value.getObjValAs? Bool "_narrow" == .ok true then `(($rhs).get!) else pure rhs
-            -- A concrete annotation on a read of a boxed value (`tags: List[str] = p["tags"]`): nothing
-            -- converts out of `PyAny`, so read it back by its runtime tag, as the declared type. A type that
-            -- does not emit leaves the boxed read as it was.
+            -- Nothing converts out of `PyAny`, so read the boxed value back by its runtime tag.
             let unboxTy? ← if value.getObjValAs? Bool "_unbox" == .ok true then runAwareTypeSyntax? annTy else pure none
             let rhs ← match unboxTy? with
               | some tyStx => `(($(mkIdent ``PastaLean.pyUnbox) $rhs : $tyStx))
@@ -883,8 +883,12 @@ def returnSyntax : (kind : SyntaxNodeKind) → Json →
               else
                 let s ← getCode value `term
                 if jsonUsesMonadicEffect value then `((← $s:term)) else pure s
-            let retTy := ((← getReturnAnnotation).map (TypeInfer.ofAnnotation · (anyDynamic := true))).getD .unknown
-            let valueStx ← lowerAgainstType lowerValue value retTy
+            -- A declared `dict[K, Any]` is lowered against only when it is the codomain (`returnFitsAnyDict`); `Any`,
+            -- list and tuple returns are lowered against as before.
+            let retAnn? ← getReturnAnnotation
+            let retTy := (retAnn?.map (TypeInfer.ofAnnotation · (anyDynamic := true))).getD .unknown
+            let valueStx ← if retTy.boxesAnyThroughListsAndTuples || retAnn?.any returnFitsAnyDict
+              then lowerAgainstType lowerValue value retTy else lowerValue value
             -- In a boxed-return function, ascribe each value to `PyAny` so `try/catch` branches
             -- coerce individually (Lean would otherwise unify the branch types from the first return).
             let valueStx ← if (← getBoxReturnContext)

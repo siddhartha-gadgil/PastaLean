@@ -76,11 +76,66 @@ partial def nameReassigned (name : String) (json : Json) : Bool :=
       | .obj fs => fs.toList.any (fun (_, v) => nameReassigned name v)
       | _ => false)
 
+/-- Does a type hold a dict whose values are `Any` (`dict[str, Any]`, also inside a container)? A dict keyed by `Any`
+does not count. -/
+partial def holdsAnyDict : PyType → Bool
+  | .dict k v => (k != .any && v == .any) || holdsAnyDict k || holdsAnyDict v
+  | .list e | .set e | .opt e => holdsAnyDict e
+  | .tuple es => es.any holdsAnyDict
+  | _ => false
+
+/-- Does a parameter type hold such a dict below its top (`List[Dict[str, Any]]`, `Optional[Dict[str, Any]]`,
+`Dict[str, Dict[str, Any]]`)? A `Dict[str, Any]` parameter itself is typed through its `_ty` stamp instead. -/
+def nestsAnyDict : PyType → Bool
+  | .dict k v => holdsAnyDict k || holdsAnyDict v
+  | .list e | .set e | .opt e => holdsAnyDict e
+  | .tuple es => es.any holdsAnyDict
+  | _ => false
+
+/-- No `Name` `name` anywhere in `json` (stamped `_…` keys aside). -/
+partial def nameAbsent (name : String) (json : Json) : Bool :=
+  if nameId? json == some name then false
+  else match json with
+    | .arr xs => xs.all (nameAbsent name)
+    | .obj fs => fs.toList.all fun (k, v) => k.startsWith "_" || nameAbsent name v
+    | _ => true
+
+/-- Does every use of parameter `name` in `json` leave its type open: element read, `for`, `len`,
+a membership test or a test against `None`? Any other use keeps the type Lean infers. -/
+partial def usesLeaveTypeOpen (name : String) (json : Json) : Bool :=
+  let isP (j : Json) : Bool := nameId? j == some name
+  match nodeTypeOf json with
+  | some "Name" => !isP json
+  | some "Delete" => nameAbsent name json
+  | kind =>
+      -- The fields of this node that hold the bare parameter in one of the uses above.
+      let leaves : List String := match kind with
+        | some "For" => if (getField json "iter").any isP then ["iter"] else []
+        | some "Subscript" => if (getField json "value").any isP then ["value"] else []
+        | some "Compare" =>
+            let op := (json.getObjValAs? String "op").toOption.getD ""
+            if (op == "in" || op == "notin") && (getField json "right").any isP then ["right"]
+            else if ["is", "isnot", "eq", "ne"].contains op then
+              (if (getField json "left").any isP && (getField json "right").any isNoneConst then ["left"]
+              else if (getField json "right").any isP && (getField json "left").any isNoneConst then ["right"]
+              else [])
+            else []
+        | some "Call" =>
+            let args := (json.getObjValAs? (Array Json) "args").toOption.getD #[]
+            if (getField json "func").bind nameId? == some "len" && args.size == 1 && args.all isP then ["args"]
+            else []
+        | _ => []
+      match json with
+      | .arr xs => xs.all (usesLeaveTypeOpen name)
+      | .obj fs => fs.toList.all fun (k, v) => k.startsWith "_" || leaves.contains k || usesLeaveTypeOpen name v
+      | _ => true
+
 /-- Parameter name → annotated type for a `FunctionDef` (annotated params only). A bare node-class
 param the body tests against `None` is widened to `Optional` (see `nameIsNoneTested`). -/
 def paramSeed (fn : Json) : Env := Id.run do
   let mut env : Env := {}
   let body := Json.arr (fn.getObjValAs? (Array Json) "body" |>.toOption.getD #[])
+  let threaded := (fn.getObjValAs? (Array String) "_threaded_params").toOption.getD #[]
   let .ok args := fn.getObjVal? "args" | return env
   let .ok argsArr := args.getObjValAs? (Array Json) "args" | return env
   for arg in argsArr do
@@ -90,7 +145,8 @@ def paramSeed (fn : Json) : Env := Id.run do
           -- an explicit `x: Any` is a dynamic value (`PyAny`), not "no information"
           let t := match ofAnnotation ann (anyDynamic := true) with
             | .cls c => if nameIsNoneTested name body then .opt (.cls c) else .cls c
-            | other => liftBareDicts other
+            -- A parameter used whole or handed back by threading reads plain, as `functionArgInfos` emits it.
+            | other => if nestsAnyDict other && (threaded.contains name || !usesLeaveTypeOpen name body) then ofAnnotation ann else other
           env := env.insert name t
       | none => pure ()
   return env

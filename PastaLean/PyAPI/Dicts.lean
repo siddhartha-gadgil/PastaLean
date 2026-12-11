@@ -71,10 +71,7 @@ def pyDictGetD [BEq α] [Hashable α] (m : Std.HashMap α β) (key : α) (defaul
   | none => default
 
 /--
-The result type of `d.get(key)`. Python returns the stored value or `None`, and a stored `None` cannot
-be told from a missing key, so an `Option`-valued dict does not nest the wrapper:
-`Option (Option T)` becomes `Option T`. Other value types keep the plain `Option β`, and a
-`PyAny`-valued dict collapses to `PyAny` (instance in `PyAny.lean`). The result is an `outParam`.
+Result of `d.get(key)`: a stored `None` reads as missing, so `Option (Option T)` becomes `Option T`.
 -/
 class PyDictGetResult (β : Type) (ρ : outParam Type) where
   ofGet : Option β → ρ

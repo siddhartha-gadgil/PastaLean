@@ -401,11 +401,7 @@ repeated key keeps the position of its first occurrence and takes the value of i
 def PyAny.dictOfPairs (kvs : List (PyAny × PyAny)) : PyAny :=
   .dict (kvs.foldl (fun acc (k, v) => PyAny.dictSet acc k v) [])
 
-/-! ### Unboxing — read a boxed value back as a concrete type
-
-The coercions only box; nothing converts out of `PyAny`. A value read from a boxed slot into a local
-declared with a concrete type goes through `pyUnbox`, which converts by the runtime tag. A tag that does
-not fit is a `TypeError`: the annotation was wrong for that value. -/
+/-! ### Unboxing: `pyUnbox` reads a boxed value back as a concrete type, by its runtime tag -/
 
 /-- The Python type name of a boxed value, for error messages. -/
 def PyAny.typeName : PyAny → String

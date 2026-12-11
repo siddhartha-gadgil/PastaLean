@@ -565,6 +565,8 @@ partial def stampNodeWith (sigs : Sigs) (params : ParamSigs) (globals : Env) (s 
               let mn := (m.getObjValAs? String "name").toOption.getD ""
               let outer := if isInstanceMethod m then (outerFor m).insert "self" (.cls cls) else outerFor m
               let stamped := stampFunction sigs outer (hintsForKey params m s!"{cls}.{mn}") m
+              -- The same mark under the method's qualified signature key, which the bare-name lookup misses.
+              let stamped := markAnyDictReturn ((sigs.get? s!"{cls}.{mn}").getD .unknown) stamped
               -- Method return types live in `sigs` under the qualified `Class.method` key, which
               -- stampFunction's bare-name lookup misses; fill `_ret_ty` here when unstamped/unboxed.
               if (getField stamped "_ret_ty").isNone && (getField stamped "_box_return").isNone then

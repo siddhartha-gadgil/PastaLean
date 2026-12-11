@@ -479,6 +479,55 @@ partial def inferFunction (sigs : Sigs) (outer hints : Env) (fn : Json)
       if d.isKnown then env := env.insert name d
   return env
 
+/-- The dict a declared `dict[K, Any]` or `Optional[dict[K, Any]]` return promises, for a key `K` of `int`, `bool` or
+`str`, the keys codegen emits that codomain for. -/
+def anyDictReturn? : PyType → Option PyType
+  | .dict k .any => if [PyType.int, .bool, .str].contains k then some (.dict k .any) else none
+  | .opt (.dict k .any) => if [PyType.int, .bool, .str].contains k then some (.dict k .any) else none
+  | _ => none
+
+/-- Does a type hold a dict whose values are `Any`, at any depth and under any key (an `Any` key too)? -/
+partial def holdsAnyValuedDict : PyType → Bool
+  | .dict k v => v == .any || holdsAnyValuedDict k || holdsAnyValuedDict v
+  | .list e | .set e | .opt e => holdsAnyValuedDict e
+  | .tuple es => es.any holdsAnyValuedDict
+  | _ => false
+
+/-- The value types a dict display contributes: each value's type, and a `**` spread's dict value type (`none` for a
+spread that is not a typed dict). -/
+def displayValueTypes (sigs : Sigs) (env : Env) (display : Json) : List (Option PyType) :=
+  ((display.getObjValAs? (Array Json) "entries").toOption.getD #[]).toList.map fun e =>
+    match getField e "spread" with
+    | some s => (match typeOfExpr sigs env s with | .dict _ sv => some sv | _ => none)
+    | none => some (typeOfExpr sigs env ((getField e "value").getD Json.null))
+
+/-- Does one returned value `v` produce the declared dict `d` (or `None`, when `optional`): a display holding a `None` or
+values of different types, or a name, index or call whose type is already `d` (or `Optional[d]` when `optional`)? -/
+def returnFitsDict (sigs : Sigs) (env : Env) (optional : Bool) (d : PyType) (v : Json) : Bool :=
+  if v.isNull || isNoneConst v then optional
+  else match nodeTypeOf v with
+    | some "Dict" =>
+        let tys := displayValueTypes sigs env v
+        let holdsNone := ((v.getObjValAs? (Array Json) "entries").toOption.getD #[]).any fun e =>
+          (getField e "value").any isNoneConst
+        tys.all Option.isSome && (holdsNone || PyType.joinAll (tys.filterMap id) == .any)
+    | some "Name" | some "Subscript" | some "Call" =>
+        let t := typeOfExpr sigs env v
+        t == d || (optional && t == .opt d)
+    | _ => false
+
+/-- Does every `return` of `fn` produce the dict `d` its annotation `ann` declares (see `returnFitsDict`)? A function with
+no `return`, or with a nested definition (whose returns codegen lowers under this annotation too), does not fit. -/
+def anyDictReturnFits (sigs : Sigs) (env : Env) (fn : Json) (ann d : PyType) : Bool :=
+  let optional := match ann with
+    | .opt _ => true
+    | _ => false
+  let stmts := flatStmts ((fn.getObjValAs? (Array Json) "body").toOption.getD #[]).toList
+  let rets := stmts.filter fun s => nodeTypeOf s == some "Return"
+  !(stmts.any fun s => nodeTypeOf s == some "FunctionDef" || nodeTypeOf s == some "ClassDef")
+    && !rets.isEmpty
+    && rets.all fun r => returnFitsDict sigs env optional d ((getField r "value").getD Json.null)
+
 /-- The return type given an ALREADY-inferred body env — the half of `returnTypeOf` after
 `inferFunction`. Split out so a caller that already holds the env (the interprocedural fixpoint, which
 also needs it for call-site refinement) computes the body env ONCE instead of inferring it twice. -/
@@ -487,7 +536,11 @@ partial def returnTypeFromEnv (sigs : Sigs) (env : Env) (fn : Json) : PyType := 
   let ann := match getField fn "returns" with
     | some r => if r.isNull then PyType.unknown else ofAnnotation r (anyDynamic := true)
     | none => PyType.unknown
-  if ann.isDeclared then return ann
+  -- A dict of `Any` values is the signature only where codegen pins it (`anyDictReturnFits`); else the body's type is.
+  if ann.isDeclared then
+    match anyDictReturn? ann with
+    | some d => if anyDictReturnFits sigs env fn ann d then return ann
+    | none => if ann.boxesAnyThroughListsAndTuples || !(holdsAnyValuedDict ann) then return ann
   let body := (fn.getObjValAs? (Array Json) "body").toOption.getD #[]
   let mut ret : PyType := .unknown
   let mut sawValueReturn := false

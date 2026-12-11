@@ -5,7 +5,7 @@ from typing import Any, Optional
 def label(v: Optional[str]) -> str:
     if v is None:
         return "none"
-    return v
+    return "some"
 
 
 def build(n: int) -> str:

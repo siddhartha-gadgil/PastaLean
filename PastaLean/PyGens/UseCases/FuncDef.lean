@@ -26,16 +26,9 @@ open Std.Do  -- the `⦃⌜…⌝⦄ … ⦃⇓ … => …⦄` Hoare-triple nota
   Feature-specific statement lowering lives in the smaller files under `PyGens/`.
 -/
 
-/-- Does this `list[…]`/`set[…]` annotation read, for a parameter, as a container of `dict[Any, Any]`? Decided by
-`TypeInfer.liftBareDicts`, so the type emitted for the parameter is the type TypeInfer assumes for it. -/
-def hasBareDictElem (annotationJson : Json) : Bool :=
-  match TypeInfer.liftBareDicts (TypeInfer.ofAnnotation annotationJson) with
-  | .list (.dict .any .any) | .set (.dict .any .any) => true
-  | _ => false
-
 /-- Map a simple Python annotation JSON node to a Lean type term when we know a direct runtime type.
-`bareDict` (a parameter) reads a bare `dict` element of a list or set as `dict[Any, Any]`. -/
-partial def functionArgTypeSyntax? (annotationJson : Json) (bareDict : Bool := false) :
+`dynamicAny` reads an `Any` dict value as the dynamic `PyAny`, as `TypeInfer.paramSeed` does. -/
+partial def functionArgTypeSyntax? (annotationJson : Json) (dynamicAny : Bool := false) :
     PygenM (Option (TSyntax `term)) := do
   let .ok nodeType := annotationJson.getObjValAs? String "node_type" | throwError
     s!"Function argument annotation is missing a 'node_type' field: {annotationJson}"
@@ -83,16 +76,11 @@ partial def functionArgTypeSyntax? (annotationJson : Json) (bareDict : Bool := f
           -- An explicit `List[Any]`/`Set[Any]` element has no runtime type of its own → `PyAny` (a
           -- boxed `List PyAny`), matching the bare-`list` param. Without this the whole ascription is
           -- dropped and the param stays a stuck metavariable.
-          let elemTy? : Option (TSyntax `term) ← match ← functionArgTypeSyntax? sliceJson bareDict with
+          let elemTy? : Option (TSyntax `term) ← match ← functionArgTypeSyntax? sliceJson dynamicAny with
             | some e => pure (some e)
             | none =>
-                let elemId := (sliceJson.getObjValAs? String "id").toOption
-                if [some "Any", some "object"].contains elemId
-                then pure (some (← `($(mkIdent ``PastaLean.PyAny))))
-                -- A bare `dict` element of a parameter is `dict[Any, Any]`.
-                else if bareDict && hasBareDictElem annotationJson
-                then pure (some (← `(Std.HashMap $(mkIdent ``PastaLean.PyAny) $(mkIdent ``PastaLean.PyAny))))
-                else pure none
+                if [some "Any", some "object"].contains (sliceJson.getObjValAs? String "id").toOption
+                then pure (some (← `($(mkIdent ``PastaLean.PyAny)))) else pure none
           match elemTy? with
           -- The runnable (`approx`) twin backs an `array_ok`-marked `list` with `Array` for O(1)
           -- append/index (Perceus in-place reuse); the provable twin, sets, and un-marked lists stay
@@ -107,17 +95,20 @@ partial def functionArgTypeSyntax? (annotationJson : Json) (bareDict : Bool := f
           | none => return none
       -- `defaultdict`/`Counter` are backed by `PyDefaultDict`, not `Std.HashMap`.
       | "dict" | "defaultdict" =>
-          -- A part this reader cannot emit (an `Any` value) falls back to the `TypeInfer` lowering, as for
-          -- the other containers; a `defaultdict` has its own backing type, so it stays untyped.
+          -- A missed `dynamicAny` dict falls back to `TypeInfer`, unless its key is `Any`.
           let missed : PygenM (Option (TSyntax `term)) :=
-            if container == "dict" then seqAwareTypeSyntax? annotationJson else pure none
+            if container == "dict" && dynamicAny then
+              (match TypeInfer.ofAnnotation annotationJson (anyDynamic := true) with
+                | .dict .any _ => pure none
+                | t => runAwareTypeSyntax? t)
+            else pure none
           match sliceJson.getObjValAs? String "node_type" with
           | .ok "Tuple" =>
               let .ok elts := sliceJson.getObjValAs? (Array Json) "elts" | throwError
                 s!"Dictionary annotation tuple is missing an 'elts' field: {sliceJson}"
               match elts[0]?, elts[1]? with
               | some keyJson, some valJson =>
-                  match ← functionArgTypeSyntax? keyJson, ← functionArgTypeSyntax? valJson with
+                  match ← functionArgTypeSyntax? keyJson dynamicAny, ← functionArgTypeSyntax? valJson dynamicAny with
                   | some keyTy, some valTy =>
                       if container == "defaultdict" then
                         return some (← `(Libraries.collections.PyDefaultDict $keyTy $valTy))
@@ -143,10 +134,15 @@ partial def functionArgTypeSyntax? (annotationJson : Json) (bareDict : Bool := f
           | _, _ => return none
       -- `Optional[T]` and other containers this reader misses fall back to `TypeInfer` — via
       -- `seqAwareTypeSyntax?` so a class inside `Option`/a container is still run-suffixed
-      -- (`Optional[ListNode]` → `Option ListNode'rn` in the run twin), not left bare.
-      | _ => seqAwareTypeSyntax? annotationJson
+      -- (`Optional[ListNode]` → `Option ListNode'rn` in the run twin), not left bare. Under `dynamicAny` the
+      -- fallback is the dynamic reading (`Optional[Dict[str, Any]]` → `Option (Std.HashMap String PyAny)`).
+      | _ =>
+          if dynamicAny then runAwareTypeSyntax? (TypeInfer.ofAnnotation annotationJson (anyDynamic := true))
+          else seqAwareTypeSyntax? annotationJson
   -- `X | None` (`Optional`) and forward-ref strings: `TypeInfer` handles them (run-suffixed).
-  | _ => seqAwareTypeSyntax? annotationJson
+  | _ =>
+      if dynamicAny then runAwareTypeSyntax? (TypeInfer.ofAnnotation annotationJson (anyDynamic := true))
+      else seqAwareTypeSyntax? annotationJson
 
 /-- Read Python function parameters as Lean idents plus any simple type annotations we can preserve.
 `heapRefTypes` (free-function paths under `--heap`): a container/object parameter is typed its HEAP
@@ -178,14 +174,13 @@ def functionArgInfos (json : Json) (heapRefTypes : Bool := false) :
       continue
     -- A container/object parameter (`--heap`, free-function path): passed by reference, so its type is
     -- its HEAP type (`Ref (List Int)` / `Ref C`). `.unknown` (object/Any) stays untyped (Lean infers);
-    -- scalars fall through to the value logic below. A bare `dict` element of a list or set is read as
-    -- `dict[Any, Any]`, as TypeInfer reads a parameter.
+    -- scalars fall through to the value logic below.
     if heapRefTypes && (← getHeapMode) then
       let annJson? : Option Json :=
         match jsonFieldOption arg "annotation" with
         | some a => if a.isNull then jsonFieldOption arg "_ty" else some a
         | none => jsonFieldOption arg "_ty"
-      match annJson?.map (fun a => TypeInfer.liftBareDicts (TypeInfer.ofAnnotation a)) with
+      match annJson?.map TypeInfer.ofAnnotation with
       | some pty =>
           match pty with
           | .list _ | .set _ | .dict _ _ | .cls _ =>
@@ -210,7 +205,12 @@ def functionArgInfos (json : Json) (heapRefTypes : Bool := false) :
             -- An explicit `Any`/`object` that inference did not refine (no `_ty`) is dynamic: `PyAny`.
             if [some "Any", some "object"].contains (annotationJson.getObjValAs? String "id").toOption then
               pure (some (mkIdent ``PastaLean.PyAny))
-            else functionArgTypeSyntax? annotationJson (bareDict := true)
+            else
+              -- Typed only when every use leaves the type open, as `TypeInfer.paramSeed` reads it.
+              let body := Json.arr ((json.getObjValAs? (Array Json) "body").toOption.getD #[])
+              let dynamicAny := TypeInfer.nestsAnyDict (TypeInfer.ofAnnotation annotationJson (anyDynamic := true))
+                && TypeInfer.usesLeaveTypeOpen argName body
+              functionArgTypeSyntax? annotationJson (dynamicAny := dynamicAny)
         -- No annotation and no `_ty`: a bare `ℝ` if real, else untyped.
         | none => if isRealParam then pure (some (← `(Real))) else pure none
     argInfos := argInfos.push (mkIdent argName.toName, ty?)
@@ -352,8 +352,10 @@ def functionReturnTypeSyntax? (json : Json) : PygenM (Option (TSyntax `term)) :=
   match returnAnnotation? json with
   | some returnJson =>
       -- A declared `tuple[Any, int]`: its `Any` parts are boxed `PyAny` (see `lowerAgainstType`).
+      -- A `dict[K, Any]` is the codomain only when `returnFitsAnyDict`, and not under `--heap`.
       let dyn := TypeInfer.ofAnnotation returnJson (anyDynamic := true)
-      if dyn.boxesAny && dyn.isDeclared then return ← runAwareTypeSyntax? dyn
+      if dyn.boxesAnyThroughListsAndTuples && dyn.isDeclared then return ← runAwareTypeSyntax? dyn
+      if returnFitsAnyDict returnJson && !(← getHeapMode) then return ← runAwareTypeSyntax? dyn
       -- In exact mode a `float`-involving return is left UNASCRIBED so Lean infers `ℚ` (a rational
       -- function) or `ℝ` (a transcendental one); a fixed `ℚ` would clash with an `ℝ` body. (The list
       -- return-mixing case that DOES need an ascription is handled in `optionalReturnAscription?`.)
@@ -385,12 +387,9 @@ def optionalReturnAscription? (json : Json) : PygenM (Option (TSyntax `term)) :=
           let body := (json.getObjValAs? (Array Json) "body").toOption.getD #[]
           if (← bodyCallsNoncomputable body) || (← bodyNeedsNoncomputable body) then pure none
           else functionArgTypeSyntax? r
-      -- A `Dict[str, Any]` return pins the codomain, so a display returned directly takes its value type
-      -- from it (`show Std.HashMap String PyAny from …`) rather than from its first pair. Not under
-      -- `--heap`, where a returned dict is a `Ref`.
+      -- Pinning the codomain keeps a returned display from taking its type from its first pair.
       | .dict _ _ =>
-          let dyn := TypeInfer.ofAnnotation r (anyDynamic := true)
-          if dyn.boxesAny && dyn.isDeclared && !(← getHeapMode) then functionReturnTypeSyntax? json else pure none
+          if returnFitsAnyDict r && !(← getHeapMode) then functionReturnTypeSyntax? json else pure none
       | _ => pure none
   | none => pure none
 
@@ -1538,10 +1537,8 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
         `(doElem| let $nameIdent := $valueStx)
     | kind, _ => throwError s!"Unsupported syntax category `{kind}` for FuncDef node"
 
-/-- Is `value` a dict or list display that `lowerAgainstType` boxes under its declared type `ty` (`d: Any = {…}`,
-`-> Dict[str, Any]`)? A function written as one term reaches its assignments and returns through the `Head_*`
-lowerings, which lower these displays the way the statement forms do, so a function builds the same value
-whether or not it has a loop. Any other value keeps the plain lowering. -/
+/-- Is `value` a dict or list display that `lowerAgainstType` boxes under its declared type `ty`
+(`d: Dict[str, Any] = {…}`, `-> Dict[str, Any]`)? Any other value keeps the plain lowering. -/
 def displayNeedsDeclaredType (value : Json) (ty : TypeInfer.PyType) : Bool :=
   ty.boxesAny && [some "Dict", some "List"].contains (jsonNodeType? value)
 
@@ -1577,11 +1574,10 @@ def assignHeadSyntax : (kind : SyntaxNodeKind) → Json →
               $result)
         | none => do
             let nameIdent ← getCode target `ident
-            -- A display with a dynamic part, bound under its declared type, is lowered against that type
-            -- (`Core/Assign.lean`), so `d: Any = {…}` boxes its pairs and a `None` value becomes `PyAny.none`.
+            -- Lowered against the declared type only when the binding below is ascribed with it.
             let annTy := (((jsonFieldOption json "annotation").orElse fun _ => jsonFieldOption json "_decl_ty").map
               (TypeInfer.ofAnnotation · (anyDynamic := true))).getD .unknown
-            let valueStx ← if displayNeedsDeclaredType value annTy
+            let valueStx ← if displayNeedsDeclaredType value annTy && annTy != .any && ascribedAsDeclared target annTy
               then lowerAgainstType (getCode · `term) value annTy
               else getCode value `term
             -- A concrete annotation on a read of a boxed value (`tags: List[str] = p["tags"]`) reads it back by
@@ -1741,11 +1737,13 @@ def returnHeadSyntax : (kind : SyntaxNodeKind) → Json →
         -- `return a or b` returns the deciding *value* (`x or '0'` → the string), not a `Bool`.
         if jsonNodeType? value == some "BoolOp" then
           return ← withoutCheck do boolOpValueTerm value
-        -- A display returned under a declared type with a dynamic part (`-> Dict[str, Any]`) is lowered
-        -- against it, as the statement form of `return` does (`Core/Assign.lean`).
-        let retTy := ((← getReturnAnnotation).map (TypeInfer.ofAnnotation · (anyDynamic := true))).getD .unknown
+        -- Same conditions as the statement form of `return` in `Core/Assign.lean`.
+        let retAnn? ← getReturnAnnotation
+        let retTy := (retAnn?.map (TypeInfer.ofAnnotation · (anyDynamic := true))).getD .unknown
+        let lowerDisplay := displayNeedsDeclaredType value retTy
+          && (retTy.boxesAnyThroughListsAndTuples || retAnn?.any returnFitsAnyDict)
         let valueStx ← withoutCheck do
-          if displayNeedsDeclaredType value retTy then lowerAgainstType (getCode · `term) value retTy
+          if lowerDisplay then lowerAgainstType (getCode · `term) value retTy
           else getCode value `term
         return valueStx
     | _, _ => throwError s!"Unsupported syntax category for Head_Return node"

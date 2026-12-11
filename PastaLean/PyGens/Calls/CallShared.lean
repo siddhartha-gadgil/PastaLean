@@ -77,6 +77,18 @@ def stampedTypeSyntax? (node : Json) : PygenM (Option (TSyntax `term)) := do
       | none => seqAwareTypeSyntax? ann
   | none => return none
 
+/-- Did TypeInfer find that every `return` of the function produces its declared `dict[K, Any]` (`_any_dict_return` on
+the `returns` annotation)? Only then is that type the codomain, and returned displays are lowered against it. -/
+def returnFitsAnyDict (ann : Json) : Bool :=
+  ann.getObjValAs? Bool "_any_dict_return" == .ok true
+
+/-- Is `target` ascribed with its declared type `ty`: does its `_ty` stamp read back as `ty`? A value lowered against `ty`
+then has the binding's own type. Both sides go through the annotation form, which spells `Any` as `PyAny`. -/
+def ascribedAsDeclared (target : Json) (ty : TypeInfer.PyType) : Bool :=
+  match jsonFieldOption target "_ty", TypeInfer.toAnnotation? ty with
+  | some stamped, some declared => TypeInfer.ofAnnotation stamped == TypeInfer.ofAnnotation declared
+  | _, _ => false
+
 /-- Infer a simple runtime type from a value expression when the shape is obvious. -/
 def inferSimpleValueTypeSyntax? (json : Json) : PygenM (Option (TSyntax `term)) :=
   pyTypeSyntax? (TypeInfer.ofValue json)
@@ -116,9 +128,7 @@ partial def lowerAgainstType (lower : Json → PygenM (TSyntax `term)) (value : 
               s!"Dict entry is missing a 'value' field: {entryJson}"
             `(($(← lowerAgainstType lower keyJson .any), $(← lowerAgainstType lower valueJson .any)))
           if entries.any (·.getObjVal? "spread" |>.toOption.isSome) then
-            -- `{**a, "k": v}`: a chunk of pairs per entry, joined in source order. `dictOfPairs` keeps a
-            -- repeated key's first position and its last value, as Python does. A spread of a typed
-            -- `Std.HashMap` brings its pairs in hash order, since that map keeps no insertion order.
+            -- A spread of a typed `Std.HashMap` is in hash order: it keeps no insertion order.
             let chunks ← entries.mapM fun entryJson => do
               match entryJson.getObjVal? "spread" with
               | .ok spreadJson =>
