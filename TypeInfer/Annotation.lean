@@ -68,6 +68,32 @@ private def variadicElem? (slice : Json) : Option Json :=
     | _ => none
   else none
 
+/-- A `tuple[...]` or `Tuple[...]` annotation written with brackets, of any arity (`tuple[T, ...]`
+included). -/
+def isTupleAnnotation (json : Json) : Bool :=
+  if nodeType? json != some "Subscript" then false else
+  match (json.getObjVal? "value").toOption with
+  | some v =>
+      let head := match nodeType? v with
+        | some "Name" => (v.getObjValAs? String "id").toOption
+        | some "Attribute" => (v.getObjValAs? String "attr").toOption
+        | _ => none
+      head.map canonical == some "tuple"
+  | none => false
+
+/-- `tuple[T, ...]`: a tuple of any length, which `ofAnnotation` reads as `list[T]`. -/
+def isVariadicTupleAnnotation (json : Json) : Bool :=
+  isTupleAnnotation json && ((json.getObjVal? "slice").toOption.bind variadicElem?).isSome
+
+/-- Does `json` hold a variadic `tuple[T, ...]` at any depth, as in `list[tuple[T, ...]]`? Such an
+annotation fixes no shape for a local or a return: the value decides, as if unannotated. -/
+partial def mentionsVariadicTuple (json : Json) : Bool :=
+  if isVariadicTupleAnnotation json then true else
+  match json with
+  | .obj fs => fs.toList.any (fun (_, v) => mentionsVariadicTuple v)
+  | .arr xs => xs.any mentionsVariadicTuple
+  | _ => false
+
 /-- Read a Python type annotation. Unrecognised shapes are `unknown`, never an error. `anyDynamic`
 reads an explicit `Any`/`object` as the dynamic `.any` (a declared return or variable whose values
 really are heterogeneous) instead of the gradual "no info" `.unknown`. -/

@@ -113,6 +113,17 @@ Then the node is not one action to await whole: its effectful parts are awaited 
 def jsonNestedMonadicEffect (json : Json) : Bool :=
   basicJsonUsesMonadicEffect (json.setObjVal! "effect_mode" Json.null)
 
+/-- The `p` of `s.startswith((p,))` / `s.endswith((p,))`: the methods test `p` itself, not the
+one-item list that `(p,)` lowers to. `none` for any other method or first argument. -/
+def oneAffixElement? (funcName : Name) (argsArray : Array Json) : Option Json :=
+  if funcName != ``pyStringStartswith && funcName != ``pyStringEndswith then none else
+  match argsArray[0]? with
+  | some arg0 =>
+      match jsonNodeType? arg0, (arg0.getObjValAs? (Array Json) "elts").toOption with
+      | some "Tuple", some #[elt] => some elt
+      | _, _ => none
+  | none => none
+
 /--
 Lower an expression that carries a monadic effect into a term whose effectful sub-actions are
 awaited inline (`← …`). Used inside surrounding `do` notation: the do-elaborator hoists each inline
@@ -223,6 +234,10 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
                   -- argument (e.g. `pyStringSplit`'s `sep`) would fill the default and then the
                   -- explicit argument (`s.split(" ")`) would be applied to the *result*.
                   funcTerm := (mkIdent funcName : TSyntax `term)
+                  -- `s.startswith((p,))` / `s.endswith((p,))`: the one affix, awaited in place when it
+                  -- raises or reads input, not the one-item list the display lowered to above.
+                  if let some elt := oneAffixElement? funcName argsArray then
+                    inlineArgs := inlineArgs.set! 0 (← inlineEffectfulTerm elt)
                   inlineArgs := #[receiverTerm] ++ inlineArgs
               | none =>
                   let attrId := mkIdent attr.toName

@@ -52,7 +52,7 @@ partial def toTypeSyntax? [Monad m] [MonadQuotation m]
         parts := parts.push part
       -- `tuple[]` has no Lean counterpart; a one-element tuple is the one-item list its display lowers
       -- to. Right-nest to match Lean's right-associative `×` and the value `(a, b, c)` = `(a, (b, c))`
-      -- the codegen emits — a left-nested `((a × b) × c)` would not unify with that value.
+      -- the codegen emits. A left-nested `((a × b) × c)` would not unify with that value.
       match parts.toList with
       | [] => return none
       | [only] => return some (← `(List $only))

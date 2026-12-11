@@ -49,8 +49,7 @@ instance [BEq α] : PyContains (α × α) α where
   contains p x := p.1 == x || p.2 == x
 
 /-- A homogeneous n-tuple is the nested product `α × (α × …)`, so `x in (a, b, c)` recurses into the
-tail. The recursion descends only through products, with the 2-tuple above as its base: a `str` tail is
-a member of the tuple and never a haystack for the substring test. -/
+tail. Only products recurse, so a `str` tail is one member and not a haystack for substrings. -/
 instance [BEq α] [PyContains (β × γ) α] : PyContains (α × β × γ) α where
   contains p x := p.1 == x || pyContains p.2 x
 

@@ -504,6 +504,25 @@ def markOrElse (sigs : Sigs) (env : Env) (json : Json) : Json :=
       json.setObjVal! "_or_else" (Json.bool true) else json
   | _ => json
 
+/-- `f(x)` for a `tuple[T, ...]` parameter: stamp `_tuple_to_list` on a product `x` of two or more
+members of one known type fitting `T`, as `pyIter` cannot tell `(1, (2, 3))` from `(1, 2, 3)`. -/
+def markTupleArgs (sigs : Sigs) (env : Env) (json : Json) : Json :=
+  match (getField json "func").bind nameId? with
+  | none => json
+  | some f =>
+      if !sigs.contains s!"!tuple_param:{f}" then json else
+      let fits := fun (t : PyType) (a : Json) => match typeOfExpr sigs env a with
+        | .tuple (m :: n :: rest) => m.isKnown && (n :: rest).all (fun e => e == m) && PyType.consistent m t
+        | _ => false
+      let mark := fun (key : String) (a : Json) => match sigs.get? s!"!tuple_param:{f}#{key}" with
+        | some t => if fits t a then a.setObjVal! "_tuple_to_list" (Json.bool true) else a
+        | none => a
+      let args := (json.getObjValAs? (Array Json) "args").toOption.getD #[]
+      let json := json.setObjVal! "args" (Json.arr (args.mapIdx fun i a => mark (toString i) a))
+      match getField json "keywords" with
+      | some (.obj kfs) => json.setObjVal! "keywords" (Json.mkObj (kfs.toList.map (fun (k, v) => (k, mark k v))))
+      | _ => json
+
 /-- An expression without its position keys, for matching occurrences of the same expression. -/
 partial def exprKey (j : Json) : String :=
   let rec go : Json → Json
@@ -638,7 +657,7 @@ partial def markBoxIndices (sigs : Sigs) (env : Env) (json : Json) : Json :=
   else
     let json := if nodeTypeOf json == some "Subscript" then markBoxIndex sigs env json
       else if nodeTypeOf json == some "BinOp" then markEffectfulOperator sigs env json
-      else if nodeTypeOf json == some "Call" then markReceiverClass sigs env json
+      else if nodeTypeOf json == some "Call" then markTupleArgs sigs env (markReceiverClass sigs env json)
       else if nodeTypeOf json == some "UnaryOp" then markEffectfulUnary sigs env json
       else if nodeTypeOf json == some "BoolOp" then markOrElse sigs env json
       else if nodeTypeOf json == some "Compare" then markEffectfulCompare sigs env json else json
@@ -673,7 +692,7 @@ partial def markOptAttrs (sigs : Sigs) (env : Env) (noneTested : Std.HashSet Str
       -- does not re-wrap it in `some`, which would nest to `Option (Option _)`.
       else if nodeTypeOf json == some "Subscript" then markBoxIndex sigs env json
       else if nodeTypeOf json == some "BinOp" then markEffectfulOperator sigs env json
-      else if nodeTypeOf json == some "Call" then markReceiverClass sigs env json
+      else if nodeTypeOf json == some "Call" then markTupleArgs sigs env (markReceiverClass sigs env json)
       else if nodeTypeOf json == some "UnaryOp" then markEffectfulUnary sigs env json
       else if nodeTypeOf json == some "BoolOp" then markOrElse sigs env json
       -- `if x is not None:` on an `Option`-typed `x` the branch does not rebind: mark `_unwrap_some`
@@ -1381,7 +1400,11 @@ partial def stampFunction (sigs : Sigs) (outer hints : Env) (fn : Json) : Json :
         -- `.any`), else the inferred one. `.any` means the returns genuinely disagree → box; a fully
         -- known type is stamped as `_ret_ty` so codegen can ascribe it (a recursive or effectful def
         -- needs its return type in the signature — this is what annotate_python's `-> T` provided).
-        let annotated := match getField fn "returns" with | some r => !r.isNull | none => false
+        -- A return annotation holding a variadic `tuple[T, ...]` fixes no shape (see `returnTypeFromEnv`):
+        -- the def counts as unannotated here, so `_ret_ty` carries the inferred codomain.
+        let annotated := match getField fn "returns" with
+          | some r => !r.isNull && !mentionsVariadicTuple r
+          | none => false
         -- A NESTED def is absent from the interprocedural `sigs` (`collectSigs` walks only top level), so
         -- `sigs.get? name` is `unknown` for it; recover its return type from THIS body's inferred `env`
         -- (which has its locals) via `returnTypeFromEnv`. This is what lets a nested helper returning a

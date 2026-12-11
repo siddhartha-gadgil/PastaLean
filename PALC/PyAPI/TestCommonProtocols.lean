@@ -151,10 +151,7 @@ private def sortStrings (xs : List String) : List String :=
   let size := pyLen sorted
   pure (s!"size={size}", sorted)
 
-/-! ## Tuples
-
-A tuple of strings is a container of its members: membership, iteration and indexing see each member
-whole, never the characters of the last one. Tuples order lexicographically, as Python's do. -/
+/-! ## Tuples -/
 
 #guard pyContains (("LOW", "MEDIUM") : String × String) "MEDIUM"
 #guard !(pyContains (("LOW", "MEDIUM") : String × String) "MED")
@@ -170,10 +167,18 @@ whole, never the characters of the last one. Tuples order lexicographically, as 
 #guard pyGetItem (("ab", "cd") : String × String) (-1 : Int) == "cd"
 #guard pyIter (pyReversed (("a", "bc") : String × String)) == ["bc", "a"]
 
--- A homogeneous tuple coerces to the list that a `Tuple[T, ...]` parameter lowers to.
-#guard ((("a", "bc") : String × String) : List String) == ["a", "bc"]
-#guard ((("a", "bc", "def") : String × String × String) : List String) == ["a", "bc", "def"]
-#guard (((1, 2) : Int × Int) : List Int) == ([1, 2] : List Int)
+-- No coercion turns a tuple into a list, so comparing one with a list does not elaborate (Python's
+-- `(1, 2) == [1, 2]` is False). A tuple given for a `Tuple[T, ...]` parameter is converted at the call.
+#guard_msgs (drop info) in
+#check_failure (((1 : Int), (2 : Int)) == [(1 : Int), (2 : Int)])
+#guard_msgs (drop info) in
+#check_failure ([(1 : Int), (2 : Int)] == ((1 : Int), (2 : Int)))
+#guard_msgs (drop info) in
+#check_failure (((1 : Int), (2 : Int)) != [(1 : Int), (2 : Int)])
+#guard_msgs (drop info) in
+#check_failure (decide (((1 : Int), (2 : Int)) < [(1 : Int), (2 : Int)]))
+-- The conversion keeps each member of a tuple of pairs whole.
+#guard pyIter ((("ab", "c"), ("de", "f")) : (String × String) × (String × String)) == [("ab", "c"), ("de", "f")]
 
 -- A one-element unpack target `(a,) = xs` binds the single item.
 #guard pyUnpack1 (["only"] : List String) == "only"

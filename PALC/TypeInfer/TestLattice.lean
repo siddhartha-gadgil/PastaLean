@@ -133,6 +133,14 @@ private def ellipsisConst : Json :=
 -- An `Any` member is not an ellipsis: the product keeps its shape.
 #guard ofAnnotation (subscript (name "tuple") (tuple [name "str", name "Any"]))
      == .tuple [.str, .unknown]
+-- Which annotations name a tuple, and which hold a variadic `tuple[T, ...]` at any depth.
+#guard isTupleAnnotation (subscript (name "Tuple") (name "str"))
+#guard isTupleAnnotation (subscript (name "tuple") (tuple [name "str", name "int"]))
+#guard !isTupleAnnotation (subscript (name "list") (name "str"))
+#guard isVariadicTupleAnnotation (subscript (name "tuple") (tuple [name "str", ellipsisConst]))
+#guard !isVariadicTupleAnnotation (subscript (name "tuple") (tuple [name "str", name "str"]))
+#guard mentionsVariadicTuple (subscript (name "list") (subscript (name "Tuple") (tuple [name "int", ellipsisConst])))
+#guard !mentionsVariadicTuple (subscript (name "list") (subscript (name "tuple") (tuple [name "int", name "int"])))
 
 -- `Optional[TreeNode]` reaches us as `TreeNode | None`.
 #guard ofAnnotation (Json.mkObj

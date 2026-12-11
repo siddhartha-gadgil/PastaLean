@@ -143,7 +143,8 @@ def functionSignatureType (fn : Json) : PyType :=
     | some ann => if ann.isNull then PyType.unknown else ofAnnotation ann
     | none => PyType.unknown
   let ret := match getField fn "returns" with
-    | some r => if r.isNull then PyType.unknown else ofAnnotation r
+    -- A variadic `tuple[T, ...]` return fixes no shape (see `returnTypeFromEnv`).
+    | some r => if r.isNull || mentionsVariadicTuple r then PyType.unknown else ofAnnotation r
     | none => PyType.unknown
   PyType.fn argTypes ret
 

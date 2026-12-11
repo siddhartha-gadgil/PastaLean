@@ -166,7 +166,9 @@ def functionArgInfos (json : Json) (heapRefTypes : Bool := false) :
         match jsonFieldOption arg "annotation" with
         | some a => if a.isNull then jsonFieldOption arg "_ty" else some a
         | none => jsonFieldOption arg "_ty"
-      match annJson?.map TypeInfer.ofAnnotation with
+      -- A `tuple[...]` parameter (any arity, `tuple[T, ...]` included) is an immutable value, never a
+      -- heap container, so it keeps its value type below; a tuple display is never heap-allocated.
+      match (annJson?.filter (!TypeInfer.isTupleAnnotation ·)).map TypeInfer.ofAnnotation with
       | some pty =>
           match pty with
           | .list _ | .set _ | .dict _ _ | .cls _ =>
@@ -239,7 +241,8 @@ def functionHeapRefParams (json : Json) : PygenM (Array (Name × Option String))
         match jsonFieldOption arg "annotation" with
         | some a => if a.isNull then jsonFieldOption arg "_ty" else some a
         | none => jsonFieldOption arg "_ty"
-      match annJson?.map TypeInfer.ofAnnotation with
+      -- A `tuple[...]` parameter is a value, not a container reference (see `functionArgInfos`).
+      match (annJson?.filter (!TypeInfer.isTupleAnnotation ·)).map TypeInfer.ofAnnotation with
       | some (.list _) | some (.set _) | some (.dict _ _) => refs := refs.push (argName.toName, none)
       | some (.cls c) => refs := refs.push (argName.toName, some c)
       | _ => pure ()
@@ -315,9 +318,12 @@ def annotationIsScalarFloat (json : Json) : Bool :=
   json.getObjValAs? String "node_type" == .ok "Name"
     && (json.getObjValAs? String "id" == .ok "float" || json.getObjValAs? String "id" == .ok "Float")
 
-/-- A function's return annotation: the explicit `returns`, else the type `TypeInfer` inferred (`_ret_ty`). -/
+/-- A function's return annotation: the explicit `returns`, else the type `TypeInfer` inferred (`_ret_ty`).
+A `returns` holding a variadic `tuple[T, ...]` is skipped, as `TypeInfer` skips it: the codomain is the
+inferred one. -/
 def returnAnnotation? (json : Json) : Option Json :=
-  (jsonFieldOption json "returns").orElse (fun _ => jsonFieldOption json "_ret_ty")
+  ((jsonFieldOption json "returns").filter (!TypeInfer.mentionsVariadicTuple ·)).orElse
+    (fun _ => jsonFieldOption json "_ret_ty")
 
 /-- Read a Python function return annotation when it maps cleanly to a Lean runtime type. -/
 def functionReturnTypeSyntax? (json : Json) : PygenM (Option (TSyntax `term)) := do

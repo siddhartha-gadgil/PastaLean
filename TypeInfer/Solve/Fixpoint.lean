@@ -442,7 +442,10 @@ partial def inferFunction (sigs : Sigs) (outer hints : Env) (fn : Json)
   let declTypes : Env := stmts.foldl (fun m s =>
     if nodeTypeOf s == some "Assign" then
       match (getField s "target").bind nameId?, getField s "_decl_ty" with
-      | some name, some ann => m.insert name (ofAnnotation ann (anyDynamic := true))
+      -- `t: tuple[T, ...] = e` (also inside `list[...]` or `Optional[...]`) fixes no shape: `e` types
+      -- `t`, as it does for `t = e`.
+      | some name, some ann =>
+          if mentionsVariadicTuple ann then m else m.insert name (ofAnnotation ann (anyDynamic := true))
       | _, _ => m
     else m) {}
   let mut env := paramUsageSeed fn siblings
@@ -485,7 +488,9 @@ also needs it for call-site refinement) computes the body env ONCE instead of in
 partial def returnTypeFromEnv (sigs : Sigs) (env : Env) (fn : Json) : PyType := Id.run do
   -- A return annotation that fixes the type wins: the codegen signature uses it too.
   let ann := match getField fn "returns" with
-    | some r => if r.isNull then PyType.unknown else ofAnnotation r (anyDynamic := true)
+    -- A variadic `tuple[T, ...]` in it fixes no shape (the codegen signature skips it too, see
+    -- `returnAnnotation?`): the body decides, as for an unannotated def.
+    | some r => if r.isNull || mentionsVariadicTuple r then PyType.unknown else ofAnnotation r (anyDynamic := true)
     | none => PyType.unknown
   if ann.isDeclared then return ann
   let body := (fn.getObjValAs? (Array Json) "body").toOption.getD #[]

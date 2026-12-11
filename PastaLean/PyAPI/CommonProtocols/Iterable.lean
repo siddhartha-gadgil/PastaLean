@@ -21,10 +21,7 @@ def pyIter {α β : Type} [inst : PyIterable α β] (value : α) : List β :=
 for each class base). -/
 instance (priority := low) {α β : Type} [Coe α β] : CoeTail (List α) (List β) := ⟨List.map (fun a => ↑a)⟩
 
-/-- A homogeneous tuple where a `List` is expected: a `tuple[T, ...]` parameter lowers to `List T`, and
-the tuple display passed to it (`f(("a", "bc"))`) is the product `T × T`. -/
-instance (priority := low) {α β : Type} [PyIterable (α × β) α] : CoeTail (α × β) (List α) :=
-  ⟨fun p => pyIter p⟩
+-- No product-to-`List` coercion: `(1, 2) == [1, 2]` would hold. `markTupleArgs` converts at calls.
 
 /-- `next(iter(xs))`: the first element, `StopIteration` when there is none. -/
 def pyFirst {α β : Type} [PyIterable α β] [Inhabited β] (value : α) : β :=
@@ -37,10 +34,8 @@ def pyFirstOr {α β : Type} [PyIterable α β] (value : α) (default : β) : β
   (pyIter value).headD default
 
 /--
-Unpack exactly one element from a Python-style iterable.
-
-This matches the one-element target `(a,) = value` / `[a] = value` and raises a runtime-style
-error when the iterable length is not exactly one.
+Unpack exactly one element from a Python-style iterable: the target `(a,) = value` / `[a] = value`.
+Raises a runtime-style error when the length is not exactly one.
 -/
 def pyUnpack1 {α β : Type} [inst : PyIterable α β] [Inhabited β] (value : α) : β :=
   match pyIter value with
@@ -92,7 +87,7 @@ the head to the iterated tail. The recursion descends only through products, wit
 its base, so a `str` tail is a member of the tuple and never the characters of its own. This flattens
 any all-`α` tuple to a `List α`, so `for x in (1, 2, 3)`, `pairwise((-1, 0, 1, 0, -1))`, etc. work
 without turning the tuple into a list. A heterogeneous tuple (`(int, str)`) has no `PyIterable`, so it
-is left un-iterable — matching that Python only iterates a tuple element-by-element when the caller
+is left un-iterable, matching that Python only iterates a tuple element-by-element when the caller
 expects one type. -/
 instance [inst : PyIterable (β × γ) α] : PyIterable (α × β × γ) α where
   toPyList p := p.1 :: inst.toPyList p.2

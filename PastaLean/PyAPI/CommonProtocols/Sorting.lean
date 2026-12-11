@@ -39,9 +39,8 @@ instance instPyOrdProd [Ord α] [Ord β] : Ord (α × β) where
 def pyOrdLe [Ord α] (a b : α) : Bool :=
   compare a b != Ordering.gt
 
-/-- Python orders tuples lexicographically, while Mathlib's order on `α × β` is component-wise. These
-higher-priority instances make `<`, `<=`, `>` and `>=` on tuples agree with `instPyOrdProd`, and so with
-`sorted`/`min`/`max`. -/
+/-- Mathlib's order on `α × β` is component-wise. These higher-priority instances make `<`, `<=`,
+`>` and `>=` on tuples lexicographic, as `instPyOrdProd` and Python are. -/
 instance (priority := high) instPyProdLT [Ord α] [Ord β] : LT (α × β) where
   lt p q := compare p q = Ordering.lt
 
