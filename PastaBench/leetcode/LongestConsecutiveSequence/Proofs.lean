@@ -81,8 +81,12 @@ private theorem size_erase_lt {α : Type} [BEq α] [Hashable α] [EquivBEq α] [
 shrinks on every iteration the guard admits. -/
 private theorem memSize_setRemove_lt (s : PastaLean.PySet Int) (x : Int)
     (h : PastaLean.pyContains s x = true) :
-    (PastaLean.pySetRemove s x).mem.size < s.mem.size :=
-  size_erase_lt (m := s.mem) h
+    (PastaLean.pySetRemove s x).mem.size < s.mem.size := by
+  -- `remove` raises on an absent element, so the guard is what makes it an erase.
+  have hc : s.mem.contains x = true := h
+  rw [show PastaLean.pySetRemove s x = PastaLean.pySetDiscard s x by
+        simp [PastaLean.pySetRemove, hc]]
+  exact size_erase_lt (m := s.mem) hc
 
 @[spec]
 theorem longestConsecutive_spec : ⦃⌜True⌝⦄ longestConsecutive nums ⦃⇓ans => ⌜ans ≥ (0 : Int)⌝⦄ :=

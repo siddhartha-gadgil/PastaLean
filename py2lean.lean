@@ -156,6 +156,8 @@ def runRefuteTask (jsonTask : Json) (env : Environment) : IO Json := do
 so a later per-statement `translate` sees types a single statement couldn't reveal. Returns the
 stamped AST for the driver to send back one node at a time. -/
 def runInferTypesTask (jsonTask : Json) : IO Json := do
+  -- The driver sends this once per file, before any `translate`, so it is the file boundary.
+  PastaLean.resetCodegenRegistries
   let .ok ast := jsonTask.getObjVal? "ast"
     | return errorResponse "inferTypes: missing 'ast' field"
   -- Materialise generators (`yield`) to list-builders AND run syntactic desugaring (chained assign,

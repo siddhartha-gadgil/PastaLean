@@ -180,6 +180,10 @@ structure State where
   /-- Mut vars whose slot type is `PyAny`. A `PyAny` slot absorbs any later value by coercion, so a
   cross-type reassignment to it is a plain reassign — NOT a type-changing `'rbN` rebind. -/
   pyAnySlotVars : HashSet Name := HashSet.emptyWithCapacity 16
+  /-- Container variables whose ELEMENTS are `PyAny` (`xs = [1, "a"]`). A write into one lowers its
+  argument in boxed context, so a bare `None` becomes `PyAny.none` instead of `Option.none`, whose
+  element type the write site cannot pin. Distinct from `pyAnySlotVars`, which is the scalar slot. -/
+  pyAnyElemVars : HashSet Name := HashSet.emptyWithCapacity 16
   /-- SSA renames for type-changing rebinds. When `s = list(s)` reassigns an existing `let mut s`
   (a `str`) to a `List`, we can neither re-`let mut s` (Lean forbids shadowing a mut var) nor
   reassign (types differ), so we bind a fresh `let mut s'rbN` and map `s ↦ s'rbN` here; every later
@@ -312,7 +316,8 @@ def withFixedVariables {α : Type} (x : PygenM α) : PygenM α := do
        withPygenStateField (·.optionVars) (fun st optionVars => { st with optionVars := optionVars }) (← get).optionVars <|
        withPygenStateField (·.renames) (fun st renames => { st with renames := renames }) (← get).renames <|
         withPygenStateField (·.mutVars) (fun st mutVars => { st with mutVars := mutVars }) (← get).mutVars <|
-         withPygenStateField (·.pyAnySlotVars) (fun st v => { st with pyAnySlotVars := v }) (← get).pyAnySlotVars x
+         withPygenStateField (·.pyAnySlotVars) (fun st v => { st with pyAnySlotVars := v }) (← get).pyAnySlotVars <|
+          withPygenStateField (·.pyAnyElemVars) (fun st v => { st with pyAnyElemVars := v }) (← get).pyAnyElemVars x
 
 /-- Run `x` with the current loop's break-flag set to `flag?`. A loop body always overrides the
 flag (to its own `else` flag, or `none`) so a `break` binds to the innermost loop only. -/
@@ -393,6 +398,14 @@ def isPyAnySlot (name : Name) : PygenM Bool := do
 def setPyAnySlot (name : Name) (isPyAny : Bool) : PygenM Unit := do
   modify fun st => { st with
     pyAnySlotVars := if isPyAny then st.pyAnySlotVars.insert name else st.pyAnySlotVars.erase name }
+
+/-- Whether `name` holds a container whose elements are `PyAny`. -/
+def isPyAnyElemVar (name : Name) : PygenM Bool := do
+  return (← get).pyAnyElemVars.contains name
+
+def setPyAnyElemVar (name : Name) (boxed : Bool) : PygenM Unit := do
+  modify fun st => { st with
+    pyAnyElemVars := if boxed then st.pyAnyElemVars.insert name else st.pyAnyElemVars.erase name }
 
 /-- Resolve a local name through the SSA rename map (identity if unrenamed). -/
 def applyRename (name : Name) : PygenM Name := do
@@ -560,6 +573,16 @@ initialize idDefRegistry : IO.Ref (Std.HashSet String) ←
 
 def registerIdDef (name : String) : PygenM Unit := do
   idDefRegistry.modify (·.insert name)
+
+/-- Clear every process-global codegen registry. The backend server outlives the file it is
+translating, so without this a class, container field or noncomputable def from an earlier file
+is still visible to the next one — and a name that collides (`Counter`, `Node`) silently takes
+the earlier file's shape. Called once per file, before any statement of it is lowered. -/
+def resetCodegenRegistries : IO Unit := do
+  classRegistry.set (Std.HashMap.emptyWithCapacity 16)
+  heapContainerFieldsRegistry.set (Std.HashMap.emptyWithCapacity 16)
+  noncomputableDefRegistry.set (Std.HashSet.emptyWithCapacity 16)
+  idDefRegistry.set (Std.HashSet.emptyWithCapacity 16)
 
 /-- The class whose body is currently being lowered (`self`'s class), if any. -/
 def getCurrentClass : PygenM (Option String) := do

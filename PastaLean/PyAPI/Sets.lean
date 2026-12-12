@@ -63,8 +63,11 @@ def pySetAdd (s : PySet α) (x : α) : PySet α := s.insert x
 def pySetDiscard (s : PySet α) (x : α) : PySet α :=
   ⟨s.order.filter (fun y => y != x), s.mem.erase x⟩
 
-/-- Python `s.remove(x)`: like `discard` here (we do not raise `KeyError` on absence). -/
-def pySetRemove (s : PySet α) (x : α) : PySet α := pySetDiscard s x
+/-- Python `s.remove(x)`: drop `x`, raising `KeyError` when absent. This is the whole difference
+from `discard`, which is silent. -/
+def pySetRemove (s : PySet α) (x : α) : PySet α :=
+  if s.mem.contains x then pySetDiscard s x
+  else pyPanic "KeyError: set.remove(x): x not in set"
 
 /-- Python `s.clear()`: the empty set. -/
 def pySetClear (_ : PySet α) : PySet α := PySet.empty
