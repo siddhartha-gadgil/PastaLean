@@ -200,7 +200,7 @@ decreasing_by
 /-- Does a tuple or list type have a dynamic (`any`) part, which values flowing into it must box? -/
 def boxesAny : PyType → Bool
   | .any => true
-  | .list e => boxesAny e
+  | .list e | .set e => boxesAny e
   | .tuple es => es.attach.any fun ⟨e, _⟩ => boxesAny e
   | _ => false
 termination_by t => sizeOf t

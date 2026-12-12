@@ -27,6 +27,13 @@ instance : PastaLean.PyBool DSU where pyBool _ := true
 
 instance : PastaLean.PyTyped DSU where pyTypeOf _ := TypeInfer.PyType.cls "DSU"
 
+instance : PastaLean.PyToValue DSU where
+  toValue
+    x := PastaLean.PyAny.obj "DSU" [("parent", PastaLean.toValue x.parent), ("rank", PastaLean.toValue x.rank)]
+
+instance : CoeHead DSU PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
+
 instance : Coe DSU (Option DSU) :=
   ⟨some⟩
 
@@ -76,6 +83,13 @@ instance : PastaLean.PyTruthy DSU'rn where truthy _ := true
 instance : PastaLean.PyBool DSU'rn where pyBool _ := true
 
 instance : PastaLean.PyTyped DSU'rn where pyTypeOf _ := TypeInfer.PyType.cls "DSU"
+
+instance : PastaLean.PyToValue DSU'rn where
+  toValue
+    x := PastaLean.PyAny.obj "DSU" [("parent", PastaLean.toValue x.parent), ("rank", PastaLean.toValue x.rank)]
+
+instance : CoeHead DSU'rn PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
 
 instance : Coe DSU'rn (Option DSU'rn) :=
   ⟨some⟩

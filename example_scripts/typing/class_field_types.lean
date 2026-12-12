@@ -32,6 +32,15 @@ instance : PastaLean.PyBool UnionFind where pyBool _ := true
 
 instance : PastaLean.PyTyped UnionFind where pyTypeOf _ := TypeInfer.PyType.cls "UnionFind"
 
+instance : PastaLean.PyToValue UnionFind where
+  toValue
+    x :=
+    PastaLean.PyAny.obj "UnionFind"
+      [("p", PastaLean.toValue x.p), ("size", PastaLean.toValue x.size), ("count", PastaLean.toValue x.count)]
+
+instance : CoeHead UnionFind PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
+
 instance : Coe UnionFind (Option UnionFind) :=
   ⟨some⟩
 
@@ -77,6 +86,15 @@ instance : PastaLean.PyBool UnionFind'rn where pyBool _ := true
 
 instance : PastaLean.PyTyped UnionFind'rn where pyTypeOf _ := TypeInfer.PyType.cls "UnionFind"
 
+instance : PastaLean.PyToValue UnionFind'rn where
+  toValue
+    x :=
+    PastaLean.PyAny.obj "UnionFind"
+      [("p", PastaLean.toValue x.p), ("size", PastaLean.toValue x.size), ("count", PastaLean.toValue x.count)]
+
+instance : CoeHead UnionFind'rn PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
+
 instance : Coe UnionFind'rn (Option UnionFind'rn) :=
   ⟨some⟩
 
@@ -119,6 +137,12 @@ instance : PastaLean.PyBool Bag where pyBool _ := true
 
 instance : PastaLean.PyTyped Bag where pyTypeOf _ := TypeInfer.PyType.cls "Bag"
 
+instance : PastaLean.PyToValue Bag where
+  toValue x := PastaLean.PyAny.obj "Bag" [("words", PastaLean.toValue x.words), ("n", PastaLean.toValue x.n)]
+
+instance : CoeHead Bag PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
+
 instance : Coe Bag (Option Bag) :=
   ⟨some⟩
 
@@ -139,6 +163,12 @@ instance : PastaLean.PyTruthy Bag'rn where truthy _ := true
 instance : PastaLean.PyBool Bag'rn where pyBool _ := true
 
 instance : PastaLean.PyTyped Bag'rn where pyTypeOf _ := TypeInfer.PyType.cls "Bag"
+
+instance : PastaLean.PyToValue Bag'rn where
+  toValue x := PastaLean.PyAny.obj "Bag" [("words", PastaLean.toValue x.words), ("n", PastaLean.toValue x.n)]
+
+instance : CoeHead Bag'rn PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
 
 instance : Coe Bag'rn (Option Bag'rn) :=
   ⟨some⟩

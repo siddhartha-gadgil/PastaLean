@@ -22,6 +22,9 @@ partial def PyAny.toLitImpl : PyAny → PyLit
   | .float q => ToPyLit.toLit q
   | .list xs => .list (xs.map PyAny.toLitImpl)
   | .dict kvs => .dict (kvs.map fun (k, v) => (PyAny.toLitImpl k, PyAny.toLitImpl v))
+  | .tuple xs => .tuple (xs.map PyAny.toLitImpl)
+  | .set xs => .set (xs.map PyAny.toLitImpl)
+  | .obj c fs => .obj c (fs.map fun (k, v) => (k, PyAny.toLitImpl v))
   | .none => .none
 
 instance : ToPyLit PyAny := ⟨PyAny.toLitImpl⟩

@@ -125,49 +125,22 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
 
 ## Translator
 
-- **`classRegistry` leaks across FILES in a warm backend, so a user function is lowered as a
-  constructor.** `PastaLean/Codegen.lean:519` registers every generated class in a process-global
-  ref that is never cleared, so once any file in a batch defines `class Counter`, a LATER file's
-  plain `def Counter(xs)` lowers its call to `Counter.new` — "Unknown constant
-  `PastaLean.User.Root.Counter.new`". Verified: a program with `def Counter` passes
-  `lake exe palc libraries` on its own and fails the full `lake exe palc` pass, where
-  `example_scripts/general/default_arguments.py` runs first. It affects `pastalean batch` and any
-  `Session` reused over several files, not only the test harness. The fix wants a per-file reset at
-  the backend's natural file boundary (the `inferTypes` task, which receives the whole module);
-  `heapContainerFieldsRegistry`, `noncomputableDefRegistry` and `idDefRegistry` are the same shape
-  and want the same reset. Until then `example_scripts/libraries/library_name_shadowing.py` uses
-  `OrderedDict` in place of the `Counter` the audit's report named.
-
-- **`s.remove(x)` on a set does not raise `KeyError` when `x` is absent** (`pySetRemove`, a
-  documented alias of `discard`). `xs.remove(x)` on a list now raises the Python `ValueError`
-  through `pyPanic`, so the two disagree. Changing `pySetRemove` is held back by
-  `PastaBench/leetcode/LongestConsecutiveSequence/Proofs.lean`, which reasons about its current
-  total definition.
-
 - **A boxed (`PyAny`) receiver with a concrete needle fails for `PyContains` only.** `2 in xs` where
   `xs` is boxed reports "failed to synthesize `PyContains PyAny ℤ`": the needle keeps its ascribed
   type, so no coercion fires, and `PyContains`'s `β` is an `outParam` (deliberately, to pin an
   otherwise-unconstrained argument), which rejects the generic `[PyToValue β]` instance that fixes
   `PyCount`/`PyFind`/`PyIndex`/`PyRemove` — "cannot find synthesization order".
 
-- **`d.update(xs)` with a LIST of pairs no longer compiles.** `PyUpdate` pairs a dict with a dict and
-  a set with a set; `pyDictUpdate` still takes the pair list, so only the dispatch entry is missing.
-
 - **`PastaBench/leetcode/LongestConsecutiveSequence` goldens are stale.** `s.remove(y)` now emits
   `pyRemove`, not `pySetRemove`; `Generated.lean` and `Proofs.lean` need regenerating (the instance
   reduces to `pySetRemove`, so the proofs should carry over under the rename).
 
-- **`PyAny` has no `tuple`, `set` or class-instance arm, so those cannot be boxed.** A container
-  that widens to `List PyAny` boxes an `int`/`bool`/`str`/`float`/`list`/`dict` element through the
-  existing `CoeTail`/`CoeHead`/`PyToValue` instances and compiles; an element of any other kind has
-  no coercion and the program is rejected with a raw Lean "Application type mismatch". Confirmed for
-  `h.append((1, 2))`, `h.append({1, 2})`, `h.append(P(1))` and for a function whose returns mix a
-  tuple with a string (`_box_return`). The fix is new `PyAny` constructors, not a codegen coercion:
-  `PyToValue (α × β)` already exists and flattens a pair to `PyAny.list`, which would make
-  `print` show `[1, 2]` where CPython shows `(1, 2)` — a wrong answer in place of a compile error.
-  A `tuple` arm costs ~48 pattern sites (19 in `PyAPI/PyAny.lean`, the rest in `PyAPI/Types.lean`
-  and `PyVerify/Refute/{ArbPy,Solve,Obligation}.lean`), the hand-written mutual `DecidableEq`, and
-  the `PALC/PyAPI/` guards.
+- **A Python tuple is a Lean product, so three shapes diverge.** `(1,)` has no Lean counterpart
+  and lowers to the bare element, so `print((1,))` prints `1`. `(a, b, c)` IS `(a, (b, c))`, so a
+  boxed `(1, (2, 3))` is indistinguishable from `(1, 2, 3)` and prints as the latter; flat tuples
+  win because they are far more common. `PyToValue`/`CoeHead` cover arities 2, 3 and 4, so a boxed
+  5-tuple nests from the fifth element on. Fixing any of these means a real `PyTuple` runtime type
+  rather than reusing `×`.
 
 - **A MODULE-LEVEL empty container whose element stays un-inferred still goes stuck.** `out = []`
   followed only by `len(out)` / `print(out)` at module scope emits a bare `let out := []` and Lean
@@ -175,13 +148,6 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
   `List PyAny` (`anyFillLocals`, `TypeInfer/Solve/Stamp.lean`), but `stampNodeWith` deliberately
   writes only `_bench_ty` at module scope and inside the `__main__` guard, to keep value-mode output
   byte-identical, so no `_ty` reaches codegen there.
-
-- **A bare `None` written into an already-boxed container is not boxed.** `h.append(None)` with
-  `h : List PyAny` emits `pyAppend h none`, i.e. `Option.none : Option ?α`, and instance search is
-  stuck on `PyToValue ?α`. `None` INSIDE a heterogeneous literal is fine — `lowerAgainstType` lowers
-  it under `withBoxReturnContext`, which emits `PyAny.none` (`PyGens/Basic.lean`, the `.null` case).
-  The write site has no such context: codegen would need to know the receiver's element type, which
-  `PyGen.State` records only for scalar slots (`pyAnySlotVars`), not for container elements.
 
 - **A class method that mutates a NON-`self` parameter loses the mutation.** `class S: def fill(self,
   xs): xs.append(1)` emits `let _ := S.fill s a`, so the caller's `a` stays `[]`.
@@ -281,3 +247,10 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
   CPython; boxed (`PyAny`) dicts already keep insertion order.
 - `x is not None` narrowing on attributes (`if self._tz is not None: self._tz.f()`) — only names are
   narrowed; the code has to bind a local first.
+
+- **`pyPanic` errors are not catchable.** A runtime error raised from pure runtime code (`list.remove`
+  on a missing element → `ValueError`, `set.remove` → `KeyError`, out-of-range indexing) is
+  `pyPanic`: it records the kind in `pyErrorLog` so `pastalean refute` sees it, but it evaluates to
+  `default`, so a surrounding `try`/`except` in the source does not fire and execution continues with
+  a wrong value. Making these catchable means lifting the affected container methods into
+  `PyExcept`, which changes the type of every caller.

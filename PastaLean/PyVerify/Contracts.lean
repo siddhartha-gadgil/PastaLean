@@ -643,7 +643,7 @@ def buildBullet (li : LoopInv) : PygenM (TSyntax `term) := do
       `(True)
   let accIdents := li.accumulators.map (fun s => mkIdent s.toName)
   -- A `break`/`return` loop supplies its invariant via `Invariant.withEarlyReturn`; carry the user
-  -- invariant in `onContinue` (previously dropped to `True`). `onReturn` stays trivial.
+  -- invariant in `onContinue`. `onReturn` stays trivial.
   if li.hasEarlyExit then
     -- `onContinue : Cursor → accState → Assertion`: `cur` is the cursor, the accumulators are
     -- projected out of the state `b` (right-nested `MProd` in declaration order).

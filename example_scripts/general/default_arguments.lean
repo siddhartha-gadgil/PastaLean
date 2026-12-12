@@ -43,6 +43,13 @@ instance : PastaLean.PyBool Counter where pyBool _ := true
 
 instance : PastaLean.PyTyped Counter where pyTypeOf _ := TypeInfer.PyType.cls "Counter"
 
+instance : PastaLean.PyToValue Counter where
+  toValue
+    x := PastaLean.PyAny.obj "Counter" [("value", PastaLean.toValue x.value), ("step", PastaLean.toValue x.step)]
+
+instance : CoeHead Counter PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
+
 instance : Coe Counter (Option Counter) :=
   ⟨some⟩
 
@@ -64,6 +71,13 @@ instance : PastaLean.PyTruthy Counter'rn where truthy _ := true
 instance : PastaLean.PyBool Counter'rn where pyBool _ := true
 
 instance : PastaLean.PyTyped Counter'rn where pyTypeOf _ := TypeInfer.PyType.cls "Counter"
+
+instance : PastaLean.PyToValue Counter'rn where
+  toValue
+    x := PastaLean.PyAny.obj "Counter" [("value", PastaLean.toValue x.value), ("step", PastaLean.toValue x.step)]
+
+instance : CoeHead Counter'rn PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
 
 instance : Coe Counter'rn (Option Counter'rn) :=
   ⟨some⟩

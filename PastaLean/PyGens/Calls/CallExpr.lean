@@ -468,6 +468,21 @@ def quantifiedAllAnyProp? (funcName : String) (callJson : Json) :
       return some (← `(∃ $targetIdent:ident ∈ $iterList, $body))
 
 
+/-- Does `json` (a `Call`) write into a container whose elements are dynamic (`list[any]`,
+`set[any]`)? Arguments then lower in boxed context, so a bare `None` becomes `PyAny.none` rather
+than an `Option.none` whose element type nothing at the write site can pin. -/
+def writesIntoBoxedContainer (json : Json) : PygenM Bool := do
+  let .ok f := json.getObjVal? "func" | return false
+  unless f.getObjValAs? String "node_type" == .ok "Attribute" do return false
+  let .ok recv := f.getObjVal? "value" | return false
+  if (match recv.getObjVal? "_ty" with
+      | .ok ty => (TypeInfer.ofAnnotation ty).boxesAny
+      | _ => false) then return true
+  -- A heterogeneous literal carries no `_ty`; the binding site recorded it instead.
+  match recv.getObjValAs? String "id" with
+  | .ok name => isPyAnyElemVar (← applyRename name.toName)
+  | _ => return false
+
 def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
     let .ok funcJson := json.getObjValAs? Json "func" | throwError
       s!"Call node does not have a 'func' field or it is not a JSON value: {json}"
@@ -488,7 +503,12 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
       if basicJsonUsesMonadicEffect j && !basicJsonUsesIOEffect j && !basicJsonUsesIOEffect json then
         inlineEffectfulTerm j
       else getCode j `term
-    let mut argsCodes ← argsArray.mapM codeOf
+    -- Writing into a container whose elements are dynamic (`list[any]`): lower the arguments in
+    -- boxed context, so a bare `None` becomes `PyAny.none` instead of an `Option.none` whose element
+    -- type the write site cannot pin.
+    let mut argsCodes ←
+      withBoxReturnContext ((← getBoxReturnContext) || (← writesIntoBoxedContainer json)) <|
+        argsArray.mapM codeOf
 
     let .ok keyWordsJson := json.getObjVal? "keywords" | throwError
       s!"Call node does not have a 'keywords' field or it is not json pairs: {json}"
@@ -1072,7 +1092,9 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
             (statementMutatorRebuild? attr).bind fun fn =>
               (Libraries.builtinMutator? attr).map fun m => (fn, m.arities) then
           if keyWordsMap.isEmpty && arities.contains argsArray.size then
-            let argCodes ← argsArray.mapM inlineEffectfulTerm
+            let argCodes ←
+              withBoxReturnContext ((← getBoxReturnContext) || (← writesIntoBoxedContainer json)) <|
+                argsArray.mapM inlineEffectfulTerm
             -- A SortedList receiver: `add`/`remove`/`discard` share names with the set methods but must
             -- maintain sort order (they otherwise default to set semantics — dedup, no ordering). The
             -- runtime name comes from the Libraries layer; codegen only supplies the receiver gate.

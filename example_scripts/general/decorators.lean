@@ -125,6 +125,12 @@ instance : PastaLean.PyBool Vec where pyBool _ := true
 
 instance : PastaLean.PyTyped Vec where pyTypeOf _ := TypeInfer.PyType.cls "Vec"
 
+instance : PastaLean.PyToValue Vec where
+  toValue x := PastaLean.PyAny.obj "Vec" [("x", PastaLean.toValue x.x), ("y", PastaLean.toValue x.y)]
+
+instance : CoeHead Vec PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
+
 instance : Coe Vec (Option Vec) :=
   ⟨some⟩
 
@@ -153,6 +159,12 @@ instance : PastaLean.PyTruthy Vec'rn where truthy _ := true
 instance : PastaLean.PyBool Vec'rn where pyBool _ := true
 
 instance : PastaLean.PyTyped Vec'rn where pyTypeOf _ := TypeInfer.PyType.cls "Vec"
+
+instance : PastaLean.PyToValue Vec'rn where
+  toValue x := PastaLean.PyAny.obj "Vec" [("x", PastaLean.toValue x.x), ("y", PastaLean.toValue x.y)]
+
+instance : CoeHead Vec'rn PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
 
 instance : Coe Vec'rn (Option Vec'rn) :=
   ⟨some⟩

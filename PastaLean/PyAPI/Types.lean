@@ -35,6 +35,10 @@ instance : PyTyped PyAny where
     | .float _ => .float
     | .list _ => .list .unknown
     | .dict _ => .dict .unknown .unknown
+    -- `type()` reports the container, not its arity, so a boxed tuple's elements stay unknown.
+    | .tuple xs => .tuple (xs.map fun _ => .unknown)
+    | .set _ => .set .unknown
+    | .obj c _ => .cls c
     | .none => .none
 
 instance : PyTyped Int    where pyTypeOf _ := .int

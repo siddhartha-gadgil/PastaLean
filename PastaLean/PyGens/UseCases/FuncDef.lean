@@ -1313,13 +1313,9 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
           if isRecP then return ⟨mkNullNode #[finalDef.raw, thmCmd.raw]⟩
           let attrCmd ← `(command| attribute [simp] $nameIdent)
           return ⟨mkNullNode #[finalDef.raw, attrCmd.raw, thmCmd.raw]⟩
-        -- Track W: a `while`-loop contracted function (single straight-line `while` with `Invariant`
-        -- + `Decreases`). Lowered through `pyWhile` + `pyWhile_correct` (the `while` rule), since core
-        -- `while` is the opaque `whileM` mvcgen can't reason about. Exact mode only; the `'rn` twin
-        -- keeps a real `while`.
-        -- (The legacy `pyWhile` combinator track is retired: `mvcgen` now reasons about a native
-        -- `while` loop directly — `Spec.whileM`/`Spec.forIn` over `Lean.Loop` are `@[spec]` — so a
-        -- `while`-contracted function falls through to Track M below and emits a real `while`.)
+        -- A `while`-contracted function has no track of its own: `Spec.whileM`/`Spec.forIn` over
+        -- `Lean.Loop` are `@[spec]`, so mvcgen reasons about a native `while` and Track M below
+        -- handles it, emitting a real `while`.
         -- Track M: a monadic contracted function (a `for` OR `while` loop with `Invariant(...)`). Emit
         -- function `Id`-typed (so `mvcgen` sees the `do`) with `Requires`/`Assume` stripped to the
         -- precondition, plus a `<fn>_spec` Hoare-triple theorem driven by `mvcgen … with taste?`.

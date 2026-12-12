@@ -936,7 +936,7 @@ partial def listUsePorted (v : String) (allowAppend : Bool) (json : Json) : Bool
   | some "Subscript" =>
       let val := (getField json "value").getD Json.null
       let slice := (getField json "slice").getD Json.null
-      -- A slice (`v[:cnt]`) no longer disqualifies: `PySlice (Array β)` exists, so an Array-backed var
+      -- A slice (`v[:cnt]`) does not disqualify: `PySlice (Array β)` exists, so an Array-backed var
       -- can still be sliced (O(n), but keeps the O(1) index/write everywhere else — a sieve).
       if nameId? val == some v then listUsePorted v allowAppend slice
       else listUsePorted v allowAppend val && listUsePorted v allowAppend slice

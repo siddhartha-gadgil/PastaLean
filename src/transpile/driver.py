@@ -43,7 +43,7 @@ LIBRARY_IMPORT_ALIASES = {
 }
 
 # Type-only / compile-time modules: they contribute nothing at runtime (their names live in
-# annotations, which `annotate_python.py` normalises to builtin generics). They are neither
+# annotations, which the type-alias erasure pass above normalises to builtin generics). They are neither
 # library-mapped nor real cross-file Lean modules, so they must be dropped entirely.
 TYPE_ONLY_IMPORTS = {"typing", "typing_extensions", "__future__"}
 

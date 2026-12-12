@@ -15,7 +15,7 @@ open Lean.Parser.Command
   Translates Python `class` definitions to a Lean `structure` plus namespaced method `def`s.
 
   * Fields (`self.x = …`, class-level `x = …`) become structure fields, types from
-    `annotate_python`/parameter annotations (defaulting to `Int`).
+    `TypeInfer`'s stamps / parameter annotations (defaulting to `Int`).
   * `__init__` becomes the smart constructor `C.new`, built by the same `self`-threading machinery
     as a mutator (start from `default`, apply each `self.x = …`, return `self`), so partial and
     locally-computed `__init__`s both work.
@@ -671,6 +671,18 @@ def classMethodDefHeap (className : String) (info : ClassInfo) (m : Json) :
   return #[← `(command| def $defIdent $binders* := ((do
       $[$bodyStx:doElem]*) : $effCod))]
 
+/-- Can a value of this field type be boxed into `PyAny`? Scalars, `None`, an already-dynamic
+value and containers of those have a `PyToValue` instance. A class-typed field does not: the
+instance would have to recurse through a class whose own instance may not exist yet (and for a
+self-referential node, cannot). Such a class simply has no boxing, so storing one in a dynamic
+container stays a compile error rather than a silently wrong value. -/
+partial def classFieldBoxable : TypeInfer.PyType → Bool
+  | .int | .bool | .str | .float | .none | .any => true
+  | .list e | .set e | .opt e => classFieldBoxable e
+  | .tuple es => es.all classFieldBoxable
+  | .dict k v => classFieldBoxable k && classFieldBoxable v
+  | .cls _ | .fn _ _ | .unknown => false
+
 /-- Build the `structure C …` command for a class node (fields + `deriving` + docstring + `extends`).
 Under `--heap` this is emitted by the `HeapPrelude` generator, so that all structs precede the
 generated `Val` universe; otherwise `classDefSyntax` emits it inline. -/
@@ -778,6 +790,23 @@ def classDefSyntax : (kind : SyntaxNodeKind) → Json → PygenM (TSyntax kind)
         members := members.push
           (← `(command| instance : PastaLean.PyTyped $nameId where
                  pyTypeOf _ := TypeInfer.PyType.cls $(Syntax.mkStrLit rawName)))
+        -- Boxing into a dynamic container (`xs = [1, \"a\"]; xs.append(P(1))`), when every field can
+        -- itself be boxed. `pyType` already reports `.cls`, so the boxed value keeps its class.
+        let noneParams :=
+          (methods.find? (·.getObjValAs? String "name" == .ok "__init__")).elim [] noneDefaultParamNames
+        -- A `_real` field is `ℝ`, which is noncomputable and has no `PyToValue`; such a class has
+        -- no boxing at all rather than an instance that fails to elaborate in the emitted file.
+        if !hasRealField
+            && fields.all (fun f => classFieldBoxable (classFieldPyType rawName noneParams f)) then
+          let fieldPairs ← fields.mapM fun f => do
+            let .ok fname := f.getObjValAs? String "name" | throwError
+              s!"Class field is missing a 'name': {f}"
+            `(($(Syntax.mkStrLit fname), PastaLean.toValue x.$(mkIdent fname.toName)))
+          members := members.push
+            (← `(command| instance : PastaLean.PyToValue $nameId where
+                   toValue x := PastaLean.PyAny.obj $(Syntax.mkStrLit rawName) [$fieldPairs,*]))
+          members := members.push
+            (← `(command| instance : CoeHead $nameId PastaLean.PyAny := ⟨PastaLean.toValue⟩))
         -- Lift a bare node into `Option C` so a nullable cursor (`curr = head`, later `curr = curr.next`)
         -- ascribed `Option C` takes its bare initial value, and `curr = ListNode(...)` reassignments fit.
         members := members.push

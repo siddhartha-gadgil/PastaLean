@@ -1348,8 +1348,8 @@ class ASTToJsonLeanVisitorBase:
         assignments (`x: T`) distinct so the backend can decide how to handle them.
         """
         # An *initialized* annotated assignment `target: T = v` collapses to a plain `Assign`
-        # regardless of target shape — including attribute targets like `self.x: int = v`, which
-        # `annotate_python` introduces inside class methods (these are non-`simple`). Field types
+        # regardless of target shape — including attribute targets like `self.x: int = v`
+        # inside class methods (these are non-`simple`). Field types
         # are recovered separately from the raw AST in `visit_ClassDef`.
         if node.value is not None:
             out = {

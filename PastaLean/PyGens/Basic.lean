@@ -314,14 +314,15 @@ private def optionWrapped (elts : Array Json) : Bool :=
 
 /-- A literal list whose literal elements disagree in type (`[1, "a", None]`), so it is a
 `List PyAny`: Python lists are heterogeneous. `int`/`float` mix within the numeric tower. -/
-private def heterogeneousLiteral (elts : Array Json) : Bool :=
+def heterogeneousLiteral (elts : Array Json) : Bool :=
   let kind? : Json → Option String := fun j =>
     if isNoneConst j then some "none"
     else match constKind j with
       | some "float" => some "int"
       | some k => some k
       | none => match j.getObjValAs? String "node_type" with
-        | .ok "List" => some "list" | .ok "Dict" => some "dict" | _ => none
+        | .ok "List" => some "list" | .ok "Dict" => some "dict"
+        | .ok "Tuple" => some "tuple" | .ok "Set" => some "set" | _ => none
   let kinds := elts.filterMap kind?
   kinds.size == elts.size && !optionWrapped elts
     && (match kinds.toList with | [] => false | k :: rest => rest.any (· != k))
@@ -595,8 +596,8 @@ def compareApplyTerm (op : String) (leftJson : Json) (leftCode rightCode : TSynt
     | _ => pure ()   -- `in`/`is`/`notin` fall through to the normal membership handling
   -- `x is None` / `x == None` (and their negations) dispatch through `pyIsNone`, which is total over
   -- every type: an `Option` answers by its tag, the `None` value (`Unit`) is `true`, and any other
-  -- type (`Int`, `String`, …) is `false` — so `y is not None` on a known `int` no longer type-errors
-  -- against `Option.isSome`. When BOTH sides are the literal `None`, the result is a compile-time
+  -- type (`Int`, `String`, …) is `false` — so `y is not None` type-checks on a known `int`, where
+  -- `Option.isSome` would not. When both sides are the literal `None`, the result is a compile-time
   -- constant (`None is None` → `true`). `is`/`eq` test equality-to-`None`; `isnot`/`ne` negate it.
   let noneTest := op == "is" || op == "isnot" || op == "eq" || op == "ne"
   let leftIsNone := isNoneConstantJson leftJson

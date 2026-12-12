@@ -24,6 +24,12 @@ instance : PastaLean.PyBool Cart where pyBool _ := true
 
 instance : PastaLean.PyTyped Cart where pyTypeOf _ := TypeInfer.PyType.cls "Cart"
 
+instance : PastaLean.PyToValue Cart where
+  toValue x := PastaLean.PyAny.obj "Cart" [("items", PastaLean.toValue x.items)]
+
+instance : CoeHead Cart PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
+
 instance : Coe Cart (Option Cart) :=
   ⟨some⟩
 
@@ -39,6 +45,12 @@ instance : PastaLean.PyTruthy Cart'rn where truthy _ := true
 instance : PastaLean.PyBool Cart'rn where pyBool _ := true
 
 instance : PastaLean.PyTyped Cart'rn where pyTypeOf _ := TypeInfer.PyType.cls "Cart"
+
+instance : PastaLean.PyToValue Cart'rn where
+  toValue x := PastaLean.PyAny.obj "Cart" [("items", PastaLean.toValue x.items)]
+
+instance : CoeHead Cart'rn PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
 
 instance : Coe Cart'rn (Option Cart'rn) :=
   ⟨some⟩

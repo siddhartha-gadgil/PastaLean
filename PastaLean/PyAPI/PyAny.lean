@@ -12,6 +12,7 @@ import PastaLean.PyAPI.Builtins.Math
 import PastaLean.PyAPI.Builtins.Functional
 import PastaLean.PyAPI.Strings
 import PastaLean.PyAPI.Lists
+import PastaLean.PyAPI.Sets
 import PastaLean.PyAPI.CommonProtocols.Membership
 import PastaLean.PyAPI.CommonProtocols.Count
 import PastaLean.PyAPI.CommonProtocols.Clear
@@ -45,6 +46,13 @@ inductive PyAny where
   | list  (xs : List PyAny)
   /-- A Python `dict`: key/value pairs in insertion order, keys distinct. -/
   | dict  (kvs : List (PyAny × PyAny))
+  /-- A Python `tuple`. Structurally a list, but a separate arm because it prints `(1, 2)`, not
+  `[1, 2]`, and is never equal to the list with the same elements. -/
+  | tuple (xs : List PyAny)
+  /-- A Python `set`: distinct elements in insertion order, matching `PySet`'s representation. -/
+  | set   (xs : List PyAny)
+  /-- A user class instance: the class name and its fields in declaration order. -/
+  | obj   (cls : String) (fields : List (String × PyAny))
   | none
   deriving Repr
 
@@ -71,15 +79,36 @@ def PyAny.decEq : (a b : PyAny) → Decidable (a = b)
   | .dict x,  .dict y  => match PyAny.decEqPairs x y with
       | .isTrue h  => .isTrue (by subst h; rfl)
       | .isFalse h => .isFalse (by intro he; injection he; exact h ‹_›)
+  | .tuple x, .tuple y => match PyAny.decEqList x y with
+      | .isTrue h  => .isTrue (by subst h; rfl)
+      | .isFalse h => .isFalse (by intro he; injection he; exact h ‹_›)
+  | .set x,   .set y   => match PyAny.decEqList x y with
+      | .isTrue h  => .isTrue (by subst h; rfl)
+      | .isFalse h => .isFalse (by intro he; injection he; exact h ‹_›)
+  | .obj c x, .obj d y =>
+      if hc : c = d then
+        match PyAny.decEqFields x y with
+        | .isTrue h  => .isTrue (by subst hc; subst h; rfl)
+        | .isFalse h => .isFalse (by intro he; injection he with _ hb; exact h hb)
+      else .isFalse (by intro he; injection he with ha _; exact hc ha)
   | .int _,.bool _ | .int _,.str _ | .int _,.float _ | .int _,.list _ | .int _,.dict _
-  | .int _,.none | .bool _,.int _ | .bool _,.str _ | .bool _,.float _ | .bool _,.list _
-  | .bool _,.dict _ | .bool _,.none | .str _,.int _ | .str _,.bool _ | .str _,.float _
-  | .str _,.list _ | .str _,.dict _ | .str _,.none | .float _,.int _ | .float _,.bool _
-  | .float _,.str _ | .float _,.list _ | .float _,.dict _ | .float _,.none | .list _,.int _
-  | .list _,.bool _ | .list _,.str _ | .list _,.float _ | .list _,.dict _ | .list _,.none
+  | .int _,.tuple _ | .int _,.set _ | .int _,.obj _ _ | .int _,.none | .bool _,.int _
+  | .bool _,.str _ | .bool _,.float _ | .bool _,.list _ | .bool _,.dict _ | .bool _,.tuple _
+  | .bool _,.set _ | .bool _,.obj _ _ | .bool _,.none | .str _,.int _ | .str _,.bool _
+  | .str _,.float _ | .str _,.list _ | .str _,.dict _ | .str _,.tuple _ | .str _,.set _
+  | .str _,.obj _ _ | .str _,.none | .float _,.int _ | .float _,.bool _ | .float _,.str _
+  | .float _,.list _ | .float _,.dict _ | .float _,.tuple _ | .float _,.set _ | .float _,.obj _ _
+  | .float _,.none | .list _,.int _ | .list _,.bool _ | .list _,.str _ | .list _,.float _
+  | .list _,.dict _ | .list _,.tuple _ | .list _,.set _ | .list _,.obj _ _ | .list _,.none
   | .dict _,.int _ | .dict _,.bool _ | .dict _,.str _ | .dict _,.float _ | .dict _,.list _
-  | .dict _,.none | .none,.int _ | .none,.bool _ | .none,.str _ | .none,.float _
-  | .none,.list _ | .none,.dict _ =>
+  | .dict _,.tuple _ | .dict _,.set _ | .dict _,.obj _ _ | .dict _,.none | .tuple _,.int _
+  | .tuple _,.bool _ | .tuple _,.str _ | .tuple _,.float _ | .tuple _,.list _ | .tuple _,.dict _
+  | .tuple _,.set _ | .tuple _,.obj _ _ | .tuple _,.none | .set _,.int _ | .set _,.bool _
+  | .set _,.str _ | .set _,.float _ | .set _,.list _ | .set _,.dict _ | .set _,.tuple _
+  | .set _,.obj _ _ | .set _,.none | .obj _ _,.int _ | .obj _ _,.bool _ | .obj _ _,.str _
+  | .obj _ _,.float _ | .obj _ _,.list _ | .obj _ _,.dict _ | .obj _ _,.tuple _ | .obj _ _,.set _
+  | .obj _ _,.none | .none,.int _ | .none,.bool _ | .none,.str _ | .none,.float _
+  | .none,.list _ | .none,.dict _ | .none,.tuple _ | .none,.set _ | .none,.obj _ _ =>
       .isFalse (by intro h; injection h)
 def PyAny.decEqList : (a b : List PyAny) → Decidable (a = b)
   | [], []       => .isTrue rfl
@@ -89,6 +118,17 @@ def PyAny.decEqList : (a b : List PyAny) → Decidable (a = b)
       | .isTrue h1, .isTrue h2 => .isTrue (by subst h1; subst h2; rfl)
       | .isFalse h1, _         => .isFalse (by intro he; injection he with a b; exact h1 a)
       | _, .isFalse h2         => .isFalse (by intro he; injection he with a b; exact h2 b)
+def PyAny.decEqFields : (a b : List (String × PyAny)) → Decidable (a = b)
+  | [], []       => .isTrue rfl
+  | [], _::_     => .isFalse (by intro h; injection h)
+  | _::_, []     => .isFalse (by intro h; injection h)
+  | (k, v)::xs, (k', v')::ys =>
+      if hk : k = k' then
+        match PyAny.decEq v v', PyAny.decEqFields xs ys with
+        | .isTrue h2, .isTrue h3 => .isTrue (by subst hk; subst h2; subst h3; rfl)
+        | .isFalse h2, _ => .isFalse (by intro he; injection he with a _; injection a; exact h2 ‹_›)
+        | _, .isFalse h3 => .isFalse (by intro he; injection he with _ b; exact h3 b)
+      else .isFalse (by intro he; injection he with a _; injection a; exact hk ‹_›)
 def PyAny.decEqPairs : (a b : List (PyAny × PyAny)) → Decidable (a = b)
   | [], []       => .isTrue rfl
   | [], _::_     => .isFalse (by intro h; injection h)
@@ -116,6 +156,16 @@ partial def toStr (repr : Bool) : PyAny → String
   | .none    => "None"
   | .list xs => "[" ++ String.intercalate ", " (xs.map (toStr true)) ++ "]"
   | .dict kvs => "{" ++ String.intercalate ", " (kvs.map fun (k, v) => toStr true k ++ ": " ++ toStr true v) ++ "}"
+  -- A 1-tuple prints its trailing comma (`(1,)`); the empty set is `set()`, as `{}` is the dict.
+  | .tuple xs => match xs with
+      | [x] => "(" ++ toStr true x ++ ",)"
+      | _   => "(" ++ String.intercalate ", " (xs.map (toStr true)) ++ ")"
+  | .set xs => match xs with
+      | [] => "set()"
+      | _  => "{" ++ String.intercalate ", " (xs.map (toStr true)) ++ "}"
+  -- CPython prints `<__main__.C object at 0x...>`; the address is unreproducible, so record the
+  -- gap rather than print a plausible lie.
+  | .obj c _ => pyPanic s!"TypeError: repr of a boxed {c} instance is not modelled"
 
 end PyAny
 
@@ -132,9 +182,8 @@ instance : PyToValue Bool    where toValue := .bool
 instance : PyToValue String  where toValue := .str
 instance : PyToValue Char    where toValue c := .str (String.singleton c)
 instance : PyToValue Rat     where toValue := .float
--- `Float` is the run-twin's `float`; box it via its exact rational value so a dynamic (`PyAny`) slot
--- can hold a `Float` (`PyAny.float` carries a `Rat`). This is the one tower type that could not
--- previously enter `PyAny`, so `x + f` / a boxed return of `pyFloat …` (approx-mode division) failed.
+-- `Float` is the run-twin's `float`; box it via its exact rational value, since `PyAny.float`
+-- carries a `Rat`. It is the one tower type whose boxing is not the identity on its payload.
 /-- A `Float`'s value in a `PyAny` slot: exact when finite; `±inf` as the exact twin's non-finite
 sentinel (`f.toRat0` would make `inf` a falsy `0`). -/
 def floatToPyRat (f : Float) : Rat :=
@@ -146,10 +195,22 @@ instance {α : Type} [PyToValue α] : PyToValue (List α)   where toValue xs := 
 instance {α : Type} [PyToValue α] : PyToValue (Option α) where
   toValue | some x => toValue x | none => .none
 instance {α β : Type} [PyToValue α] [PyToValue β] : PyToValue (α × β) where
-  toValue p := .list [toValue p.1, toValue p.2]
+  toValue p := .tuple [toValue p.1, toValue p.2]
+/-- Flat 3- and 4-tuples. Lean's `×` is right-nested, so `(a, b, c)` is literally `(a, (b, c))` and
+these instances cannot be told apart from a Python tuple whose last element is itself a tuple:
+`(1, (2, 3))` boxes as the flat `(1, 2, 3)`. Flat tuples are the common case by a wide margin, so
+they win; the nested-tuple divergence is recorded in `TODO.md`. -/
+instance {α β γ : Type} [PyToValue α] [PyToValue β] [PyToValue γ] : PyToValue (α × β × γ) where
+  toValue p := .tuple [toValue p.1, toValue p.2.1, toValue p.2.2]
+instance {α β γ δ : Type} [PyToValue α] [PyToValue β] [PyToValue γ] [PyToValue δ] :
+    PyToValue (α × β × γ × δ) where
+  toValue p := .tuple [toValue p.1, toValue p.2.1, toValue p.2.2.1, toValue p.2.2.2]
 /-- A `Std.HashMap` boxes in its own iteration order (it does not record insertion order). -/
 instance {κ ν : Type} [BEq κ] [Hashable κ] [PyToValue κ] [PyToValue ν] : PyToValue (Std.HashMap κ ν) where
   toValue m := .dict (m.toList.map fun (k, v) => (toValue k, toValue v))
+/-- A `PySet` boxes in its Python-visible insertion order. -/
+instance {α : Type} [BEq α] [Hashable α] [PyToValue α] : PyToValue (PySet α) where
+  toValue s := .set (s.toList.map toValue)
 
 /-- `bool(x)` for any value with Python truthiness (`bool(json.loads(s))`, `bool(re.match(…))`). -/
 instance (priority := low) {α : Type} [PyTruthy α] : PyBool α := ⟨PyTruthy.truthy⟩
@@ -184,6 +245,14 @@ instance : CoeTail (List String) PyAny  where coe xs := .list (xs.map .str)
 instance (priority := low) {α : Type} [PyToValue α] : CoeHead (List α) PyAny := ⟨toValue⟩
 instance {α : Type} [PyToValue α] : CoeHead (Option α) PyAny := ⟨toValue⟩
 instance {κ ν : Type} [BEq κ] [Hashable κ] [PyToValue κ] [PyToValue ν] : CoeHead (Std.HashMap κ ν) PyAny := ⟨toValue⟩
+instance (priority := low) {α β : Type} [PyToValue α] [PyToValue β] : CoeHead (α × β) PyAny := ⟨toValue⟩
+-- One per arity, and AFTER the pair: this instance resolves `PyToValue` with its own binders, so a
+-- pair-shaped coercion would pin the 2-element boxing for a 3- or 4-tuple too.
+instance (priority := low) {α β γ : Type} [PyToValue α] [PyToValue β] [PyToValue γ] :
+    CoeHead (α × β × γ) PyAny := ⟨toValue⟩
+instance (priority := low) {α β γ δ : Type} [PyToValue α] [PyToValue β] [PyToValue γ] [PyToValue δ] :
+    CoeHead (α × β × γ × δ) PyAny := ⟨toValue⟩
+instance {α : Type} [BEq α] [Hashable α] [PyToValue α] : CoeHead (PySet α) PyAny := ⟨toValue⟩
 
 -- Element-wise boxing INTO a dynamic list (`List α → List PyAny`, not `→ PyAny`): lets a `List PyAny`
 -- slot accept a concrete list — the Option-A case where a var reassigned at conflicting element types
@@ -237,6 +306,7 @@ def numBinop (fi : Int → Int → Int) (fq : Rat → Rat → Rat) (a b : PyAny)
 def add : PyAny → PyAny → PyAny
   | .str a, .str b => .str (a ++ b)
   | .list a, .list b => .list (a ++ b)
+  | .tuple a, .tuple b => .tuple (a ++ b)
   | a, b => (numBinop (· + ·) (· + ·) a b).getD .none
 
 def sub (a b : PyAny) : PyAny := (numBinop (· - ·) (· - ·) a b).getD .none
@@ -298,6 +368,8 @@ def cmp (a b : PyAny) : Option Ordering :=
   match a, b with
   | .str x, .str y => some (compare x y)
   | .list x, .list y => some (compare (x.map (·.toStr false)) (y.map (·.toStr false)))
+  | .tuple x, .tuple y => some (compare (x.map (·.toStr false)) (y.map (·.toStr false)))
+  -- No `set` arm on purpose: Python orders sets by subset, which is partial, so `none` is honest.
   | _, _ => match asNum a, asNum b with
       | some x, some y => some (compare (toRat x) (toRat y))
       | _, _ => Option.none
@@ -313,6 +385,11 @@ partial def beq (a b : PyAny) : Bool :=
       | .str x, .str y => x == y
       | .none, .none => true
       | .list x, .list y => x.length == y.length && (x.zip y).all fun (p, q) => beq p q
+      | .tuple x, .tuple y => x.length == y.length && (x.zip y).all fun (p, q) => beq p q
+      -- Set equality ignores insertion order.
+      | .set x, .set y => x.length == y.length && x.all fun v => y.any (beq v)
+      | .obj c x, .obj d y => c == d && x.length == y.length &&
+          (x.zip y).all fun ((k, v), (k', v')) => k == k' && beq v v'
       -- Dict equality ignores insertion order.
       | .dict x, .dict y => x.length == y.length && x.all fun (k, v) =>
           (y.find? (fun (k', _) => beq k k')).any fun (_, v') => beq v v'
@@ -409,6 +486,7 @@ instance : PyGetItem PyAny PyAny PyAny where
     match i with
     | .int n => match v with
         | .list xs => pyListGetItem xs n
+        | .tuple xs => pyListGetItem xs n
         | .str s => .str (pyStringGetItemStr s n)
         | .dict kvs => PyAny.dictGet kvs i
         | _ => .none
@@ -432,6 +510,8 @@ instance : PySetItem PyAny PyAny PyAny where
 instance : PyLen PyAny where
   pyLen
     | .list xs => xs.length
+    | .tuple xs => xs.length
+    | .set xs => xs.length
     | .str s => s.length
     | .dict kvs => kvs.length
     | _ => 0
@@ -439,6 +519,8 @@ instance : PyLen PyAny where
 instance : PyIterable PyAny PyAny where
   toPyList
     | .list xs => xs
+    | .tuple xs => xs
+    | .set xs => xs
     | .str s => s.toList.map (fun c => .str c.toString)
     | .dict kvs => kvs.map (·.1)
     | _ => []
@@ -462,6 +544,9 @@ instance : PyTruthy PyAny where
     | .none => false
     | .list xs => !xs.isEmpty
     | .dict kvs => !kvs.isEmpty
+    | .tuple xs => !xs.isEmpty
+    | .set xs => !xs.isEmpty
+    | .obj _ _ => true
 
 /-- Total ordering for `sorted`/`min`/`max`/`Ord`-keyed containers over boxed values. Reuses the
 numeric/string/list comparison in `PyAny.cmp`; incomparable tags compare equal (a stable no-op). -/
@@ -483,6 +568,9 @@ partial def PyAny.pyHash : PyAny → UInt64
   | .none => 13
   | .list xs => xs.foldl (fun h x => mixHash h x.pyHash) 17
   | .dict kvs => kvs.foldl (fun h (k, v) => mixHash h (mixHash k.pyHash v.pyHash)) 19
+  | .tuple xs => xs.foldl (fun h x => mixHash h x.pyHash) 23
+  | .set xs => xs.foldl (fun h x => mixHash h x.pyHash) 29
+  | .obj c fs => fs.foldl (fun h (k, v) => mixHash h (mixHash (hash k) v.pyHash)) (mixHash 31 (hash c))
 instance : Hashable PyAny := ⟨PyAny.pyHash⟩
 
 /-- `float('inf')`/`float('nan')` in a boxed slot becomes a boxed float. -/
@@ -508,6 +596,8 @@ single `PyAny PyAny` instance may exist for the boxed container (extra ones brea
 instance : PyContains PyAny PyAny where
   contains
     | .list xs, v => xs.contains v
+    | .tuple xs, v => xs.contains v
+    | .set xs, v => xs.any (PyAny.beq v)
     | .str s, .str t => pyStrContainsSubstr s t
     | .dict kvs, k => kvs.any fun (k', _) => PyAny.beq k k'
     | _, _ => false
@@ -516,6 +606,7 @@ instance : PyContains PyAny PyAny where
 instance : PyCount PyAny PyAny where
   pyCount
     | .list xs, v => pyListCount xs v
+    | .tuple xs, v => pyListCount xs v
     | .str s, .str t => pyStringCount s t
     | _, _ => 0
 
@@ -525,19 +616,25 @@ instance : PyIndex PyAny PyAny where
   pyIndex v needle start :=
     match v, needle with
     | .list xs, _ => PyIndex.pyIndex xs needle start
+    | .tuple xs, _ => PyIndex.pyIndex xs needle start
     | .str s, .str t => pyStringIndex s t start
     | _, _ => pyPanic "ValueError: value not found"
 instance : PyFind PyAny PyAny where
   pyFind v needle start :=
     match v, needle with
     | .list xs, _ => PyFind.pyFind xs needle start
+    | .tuple xs, _ => PyFind.pyFind xs needle start
     | .str s, .str t => pyStringFind s t start
     | _, _ => -1
 
-/-- `x.remove(v)` on a boxed list drops the first equal element; other tags pass through. -/
+/-- `x.remove(v)` on a boxed list or set; other tags pass through. A missing element raises in
+both cases, so each delegates to the concrete runtime rather than returning the receiver. -/
 instance : PyRemove PyAny PyAny where
   pyRemove
     | .list xs, v => .list (pyListRemove xs v)
+    | .set xs, v =>
+        if xs.any (PyAny.beq v) then .set (xs.filter (fun y => !PyAny.beq v y))
+        else pyPanic "KeyError: set.remove(x): x not in set"
     | v, _ => v
 
 /-- `x.clear()` empties a boxed list or dict; other tags pass through. -/
@@ -545,12 +642,15 @@ instance : PyClear PyAny where
   pyClear
     | .list _ => .list []
     | .dict _ => .dict []
+    | .set _ => .set []
     | v => v
 
 /-- `x.update(y)` on a boxed dict: `y`'s pairs overwrite `x`'s. -/
 instance : PyUpdate PyAny PyAny where
   pyUpdate
     | .dict kvs, .dict other => .dict (other.foldl (fun acc (k, v) => PyAny.dictSet acc k v) kvs)
+    | .set xs, other =>
+        .set ((pyIter other).foldl (fun acc v => if acc.any (PyAny.beq v) then acc else acc ++ [v]) xs)
     | v, _ => v
 
 /-! A boxed receiver with a CONCRETE needle (`xs.count(2)` where only `xs` was boxed). The needle
@@ -572,6 +672,7 @@ instance : PySummand PyAny PyAny := ⟨id⟩
 instance : PySlice PyAny where
   slice v lo hi step := match v with
     | .list xs => .list (pyListSliceStep xs lo hi step)
+    | .tuple xs => .tuple (pyListSliceStep xs lo hi step)
     | .str s => .str (pyStringSliceStep s lo hi step)
     | _ => v
 
@@ -579,6 +680,8 @@ instance : PySlice PyAny where
 instance : PySort PyAny PyAny where
   pySort
     | .list xs => PySort.pySort xs
+    | .tuple xs => PySort.pySort xs
+    | .set xs => PySort.pySort xs
     | .str s => PySort.pySort (s.toList.map (fun c => PyAny.str c.toString))
     | .dict kvs => PySort.pySort (kvs.map (·.1))
     | _ => []

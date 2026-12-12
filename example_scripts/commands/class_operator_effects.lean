@@ -24,6 +24,14 @@ instance : PastaLean.PyBool Money where pyBool _ := true
 
 instance : PastaLean.PyTyped Money where pyTypeOf _ := TypeInfer.PyType.cls "Money"
 
+instance : PastaLean.PyToValue Money where
+  toValue
+    x :=
+    PastaLean.PyAny.obj "Money" [("cents", PastaLean.toValue x.cents), ("currency", PastaLean.toValue x.currency)]
+
+instance : CoeHead Money PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
+
 instance : Coe Money (Option Money) :=
   ⟨some⟩
 
@@ -138,6 +146,14 @@ instance : PastaLean.PyTruthy Money'rn where truthy _ := true
 instance : PastaLean.PyBool Money'rn where pyBool _ := true
 
 instance : PastaLean.PyTyped Money'rn where pyTypeOf _ := TypeInfer.PyType.cls "Money"
+
+instance : PastaLean.PyToValue Money'rn where
+  toValue
+    x :=
+    PastaLean.PyAny.obj "Money" [("cents", PastaLean.toValue x.cents), ("currency", PastaLean.toValue x.currency)]
+
+instance : CoeHead Money'rn PastaLean.PyAny :=
+  ⟨PastaLean.toValue⟩
 
 instance : Coe Money'rn (Option Money'rn) :=
   ⟨some⟩

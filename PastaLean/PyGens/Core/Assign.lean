@@ -6,6 +6,16 @@ open Lean Meta Elab Term Qq Std
 
 namespace PastaLean
 
+/-- Does `value` produce a container whose elements are `PyAny`? Either TypeInfer stamped it
+(`list[any]`), or it is a heterogeneous literal, which `listSyntax` boxes elementwise. -/
+def valueHasBoxedElements (value : Json) : Bool :=
+  (match value.getObjVal? "_ty" with
+   | .ok ty => (TypeInfer.ofAnnotation ty).boxesAny
+   | _ => false)
+  || (jsonNodeType? value == some "List"
+      && heterogeneousLiteral ((value.getObjValAs? (Array Json) "elts").toOption.getD #[]))
+
+
 -- Render a `PyType` to its HEAP Lean type (`--heap`): user objects and mutable containers become
 -- `Ref`s (recursively), primitives stay inline, tuples stay inline products (immutable, never heap
 -- cells), and un-pinnable container elements box to `PyAny`. This is what makes
@@ -849,6 +859,7 @@ def assignSyntax : (kind : SyntaxNodeKind) → Json →
                 let bound ← bindOrAssignLocal nameIdent rhs ty? shadow
                 -- A `PyAny`-slotted mut var absorbs later cross-type reassignments by coercion (no rebind).
                 if conflicting then setPyAnySlot nameIdent.getId true
+                setPyAnyElemVar nameIdent.getId (valueHasBoxedElements value)
                 -- Track whether this name now holds a set, so later `==`/`<=` on it use set semantics
                 -- (order-independent) rather than the list-backed ones.
                 setSetVar nameIdent.getId (← jsonIsSetExpr value)
