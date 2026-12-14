@@ -1487,7 +1487,8 @@ private partial def stripThreadStamps (json : Json) : Json :=
     | .obj fields =>
         Json.mkObj (fields.toList.filter fun (k, _) =>
           !(#["_threaded_params", "_threaded_positions", "_threaded_origparams",
-             "_threaded_has_value", "_threaded_inplace"] : Array String).contains k)
+             "_threaded_has_value", "_threaded_inplace",
+             "_threaded_shared_positions"] : Array String).contains k)
     | other => other
 
 /-- Turn every call to a threaded top-level function in `stmts` into a rebinding statement

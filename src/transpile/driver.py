@@ -3380,6 +3380,202 @@ def _rebound_names(fn):
     return names
 
 
+# Builtins that change none of their arguments and keep none of them: what a parameter a function has
+# copied may still be handed to (`_param_copied_first`). Some of them (`max`, `sorted`) return an element.
+_COPY_READERS = frozenset({
+    "abs", "all", "any", "bool", "dict", "enumerate", "float", "int", "isinstance", "len", "list", "max",
+    "min", "print", "range", "repr", "reversed", "set", "sorted", "str", "sum", "tuple", "zip",
+})
+# The readers whose result is never an element of their argument or a container that holds one.
+_COPY_SCALAR_READERS = frozenset({"abs", "all", "any", "bool", "float", "int", "isinstance", "len", "repr", "str"})
+# The builtins that `p = list(p)` and its like copy a parameter with.
+_COPY_CALLS = frozenset({"list", "dict", "set", "sorted"})
+_COPY_OPAQUE = frozenset({
+    "Lambda", "NamedExpr", "Yield", "YieldFrom", "Await", "FunctionDef", "AsyncFunctionDef", "ClassDef",
+})
+
+
+def _ir_values(node):
+    """The values under one IR dict: every value of a plain map, such as a call's keywords, and every value of
+    a node but its `_` annotations."""
+    node_type = node.get("node_type")
+    return [
+        value for key, value in node.items()
+        if node_type is None or not (isinstance(key, str) and key.startswith("_"))
+    ]
+
+
+def _mentions_name(node, name):
+    """Whether the name `name` occurs anywhere under `node`."""
+    if isinstance(node, list):
+        return any(_mentions_name(item, name) for item in node)
+    if not isinstance(node, dict):
+        return False
+    if node.get("node_type") == "Name" and node.get("id") == name:
+        return True
+    return any(_mentions_name(value, name) for value in _ir_values(node))
+
+
+def _copy_builtin(func, names, shadowed):
+    """Whether `func` is one of the builtins `names`, called by a name the program never binds."""
+    return _node_type(func) == "Name" and func.get("id") in names and func.get("id") not in shadowed
+
+
+def _copy_reads_only(node, param, shadowed):
+    """Whether evaluating `node` changes neither the copy that `param` names nor any of its elements, and binds
+    none of them to a name: each call whose arguments name `param` is a builtin reader or a method called on
+    `param` itself, a comprehension that names `param` calls builtin readers only, and no lambda, `:=`,
+    `yield` or nested definition names it. Where the value then goes is for the caller to check."""
+    if isinstance(node, list):
+        return all(_copy_reads_only(item, param, shadowed) for item in node)
+    if not isinstance(node, dict) or not _mentions_name(node, param):
+        return True
+    node_type = node.get("node_type")
+    if node_type in _COPY_OPAQUE:
+        return False
+    if node_type in _ALIAS_COMPS:
+        return all(
+            _node_type(n) not in _COPY_OPAQUE
+            and (_node_type(n) != "Call" or _copy_builtin(n.get("func"), _COPY_READERS, shadowed))
+            for n in _walk_json_nodes(node)
+        )
+    if node_type == "Call":
+        func = node.get("func")
+        on_copy = _node_type(func) == "Attribute" and _alias_is_name(func.get("value"), param)
+        if not (on_copy or _copy_builtin(func, _COPY_READERS, shadowed)):
+            return False
+    return all(_copy_reads_only(value, param, shadowed) for value in _ir_values(node))
+
+
+def _copy_scalar(node, param, shadowed):
+    """Whether `node` reads `param` into a value that holds none of its elements: a comparison, a `not`, or a
+    builtin that returns a number, a bool or a string."""
+    node_type = _node_type(node)
+    if not (
+        node_type == "Compare"
+        or (node_type == "UnaryOp" and node.get("op") == "not")
+        or (node_type == "Call" and _copy_builtin(node.get("func"), _COPY_SCALAR_READERS, shadowed))
+    ):
+        return False
+    return _copy_reads_only(node, param, shadowed)
+
+
+def _copy_of_param(value, param, shadowed):
+    """Whether `value` builds a new container from the one `param` names: `list(param)`, `dict(param)`,
+    `set(param)`, `sorted(param)`, `param.copy()` or a slice of `param`."""
+    node_type = _node_type(value)
+    if node_type == "Call":
+        func, args = value.get("func"), value.get("args") or []
+        if value.get("keywords"):
+            return False
+        if _copy_builtin(func, _COPY_CALLS, shadowed):
+            return len(args) == 1 and _alias_is_name(args[0], param)
+        return (
+            _node_type(func) == "Attribute" and func.get("attr") == "copy" and not args
+            and _alias_is_name(func.get("value"), param)
+        )
+    if node_type == "Subscript":
+        index = value.get("slice")
+        return (
+            _alias_is_name(value.get("value"), param) and _node_type(index) == "Slice"
+            and not _mentions_name(index, param)
+        )
+    return False
+
+
+def _copy_target_ok(target, value, param, shadowed, augmented):
+    """Whether storing `value` into `target` (`augmented` for `+=` and its like), after `param` was bound to a
+    copy, keeps to the uses `_param_copied_first` allows."""
+    scalar = not _mentions_name(value, param) or _copy_scalar(value, param, shadowed)
+    node_type = _node_type(target)
+    if node_type == "Name":
+        if target.get("id") != param:
+            return scalar
+        if augmented:
+            return _copy_reads_only(value, param, shadowed)  # `param += ...` grows the copy itself
+        return scalar or _copy_of_param(value, param, shadowed)
+    if node_type in ("Subscript", "Attribute") and _alias_is_name(target.get("value"), param):
+        # a store into a slot of the copy replaces what the slot holds; `+=` there may grow a shared element
+        if augmented or node_type == "Attribute":
+            return False
+        return _copy_reads_only(target.get("slice"), param, shadowed) and _copy_reads_only(
+            value, param, shadowed
+        )
+    if node_type in ("Subscript", "Attribute"):
+        return _copy_reads_only(target, param, shadowed) and scalar
+    return not _mentions_name(target, param) and not _mentions_name(value, param)
+
+
+def _copy_stmt_ok(stmt, param, shadowed):
+    """Whether the statement `stmt`, run after `param` was bound to a copy, keeps to the uses
+    `_param_copied_first` allows."""
+    if not _mentions_name(stmt, param):
+        return True
+
+    def block(*keys):
+        return all(_copy_stmt_ok(s, param, shadowed) for key in keys for s in stmt.get(key) or [])
+
+    node_type = stmt.get("node_type")
+    if node_type in ("Expr", "Return"):
+        return _copy_reads_only(stmt.get("value"), param, shadowed)
+    if node_type == "Assign":
+        if stmt.get("targets"):
+            return False
+        return _copy_target_ok(stmt.get("target"), stmt.get("value"), param, shadowed, False)
+    if node_type == "AugAssign":
+        return _copy_target_ok(stmt.get("target"), stmt.get("value"), param, shadowed, True)
+    if node_type == "Delete":
+        return all(
+            _alias_is_name(t, param)
+            or not _mentions_name(t, param)
+            or (
+                _node_type(t) == "Subscript" and _alias_is_name(t.get("value"), param)
+                and _copy_reads_only(t.get("slice"), param, shadowed)
+            )
+            for t in stmt.get("targets") or []
+        )
+    if node_type in ("If", "While"):
+        return _copy_reads_only(stmt.get("test"), param, shadowed) and block("body", "orelse")
+    if node_type == "Assert":
+        return _copy_reads_only([stmt.get("test"), stmt.get("msg")], param, shadowed)
+    if node_type == "For":
+        # the loop variable would hold the copy's elements
+        if _mentions_name([stmt.get("target"), stmt.get("iter")], param):
+            return False
+        return block("body", "orelse")
+    if node_type == "Try":
+        handlers = [h for h in stmt.get("handlers") or [] if isinstance(h, dict)]
+        return (
+            block("body", "orelse", "finalbody")
+            and all(_copy_reads_only(h.get("type"), param, shadowed) for h in handlers)
+            and all(_copy_stmt_ok(s, param, shadowed) for h in handlers for s in h.get("body") or [])
+        )
+    return False
+
+
+def _param_copied_first(fn, param, shadowed):
+    """Whether the function `fn` binds its parameter `param` to a new container before any other statement
+    names it, and from then on changes neither the caller's object nor any of its elements: the first
+    statement of the body that names `param` is `param = list(param)` (or `dict`, `set`, `sorted`,
+    `param.copy()`, a slice), and after it `param` is only read by builtins that change and keep nothing,
+    changed through itself (a method called on it, a store into or `del` of one of its slots, `param += ...`),
+    read into a number, bool or string, rebound, tested or returned. No other name can then hold the caller's
+    object or one of its elements, so the copy is all the function changes. `shadowed` holds the names the
+    program binds, which are not builtins. The shapes are few on purpose: any other use counts as a change."""
+    body = [stmt for stmt in fn.get("body") or [] if isinstance(stmt, dict)]
+    first = next((i for i, stmt in enumerate(body) if _mentions_name(stmt, param)), None)
+    if first is None:
+        return False
+    copy = body[first]
+    if not (
+        copy.get("node_type") == "Assign" and not copy.get("targets")
+        and _alias_is_name(copy.get("target"), param)
+        and _copy_of_param(copy.get("value"), param, shadowed)
+    ):
+        return False
+    return all(_copy_stmt_ok(stmt, param, shadowed) for stmt in body[first + 1:])
+
+
 def _stmts_definitely_return(stmts):
     """Does the statement list return or raise on every path? The part of
     `statementListDefinitelyReturns` (`PyGens/Core/Utils.lean`) that reads `return`, `raise` and an `if`
@@ -3622,6 +3818,29 @@ def annotate_threaded_params(module_json):
     # function that threads that position.
     table = _threading_fixpoint(funcs, params, mutation_scan(rebound_positions))
 
+    # Of those, the positions at which a function may change the caller's object itself, or one of its
+    # elements, rather than only a copy it makes first (`row = list(row)` before anything else names `row`).
+    # A function that passes its parameter on to such a copying position changes nothing of the caller's
+    # either. The aliasing check counts a call as a write to its argument at these positions only.
+    module_bound = _alias_scope_names(body)[0]
+    copied = {
+        name: {
+            params[name][i]
+            for i in table[name]
+            if i in rebound_positions[name]
+            and _param_copied_first(
+                fn,
+                params[name][i],
+                module_bound | _alias_scope_names(fn.get("body") or [])[0] | set(params[name]),
+            )
+        }
+        for name, fn in funcs.items()
+    }
+    scan_threaded = mutation_scan(rebound_positions)
+    shared = _threading_fixpoint(
+        funcs, params, lambda name, fn, current: scan_threaded(name, fn, current) - copied[name]
+    )
+
     threaded = {name: pos for name, pos in table.items() if pos}
     if not threaded:
         return
@@ -3677,6 +3896,9 @@ def annotate_threaded_params(module_json):
         node["_threaded_inplace"] = [
             params[callee][i] for i in positions if i not in rebound_positions[callee]
         ]
+        # Threaded positions at which the callee may change the caller's object or one of its elements, not
+        # only a copy it makes first (read by `check_value_semantics_aliasing`).
+        node["_threaded_shared_positions"] = [i for i in positions if i in shared[callee]]
 
 
 def _has_valued_return(fn):
@@ -4052,13 +4274,48 @@ def _alias_unpack(target, value):
     return list(zip(targets, values))
 
 
+def _threaded_call_effect(call, name, as_statement):
+    """What a call of a threaded top-level function does to the variable `name` in the loop generator's eyes,
+    once closure conversion has turned the call into an assignment (`threadedTargetsFor`,
+    `threadedReboundNames` and `markThreadRebound` in PastaLean/PyGens/Transform/ClosureConvert.lean, read by
+    `bodyMutatesElemWith` and `bodyReboundsName` in ControlFlow.lean): "change" when the call changes `name`
+    in place, "rebind" when it binds `name` afresh, None otherwise and for a call that threads nothing.
+
+    The assignment is marked `_thread_rebound` with the plain-name arguments at the threaded positions whose
+    parameter the callee changes in place (`_threaded_inplace`), and it changes each of them. A call made as a
+    statement (`as_statement`) of a callee that has no value and threads one parameter becomes `arg = f(...)`
+    alone: a change of `name` when `arg` is a subscript or attribute rooted at `name`, a rebind of `name` when
+    `arg` is `name` itself and was not marked."""
+    positions = call.get("_threaded_positions")
+    if not isinstance(positions, list) or not positions:
+        return None
+    args = call.get("args") or []
+    params = call.get("_threaded_origparams") or []
+    inplace = call.get("_threaded_inplace") or []
+    for pos in positions:
+        if (
+            isinstance(pos, int) and pos < len(args) and pos < len(params) and params[pos] in inplace
+            and _alias_is_name(args[pos], name)
+        ):
+            return "change"
+    if as_statement and len(positions) == 1 and not call.get("_threaded_has_value"):
+        pos = positions[0]
+        arg = args[pos] if isinstance(pos, int) and pos < len(args) else None
+        if _alias_is_name(arg, name):
+            return "rebind"
+        if _node_type(arg) in ("Subscript", "Attribute") and _target_root_name(arg) == name:
+            return "change"
+    return None
+
+
 def _alias_writes_back(s):
     """Whether the loop generator stores the in-place changes of the variable of the `for` statement `s`
     back into the list it iterates. The generator decides that from the loop's own statements, and this
     repeats its test (`forElemWriteback?` in PastaLean/PyGens/UseCases/ControlFlow.lean, with the
     predicates it calls): `for x in C` over two names, whose body changes `x` through a store into it,
-    `+=` on it or one of `_MUTATING_METHODS` called on it, never rebinds `x` with `x = ...`, holds no
-    `break` or `continue` at any depth, and does not grow `C` with `C.append`, `C.extend` or `C += ...`.
+    `+=` on it, one of `_MUTATING_METHODS` called on it or a call of a threaded function that changes it
+    (`_threaded_call_effect`), never rebinds `x` with `x = ...` or such a call, holds no `break` or
+    `continue` at any depth, and does not grow `C` with `C.append`, `C.extend` or `C += ...`.
     A `break` that closure conversion adds later, into a `while` whose test calls a nested function that
     threads state, is not seen here."""
     target, iterable = s.get("target"), s.get("iter")
@@ -4066,7 +4323,12 @@ def _alias_writes_back(s):
         return False
     name, seq = target.get("id"), iterable.get("id")
     mutates = False
-    for node in _walk_json_nodes(s.get("body") or []):
+    nodes = list(_walk_json_nodes(s.get("body") or []))
+    statement_calls = {
+        id(node["value"]) for node in nodes
+        if node.get("node_type") == "Expr" and isinstance(node.get("value"), dict)
+    }
+    for node in nodes:
         node_type = node.get("node_type")
         stored = node.get("target") if isinstance(node.get("target"), dict) else {}
         func = node.get("func") if node_type == "Call" and isinstance(node.get("func"), dict) else {}
@@ -4076,6 +4338,13 @@ def _alias_writes_back(s):
             return False
         if node_type == "Assign" and stored.get("node_type") == "Name" and stored.get("id") == name:
             return False  # `x = ...` rebinds the variable
+        if node_type == "Call":
+            effect = _threaded_call_effect(node, name, id(node) in statement_calls)
+            if effect == "rebind":
+                return False  # `f(x)` becomes `x = f(x)`, which hands back a copy
+            if effect == "change":
+                mutates = True
+                continue
         if node_type == "AugAssign" and stored.get("id") == seq:
             return False  # `C += ...` grows the list
         if receiver_id == seq and func.get("attr") in ("append", "extend"):
@@ -4537,8 +4806,12 @@ class _AliasScope:
                 self.write(chain[0], chain[1], f"{_alias_text(func.get('value'))}.{attr}(...)", line)
         elif func.get("node_type") == "Name":
             callee = func.get("id")
+            # A position whose parameter the callee only copies before changing it leaves the caller's object
+            # as it was (`_threaded_shared_positions`, stamped by `annotate_threaded_params`).
+            shared = node.get("_threaded_shared_positions")
             positions = [
-                p for p in node.get("_threaded_positions") or [] if isinstance(p, int) and p < len(args)
+                p for p in node.get("_threaded_positions") or []
+                if isinstance(p, int) and p < len(args) and (not isinstance(shared, list) or p in shared)
             ]
             # A library mutator rebuilds its first argument (`heappush(xs, v)` after a `from` import).
             if is_library_mutator_call(func) and args and 0 not in positions:
