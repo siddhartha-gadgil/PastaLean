@@ -4262,6 +4262,162 @@ def _alias_distinct_display(node):
     )
 
 
+_ALIAS_SCOPE_NODES = ("FunctionDef", "AsyncFunctionDef", "Lambda", "ClassDef")
+
+
+def _alias_rebinds(nodes, name):
+    """Whether anything under `nodes`, nested functions, lambdas, comprehensions and classes included, can
+    bind or delete `name`: an assignment, augmented assignment, `del`, `for`, `with ... as`, walrus or
+    comprehension target, an `except ... as`, an import, a `def`, `class` or parameter of that name, or a
+    `global` or `nonlocal` declaration of it."""
+    for node in _walk_json_nodes(nodes):
+        if not isinstance(node, dict):
+            continue
+        found = set()
+        for key in ("target", "targets", "optional_vars"):
+            value = node.get(key)
+            for target in value if isinstance(value, list) else [value]:
+                _alias_target_names(target, found)
+        if name in found:
+            return True
+        if any(node.get(key) == name for key in ("name", "arg", "asname", "rest")):
+            return True
+        names = node.get("names")
+        if isinstance(names, list) and any(item == name for item in names):
+            return True
+    return False
+
+
+def _alias_len_name(node):
+    """The `Name` node `n` of the call `len(n)`, or None."""
+    if not (isinstance(node, dict) and node.get("node_type") == "Call" and not node.get("keywords")):
+        return None
+    func, args = node.get("func"), node.get("args") or []
+    if (
+        isinstance(func, dict) and func.get("node_type") == "Name" and func.get("id") == "len"
+        and len(args) == 1 and isinstance(args[0], dict) and args[0].get("node_type") == "Name"
+    ):
+        return args[0]
+    return None
+
+
+def _alias_range_len_name(arg):
+    """The `Name` node `n` of a `range` argument written `len(n)`, `len(n) + k` or `len(n) - k` with `k` a
+    non-negative integer literal, or None."""
+    found = _alias_len_name(arg)
+    if found is None and isinstance(arg, dict) and arg.get("node_type") == "BinOp" and arg.get("op") in ("add", "sub"):
+        step = _alias_int(arg.get("right"))
+        if step is not None and step >= 0:
+            found = _alias_len_name(arg.get("left"))
+    return found
+
+
+def _alias_slot_binding(stmt, var):
+    """The `Name` node `rows` of the statement `log = rows[var]`, a plain assignment to one name of one slot
+    named by the name `var` (no slice), or None."""
+    if not (isinstance(stmt, dict) and stmt.get("node_type") == "Assign" and "targets" not in stmt):
+        return None
+    target, value = stmt.get("target"), stmt.get("value")
+    if not (isinstance(target, dict) and target.get("node_type") == "Name"):
+        return None
+    if not (isinstance(value, dict) and value.get("node_type") == "Subscript"):
+        return None
+    root, index = value.get("value"), value.get("slice")
+    if (
+        isinstance(root, dict) and root.get("node_type") == "Name"
+        and isinstance(index, dict) and index.get("node_type") == "Name" and index.get("id") == var
+    ):
+        return root
+    return None
+
+
+def _alias_closed_lists(body, excluded, len_free):
+    """The names of lists that the rest of the scope uses in no way that could reach a slot's object. A list
+    name is closed when every occurrence of it in `body`, nested functions, lambdas, comprehensions and
+    classes included, is one of exactly these:
+
+    (a) its one binding, `rows = [[...], [...]]`, a list display whose elements are displays of constants
+        (`_alias_distinct_display`);
+    (b) `len(rows)`, `len(rows) + k` or `len(rows) - k` (`k` a non-negative integer literal) as an argument
+        in the head of a `for` over the `range` builtin (`len_free`: `len` is the builtin);
+    (c) `rows` in `log = rows[i]`, a direct statement of the body of a `for i in range(...)` loop.
+
+    A name that is a parameter of the scope (`excluded`), is declared global or nonlocal, is bound a second
+    time or in any other way, or appears in any other place (an argument, a keyword, a return, a display, a
+    comprehension, a comparison, an index other than (c), a store target, a method call, an f-string, a read
+    after the loop, a nested function) is not closed. The only way to reach an object in a slot of a closed
+    list is then a name bound by (c), which the walk follows, so no holder, call result, comprehension,
+    keyword, comparison method or mutating call can reach or change a slot that the walk does not see."""
+    firsts = {}
+
+    def find(node):
+        if isinstance(node, list):
+            for item in node:
+                find(item)
+            return
+        if not isinstance(node, dict):
+            return
+        node_type = node.get("node_type")
+        if node_type in _ALIAS_SCOPE_NODES or node_type in _ALIAS_COMPS:
+            return
+        if node_type == "Assign" and "targets" not in node:
+            target = node.get("target")
+            if (
+                isinstance(target, dict) and target.get("node_type") == "Name"
+                and isinstance(target.get("id"), str) and _alias_distinct_display(node.get("value"))
+            ):
+                firsts.setdefault(target["id"], []).append(target)
+        for key, value in node.items():
+            if isinstance(value, (dict, list)) and not key.startswith("_"):
+                find(value)
+
+    find(body)
+    cands = {name for name, targets in firsts.items() if len(targets) == 1 and name not in excluded}
+    ok = {id(firsts[name][0]) for name in cands}
+    bad = set()
+
+    def scan(node, nested):
+        if isinstance(node, list):
+            for item in node:
+                scan(item, nested)
+            return
+        if not isinstance(node, dict):
+            return
+        node_type = node.get("node_type")
+        if node_type == "Name":
+            if node.get("id") in cands and id(node) not in ok:
+                bad.add(node["id"])
+            return
+        for key in ("name", "arg", "asname", "rest"):
+            if isinstance(node.get(key), str) and node[key] in cands:
+                bad.add(node[key])
+        names = node.get("names")
+        if isinstance(names, list):
+            bad.update(item for item in names if isinstance(item, str) and item in cands)
+        if node_type == "For" and not nested:
+            head, target = node.get("iter"), node.get("target")
+            if (
+                isinstance(head, dict) and head.get("node_type") == "Range" and not head.get("keywords")
+                and isinstance(target, dict) and target.get("node_type") == "Name"
+            ):
+                if len_free:
+                    for arg in head.get("args") or []:
+                        found = _alias_range_len_name(arg)
+                        if found is not None:
+                            ok.add(id(found))
+                for stmt in node.get("body") or []:
+                    found = _alias_slot_binding(stmt, target.get("id"))
+                    if found is not None:
+                        ok.add(id(found))
+        inner = nested or node_type in _ALIAS_SCOPE_NODES or node_type in _ALIAS_COMPS
+        for key, value in node.items():
+            if isinstance(value, (dict, list)) and not key.startswith("_"):
+                scan(value, inner)
+
+    scan(body, False)
+    return frozenset(cands - bad)
+
+
 _ALIAS_READ_ONLY_METHODS = frozenset({"count", "index", "copy"})
 
 
@@ -4642,9 +4798,10 @@ class _AliasScope:
 
     def __init__(
         self, heap, class_names, module_names, captured, bound, declared,
-        top_fors=frozenset(),
+        top_fors=frozenset(), closed=frozenset(),
     ):
         self.heap = heap
+        self.closed = closed        # names of lists used in no way that could reach a slot's object
         self.class_names = class_names
         self.module_names = module_names
         self.captured = captured
@@ -4789,6 +4946,9 @@ class _AliasScope:
         if not isinstance(name, str):
             return
         self.versions[name] = self.versions.get(name, 0) + 1
+        if loc is not None and not loc[1] and name not in self.closed:
+            # only a closed list (`_alias_closed_lists`) keeps the fact that its slots are distinct
+            self.distinct.discard(loc[0])
         if loc is not None and (name in self.captured or name in self.declared):
             self.distinct.discard(loc[0])  # code outside the walk can reach the container through the name
         if name in self.declared:
@@ -5036,7 +5196,8 @@ class _AliasScope:
                 continue
             if not _alias_slot_uses(value, name, chains):
                 return False
-        counted = {head[0] for head in self.heads.values()}
+        # the variable and the version its loop's head bound last: a body rebinding makes another version
+        counted = {(head[0], head[1][-1]) for head in self.heads.values() if head[1]}
         for indexes in chains:
             read = tuple(_alias_key(k, self.versions) for k in indexes)
             if any(
@@ -5045,7 +5206,7 @@ class _AliasScope:
                 return False
             # an index that is a variable is told apart from another by its offset only when the variable
             # is the one a `range` loop being walked counts up from zero: any other variable may be negative
-            if any(key[0] == "v" and key[1][0] not in counted for key in read):
+            if any(key[0] == "v" and (key[1][0], key[1][2]) not in counted for key in read):
                 return False
         return bool(chains)
 
@@ -5569,8 +5730,9 @@ class _AliasScope:
         with no step or a positive literal one. The front end writes the builtin as a node of type `Range`
         (a call of a name the program binds stays a `Call`, which is never counted), and the loop generator
         reads the same node. None for any other loop, for a `Range` with a starred argument or a keyword, and
-        when something can rebind the variable: a capture, a `global` or `nonlocal` declaration, or a walrus
-        assignment to it in the loop."""
+        when something can rebind the variable: a capture, a `global` or `nonlocal` declaration, or anything in
+        the loop body (nested functions included) that binds or deletes it (`_alias_rebinds`), a walrus
+        assignment included."""
         target, node = s.get("target"), s.get("iter")
         if not (
             isinstance(target, dict) and target.get("node_type") == "Name" and isinstance(target.get("id"), str)
@@ -5590,6 +5752,8 @@ class _AliasScope:
             for n in _walk_json_nodes(s)
         ):
             return None
+        if _alias_rebinds([s.get("body"), s.get("orelse")], name):
+            return None  # every version of the variable the body sees must be the head's own
         if len(args) == 1:
             return name
         start = _alias_int(args[0])
@@ -5673,6 +5837,8 @@ def check_value_semantics_aliasing(module_json, heap=False):
         if isinstance(cls, dict) and cls.get("_library")
         for fn in _iter_function_defs(cls)
     }
+    # `len` is the builtin everywhere in the module: nothing binds the name, so `len(rows)` reads a length only
+    len_free = "len" not in module_names and not _alias_rebinds(body, "len")
     try:
         id_call = _alias_id_call(body)
         if id_call is not None:
@@ -5686,8 +5852,10 @@ def check_value_semantics_aliasing(module_json, heap=False):
             bound, declared = _alias_scope_names(body)
             # the module's own `for` statements become folds, which never write an element back
             top_fors = {id(s) for s in body if isinstance(s, dict) and s.get("node_type") == "For"}
+            captured = _alias_captured(body)
             _AliasScope(
-                heap, class_names, module_names, _alias_captured(body), bound, declared, top_fors=top_fors,
+                heap, class_names, module_names, captured, bound, declared, top_fors=top_fors,
+                closed=_alias_closed_lists(body, captured | declared, len_free),
             ).run(body)
         for fn in _iter_function_defs(module_json):
             if fn.get("_foreign") or id(fn) in library_fns:
@@ -5696,9 +5864,13 @@ def check_value_semantics_aliasing(module_json, heap=False):
             if heap and not _alias_has_is(fn_body):
                 continue
             bound, declared = _alias_scope_names(fn_body)
+            captured = _alias_captured(fn_body)
             scope = _AliasScope(
-                heap, class_names, module_names, _alias_captured(fn_body),
+                heap, class_names, module_names, captured,
                 bound | _function_arg_names(fn), declared,
+                closed=_alias_closed_lists(
+                    fn_body, _function_arg_names(fn) | captured | declared, len_free and "len" not in bound,
+                ),
             )
             scope.bind_params(fn)
             scope.run(fn_body)
