@@ -10,17 +10,26 @@ import PastaLean.PyAPI.CommonProtocols.Remove
 import PastaLean.PyAPI.CommonProtocols.Update
 import PastaLean.PyAPI.PyPrint
 import PastaLean.PyAPI.Operators
+import PastaLean.PyAPI.SetOrder
 
 namespace PastaLean
 
 /-!
 Python-style sets.
 
-A set is an **insertion-ordered** list (`toList`, the Python-visible iteration order — matching the
-previous list-backed representation exactly) paired with a `Std.HashSet` index (`mem`) used only for
-`in`/`add`, so membership and insertion are O(1) instead of O(n). Every order-observing protocol
-(iteration, `len`, printing, JSON, comprehension) delegates to `toList`, so switching to this
-representation changes only the *speed* of membership, never the observable order or semantics.
+A set is an insertion-ordered `Array` of its elements (`order`) paired with a `Std.HashSet` index (`mem`)
+used for `in`/`add`, so membership and insertion are O(1) instead of O(n).
+
+CPython iterates a set in the slot order of its hash table, which is neither insertion order nor sorted
+order. Every order-observing protocol (iteration, printing, JSON, `pop`, and the element order of the
+set operators' results) therefore reads `PySetObservedOrder.observe s.toList`. For element types CPython
+hashes deterministically (`Int`, `Bool`) that replays the insertions into a model of CPython's table
+(`SetOrder.lean`); for every other element type it is the insertion order. `str` and `bytes` hash with a
+per-process random seed in CPython, so their iteration order has no fixed value to model.
+
+The replay does not model deletions: CPython leaves dummy entries that shift later probes, so a set that
+has had elements removed can iterate differently from CPython. Operations that do not depend on order
+(`len`, membership, equality, subset tests, `sorted`) never read `observe`.
 
 Elements need `BEq` and `Hashable` (Python set elements are hashable anyway). Like the other container
 runtimes these are immutable values: `s.add(x)` rebuilds the set and codegen reassigns the variable.
@@ -36,7 +45,8 @@ variable {α : Type} [BEq α] [Hashable α]
 
 def PySet.empty : PySet α := ⟨#[], ∅⟩
 
-/-- The Python-visible iteration order (insertion order). O(n), evaluated once per observation. -/
+/-- The elements in insertion order. O(n), evaluated once per observation. The Python-visible iteration
+order is `PySetObservedOrder.observe` of this list. -/
 def PySet.toList (s : PySet α) : List α := s.order.toList
 
 instance : Inhabited (PySet α) := ⟨PySet.empty⟩
@@ -48,7 +58,11 @@ def PySet.insert (s : PySet α) (x : α) : PySet α :=
 
 def PySet.contains (s : PySet α) (x : α) : Bool := s.mem.contains x
 
-/-- Build a set from a list, dropping duplicates (used for `{a, b, c}` literals and `set(xs)`). -/
+/-- Build a set from a list, dropping duplicates (used for `{a, b, c}` literals and `set(xs)`). A display
+is replayed in source order, which is CPython's insertion order for a display with a non-constant element
+or at most two elements. CPython builds an all-constant display of more than two elements by merging a
+frozenset constant into a table that is presized only for more than four constants. The model does not
+replay that merge (see `SetOrder.lean`). -/
 def pySetFromList (xs : List α) : PySet α :=
   xs.foldl (fun acc x => acc.insert x) PySet.empty
 
@@ -72,22 +86,33 @@ def pySetRemove (s : PySet α) (x : α) : PySet α :=
 /-- Python `s.clear()`: the empty set. -/
 def pySetClear (_ : PySet α) : PySet α := PySet.empty
 
-/-! ### Binary set operations (`|`, `&`, `-`, `^`), keeping insertion order of the result. -/
+/-! ### Binary set operations (`|`, `&`, `-`, `^`). Each builds its result the way CPython inserts the
+elements, so iterating the result follows CPython's table for the result. -/
 
-/-- Python set union `a | b`: elements in either set (order: `a` then new elements of `b`). -/
-def pySetUnion (a b : PySet α) : PySet α :=
-  b.toList.foldl (fun acc x => acc.insert x) a
+/-- Python set union `a | b`: elements in either set. CPython copies `a` and then inserts the elements
+of `b` in `b`'s iteration order. -/
+def pySetUnion [PySetObservedOrder α] (a b : PySet α) : PySet α :=
+  (PySetObservedOrder.observe b.toList).foldl (fun acc x => acc.insert x) a
 
-/-- Python set intersection `a & b`: elements in both sets. -/
-def pySetIntersection (a b : PySet α) : PySet α :=
-  ⟨a.order.filter (fun x => b.contains x), a.mem.filter (fun x => b.contains x)⟩
+/-- Python set intersection `a & b`: elements in both sets. CPython walks the smaller operand in its
+iteration order (the right-hand one when the sizes are equal) and keeps the elements the other contains. -/
+def pySetIntersection [PySetObservedOrder α] (a b : PySet α) : PySet α :=
+  let (walked, other) := if a.order.size < b.order.size then (a, b) else (b, a)
+  pySetFromList ((PySetObservedOrder.observe walked.toList).filter (fun x => other.contains x))
 
-/-- Python set difference `a - b`: elements of `a` not in `b`. -/
-def pySetDifference (a b : PySet α) : PySet α :=
-  ⟨a.order.filter (fun x => !b.contains x), a.mem.filter (fun x => !b.contains x)⟩
+/-- Python set difference `a - b`: elements of `a` not in `b`. The surviving elements are replayed in
+`a`'s iteration order into a fresh table, which for `a - b` and `a.difference(b)` is CPython's order
+when `len(a) >> 2 <= len(b)`. When `a` is larger, CPython copies `a`'s table and discards the elements
+of `b` in place, and the order can differ; the model does not replay that branch. The statement
+`a -= b` lowers to this function too, but the replay does not model it: CPython runs it in place on
+the table of `a` whatever the sizes (see `SetOrder.lean`). -/
+def pySetDifference [PySetObservedOrder α] (a b : PySet α) : PySet α :=
+  pySetFromList ((PySetObservedOrder.observe a.toList).filter (fun x => !b.contains x))
 
-/-- Python symmetric difference `a ^ b`: elements in exactly one of the two sets. -/
-def pySetSymmetricDifference (a b : PySet α) : PySet α :=
+/-- Python symmetric difference `a ^ b`: elements in exactly one of the two sets. The order is
+approximate: CPython copies `b` and then adds and removes the elements of `a` in place, which leaves
+dummy entries this model does not replay. -/
+def pySetSymmetricDifference [PySetObservedOrder α] (a b : PySet α) : PySet α :=
   pySetUnion (pySetDifference a b) (pySetDifference b a)
 
 /-- Python set equality `a == b`: same elements, order-independent. -/
@@ -110,46 +135,50 @@ def pySetIsDisjoint (a b : PySet α) : Bool := a.toList.all (fun x => !b.contain
 /-- Python `s.update(t)`: absorb `t`'s elements, keeping `s`'s insertion order first. -/
 def pySetUpdate (s t : PySet α) : PySet α := pySetUnion s t
 
-/-! ### Protocol instances — order-observing ones delegate to `toList`; only membership uses `mem`. -/
+/-! ### Protocol instances: order-observing ones read `PySetObservedOrder.observe`; the rest read only
+`toList` or `mem`. -/
 
 instance : PyContains (PySet α) α where contains s x := s.mem.contains x
 instance : PyLen (PySet α) where pyLen s := s.toList.length
-instance : PyIterable (PySet α) α where toPyList s := s.toList
+instance [PySetObservedOrder α] : PyIterable (PySet α) α where
+  toPyList s := PySetObservedOrder.observe s.toList
 instance : PyTruthy (PySet α) where truthy s := !s.toList.isEmpty
 instance : PyClear (PySet α) where pyClear := pySetClear
 instance : PyRemove (PySet α) α where pyRemove := pySetRemove
 instance : PyUpdate (PySet α) (PySet α) where pyUpdate := pySetUpdate
 instance : BEq (PySet α) where beq a b := pySetEq a b
 
-instance [PyPrintable α] : PyPrintable (PySet α) where
+instance [PyPrintable α] [PySetObservedOrder α] : PyPrintable (PySet α) where
   pyStringify s :=
     if s.toList.isEmpty then "set()"
-    else "{" ++ String.intercalate ", " (s.toList.map PyPrintable.pyStringify) ++ "}"
+    else "{" ++ String.intercalate ", " ((PySetObservedOrder.observe s.toList).map PyPrintable.pyStringify) ++ "}"
 
-instance [Lean.ToJson α] : Lean.ToJson (PySet α) where
-  toJson s := Lean.toJson s.toList
+instance [Lean.ToJson α] [PySetObservedOrder α] : Lean.ToJson (PySet α) where
+  toJson s := Lean.toJson (PySetObservedOrder.observe s.toList)
 
 instance [Lean.FromJson α] : Lean.FromJson (PySet α) where
   fromJson? j := do
     let xs ← Lean.fromJson? (α := List α) j
     pure (pySetFromList xs)
 
-instance {m : Type → Type} [Monad m] : ForIn m (PySet α) α where
-  forIn s init f := forIn s.toList init f
+instance {m : Type → Type} [Monad m] [PySetObservedOrder α] : ForIn m (PySet α) α where
+  forIn s init f := forIn (PySetObservedOrder.observe s.toList) init f
 
 /-! The binary set operators reuse the surface names of the integer bitwise operators and `-`. -/
-/-- `set.pop()` removes an arbitrary element: reuse the list logic on `toList`, rebuild the set. -/
-instance : PyPopRestSeq (PySet α) where
-  popRestAt s idx := pySetFromList (PyPopRestSeq.popRestAt s.toList idx)
-instance [Inhabited α] : PyPopValSeq (PySet α) α where
-  popValAt s idx := PyPopValSeq.popValAt s.toList idx
+/-- `set.pop()` removes the first element of the set's iteration order, which is the first live slot of
+CPython's table for a set that has not been popped before. A set's `pop` takes no index, so the index
+the list `pop` default passes is ignored. -/
+instance [PySetObservedOrder α] : PyPopRestSeq (PySet α) where
+  popRestAt s _ := pySetFromList ((PySetObservedOrder.observe s.toList).drop 1)
+instance [Inhabited α] [PySetObservedOrder α] : PyPopValSeq (PySet α) α where
+  popValAt s _ := (PySetObservedOrder.observe s.toList).headD default
 
 /-- `sorted(s)` on a set returns a sorted list (reuse the list sort on `toList`). -/
 instance [Ord α] : PySort (PySet α) α where pySort s := pySort s.toList
 
-instance : PyBitAnd (PySet α) (PySet α) (PySet α) where bitAnd := pySetIntersection
-instance : PyBitOr (PySet α) (PySet α) (PySet α) where bitOr := pySetUnion
-instance : PyBitXor (PySet α) (PySet α) (PySet α) where bitXor := pySetSymmetricDifference
-instance : PyHSub (PySet α) (PySet α) (PySet α) where hSub := pySetDifference
+instance [PySetObservedOrder α] : PyBitAnd (PySet α) (PySet α) (PySet α) where bitAnd := pySetIntersection
+instance [PySetObservedOrder α] : PyBitOr (PySet α) (PySet α) (PySet α) where bitOr := pySetUnion
+instance [PySetObservedOrder α] : PyBitXor (PySet α) (PySet α) (PySet α) where bitXor := pySetSymmetricDifference
+instance [PySetObservedOrder α] : PyHSub (PySet α) (PySet α) (PySet α) where hSub := pySetDifference
 
 end PastaLean

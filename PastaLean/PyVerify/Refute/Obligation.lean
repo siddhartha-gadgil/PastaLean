@@ -514,6 +514,12 @@ partial def litToExpr (τ : Expr) (l : PyLit) : MetaM Expr := do
       let pairTy ← mkAppM ``Prod #[κ, ν]
       let pairs ← kvs.mapM fun (k, v) => do mkAppM ``Prod.mk #[← litToExpr κ k, ← litToExpr ν v]
       mkAppOptM ``Std.HashMap.ofList #[κ, ν, none, none, ← mkListLit pairTy pairs]
+  | some ``PastaLean.PyDict, .dict kvs =>
+      let κ := τ.getArg! 0
+      let ν := τ.getArg! 1
+      let pairTy ← mkAppM ``Prod #[κ, ν]
+      let pairs ← kvs.mapM fun (k, v) => do mkAppM ``Prod.mk #[← litToExpr κ k, ← litToExpr ν v]
+      mkAppOptM ``PastaLean.PyDict.ofList #[κ, ν, none, none, ← mkListLit pairTy pairs]
   | some n, .obj _ fields =>
       -- A user class: its structure constructor, field by field (fields absent from the literal fail).
       let env ← getEnv

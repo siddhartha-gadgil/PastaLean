@@ -91,7 +91,7 @@ partial def functionArgTypeSyntax? (annotationJson : Json) : PygenM (Option (TSy
               if arrayBacked then return some (← `(Array $elemTy))
               else return some (← `(List $elemTy))
           | none => return none
-      -- `defaultdict`/`Counter` are backed by `PyDefaultDict`, not `Std.HashMap`.
+      -- `defaultdict`/`Counter` are backed by `PyDefaultDict`, not `PyDict`.
       | "dict" | "defaultdict" =>
           match sliceJson.getObjValAs? String "node_type" with
           | .ok "Tuple" =>
@@ -103,7 +103,7 @@ partial def functionArgTypeSyntax? (annotationJson : Json) : PygenM (Option (TSy
                   | some keyTy, some valTy =>
                       if container == "defaultdict" then
                         return some (← `(Libraries.collections.PyDefaultDict $keyTy $valTy))
-                      else return some (← `(Std.HashMap $keyTy $valTy))
+                      else return some (← `(PastaLean.PyDict $keyTy $valTy))
                   | _, _ => return none
               | _, _ => return none
           | _ => return none

@@ -551,7 +551,7 @@ def classInitConstructorHeap (className : String) (initJson : Json)
                 let fieldTy := classFieldPyType className noneParams fj
                 let inner? ← match fieldTy with
                   | .list e | .set e => pure (some (← `(List $(← heapElemTypeSyntax e))))
-                  | .dict k vv => pure (some (← `(Std.HashMap $(← heapTypeSyntax k) $(← heapElemTypeSyntax vv))))
+                  | .dict k vv => pure (some (← `(PastaLean.PyDict $(← heapTypeSyntax k) $(← heapElemTypeSyntax vv))))
                   | _ => pure none
                 match inner? with
                 | some inner =>

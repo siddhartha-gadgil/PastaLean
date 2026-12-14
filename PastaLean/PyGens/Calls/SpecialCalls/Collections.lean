@@ -56,7 +56,7 @@ def lowerCollectionsCallTerm? (funcJson : Json) (argsArray : Array Json)
       -- Bare `defaultdict()` has NO factory: a missing key raises `KeyError`, exactly like a plain
       -- dict. Lower to the empty dict `{}` (its key/value types come from TypeInfer / later writes).
       let some argJson := argsArray[0]?
-        | return some (← `($(mkIdent ``Std.HashMap.ofList) []))
+        | return some (← `($(mkIdent ``PastaLean.PyDict.ofList) []))
       -- `defaultdict(lambda: <expr>)`: each missing key reads as `<expr>` (`lambda: 1`, `lambda: inf`,
       -- `lambda: [0]*m`). Modelled by `PyDefaultDict.empty <expr>` — the default is evaluated once at
       -- construction rather than lazily per key, which agrees for a constant/closed default.

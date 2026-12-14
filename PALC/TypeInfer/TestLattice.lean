@@ -194,7 +194,7 @@ private def emitted (t : PyType) : Option String :=
 #guard emitted .int == some "Int"
 #guard emitted (.list .int) == some "List Int"
 #guard emitted (.opt (.cls "TreeNode")) == some "Option TreeNode"
-#guard emitted (.dict .str .int) == some "Std.HashMap String Int"
+#guard emitted (.dict .str .int) == some "PastaLean.PyDict String Int"
 #guard emitted (.tuple [.int, .str]) == some "Int × String"
 #guard emitted .float == some "Rat"
 -- Sets are an insertion-ordered array + hash index in the runtime (`PyAPI/Sets.lean`).

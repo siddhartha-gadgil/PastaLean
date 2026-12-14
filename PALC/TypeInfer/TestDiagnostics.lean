@@ -36,7 +36,7 @@ open Lean TypeInfer
 /-! ### Rendering — Lean types first, the Python type as a line comment -/
 
 #guard PyType.toLeanName (paren := false) (.list (.opt .int)) == "List (Option Int)"
-#guard PyType.toLeanName (paren := false) (.dict .str (.list .int)) == "Std.HashMap String (List Int)"
+#guard PyType.toLeanName (paren := false) (.dict .str (.list .int)) == "PyDict String (List Int)"
 #guard PyType.toLeanName (paren := false) (.fn [.int, .str] .bool) == "Int → String → Bool"
 #guard PyType.toLeanName (paren := false) (.tuple [.int, .str]) == "Int × String"
 

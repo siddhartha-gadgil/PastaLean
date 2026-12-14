@@ -1119,8 +1119,9 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
             `(($(Syntax.mkStrLit n), $(← inlineEffectfulTerm v)))
           let argCodes ← argsArray.mapM inlineEffectfulTerm
           let updateIdent := mkIdent ``PastaLean.pyUpdate
-          -- The keyword pairs go through the list form, so their literals take the dict's value type.
-          let pairsUpdateIdent := mkIdent ``PastaLean.pyDictUpdate
+          -- The keyword pairs go through the list form, so their literals take the dict's value type
+          -- (`PyDictUpdate` covers both `PyDict` and `Std.HashMap`).
+          let pairsUpdateIdent := mkIdent ``PastaLean.PyDictUpdate.update
           return ← mutatingMethodDoElem valueJson fun recv => do
             let base ← match argCodes[0]? with
               | some a => `($updateIdent $recv $a)

@@ -9,6 +9,7 @@ import PastaLean.PyAPI.Lists
 import PastaLean.PyAPI.Arrays
 import PastaLean.PyAPI.Dicts
 import PastaLean.PyAPI.Sets
+import PastaLean.PyAPI.PyDict
 import PastaLean.PyAPI.CommonProtocols
 import PastaLean.PyAPI.Refinement
 import PastaLean.PyAPI.PyAny

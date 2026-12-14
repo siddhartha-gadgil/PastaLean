@@ -33,7 +33,7 @@ partial def heapTypeSyntax (t : TypeInfer.PyType) : PygenM (TSyntax `term) := do
   | .cls n => `(PastaLean.Ref $(mkIdent (← suffixIfUserName n).toName))
   | .list e => `(PastaLean.Ref (List $(← heapElemTypeSyntax e)))
   | .set e  => `(PastaLean.Ref (List $(← heapElemTypeSyntax e)))
-  | .dict k v => `(PastaLean.Ref (Std.HashMap $(← heapTypeSyntax k) $(← heapElemTypeSyntax v)))
+  | .dict k v => `(PastaLean.Ref (PastaLean.PyDict $(← heapTypeSyntax k) $(← heapElemTypeSyntax v)))
   | .opt inner => `(Option $(← heapTypeSyntax inner))
   | .tuple es =>
       match es with
@@ -524,7 +524,7 @@ partial def lowerAgainstType (lower : Json → PygenM (TSyntax `term)) (value : 
     TypeInfer.PyType → PygenM (TSyntax `term)
   | .any => do
       match jsonNodeType? value with
-      -- A literal in an `Any` slot is a boxed, insertion-ordered container, not a `Std.HashMap`/`List`.
+      -- A literal in an `Any` slot is a boxed, insertion-ordered container, not a `PyDict`/`List`.
       | some "Dict" =>
           let ks := (value.getObjValAs? (Array Json) "keys").toOption.getD #[]
           let vs := (value.getObjValAs? (Array Json) "values").toOption.getD #[]

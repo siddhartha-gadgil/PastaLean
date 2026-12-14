@@ -32,3 +32,7 @@ treats a `0`-count (from `cnt[x] -= 1`) as an ABSENT key, so a sliding-window an
   let seen := ((PyDefaultDict.empty (0 : Int)).insert ((1, 2) : Int × Int) 1).insert ((3, 4) : Int × Int) 2
   let copy : Std.HashMap (Int × Int) Int := PastaLean.pyDict seen
   copy.get? ((1, 2) : Int × Int) == some 1 && copy.get? ((3, 4) : Int × Int) == some 2 && copy.size == 2
+
+-- `Counter.update` adds counts instead of storing pairs, and `PyDefaultDict` cannot tell a `Counter`
+-- from a `defaultdict`, so `update` has no instance for it: this must stay a compile error.
+#check_failure PastaLean.pyUpdate (PyDefaultDict.empty (0 : Int) : PyDefaultDict String Int) [("a", 5)]

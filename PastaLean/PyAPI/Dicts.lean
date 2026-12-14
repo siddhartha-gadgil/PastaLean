@@ -1,5 +1,6 @@
 import PastaLean.Imports
 import PastaLean.PyAPI.CommonProtocols.Iterable
+import PastaLean.PyAPI.CommonProtocols.SetItem
 
 namespace PastaLean
 
@@ -48,12 +49,36 @@ def pyDictPop [BEq α] [Hashable α] (m : Std.HashMap α β) (key : α) (default
 def pyDictUpdate [BEq α] [Hashable α] (m : Std.HashMap α β) (updates : List (α × β)) : Std.HashMap α β :=
   updates.foldl (fun acc (k, v) => acc.insert k v) m
 
-/-- The map after `d.setdefault(key, default)`: inserts `default` only when `key` is absent. The
-value it returns (`d[key]` or `default`) is `pyGetD`, so codegen pairs this rest with that value. -/
-def pyDictSetdefaultRest [BEq α] [Hashable α] (m : Std.HashMap α β) (key : α) (default : β) : Std.HashMap α β :=
-  match m.get? key with
+/-- Read-only key lookup, the primitive behind `d.get(key)` and `d.setdefault(key, default)`, over any
+dict-like container. The key and value types are `outParam`s of the container, as for `PySetItem`, so
+`pyGetD d k v` fixes `k` and `v` from `d` alone. `Std.HashMap` is covered here; `PyDict` and
+`PyDefaultDict` add their instances beside their definitions. -/
+class PyMapGet (δ : Type) (κ ν : outParam Type) where
+  get? : δ → κ → Option ν
+
+instance [BEq κ] [Hashable κ] : PyMapGet (Std.HashMap κ ν) κ ν where
+  get? m k := m.get? k
+
+/-- The dict after `d.setdefault(key, default)`: inserts `default` only when `key` is absent. The
+value it returns (`d[key]` or `default`) is `pyGetD`, so codegen pairs this rest with that value. Works
+on any dict-like container with a lookup and an item store (`Std.HashMap`, `PyDict`, `PyDefaultDict`). -/
+def pyDictSetdefaultRest {δ κ ν : Type} [PyMapGet δ κ ν] [PySetItem δ κ ν]
+    (m : δ) (key : κ) (default : ν) : δ :=
+  match PyMapGet.get? m key with
   | some _ => m
-  | none => m.insert key default
+  | none => pySetItem m key default
+
+/-- Containers whose `update(pairs)` stores each pair as `d[k] = v`: `Std.HashMap` here and `PyDict`
+beside its definition. `PyDefaultDict` has no instance: it is also the type of a `Counter`, whose
+`update` adds counts instead of storing values, and the type cannot tell the two apart. `.update` on
+it stays a compile error. The key and value types are `outParam`s, so the pairs of a literal list
+take the dict's types. The public `pyUpdate` is the `PyUpdate` protocol
+(`CommonProtocols/Update.lean`); its `PyDict` instance stores through this class. -/
+class PyDictUpdate (δ : Type) (κ ν : outParam Type) where
+  update : δ → List (κ × ν) → δ
+
+instance [BEq κ] [Hashable κ] : PyDictUpdate (Std.HashMap κ ν) κ ν where
+  update m updates := pyDictUpdate m updates
 
 /--
 Optional form of `dict.get(key)`.
@@ -76,13 +101,15 @@ def pyDictGetD [BEq α] [Hashable α] (m : Std.HashMap α β) (key : α) (defaul
   | some value => value
   | none => default
 
-/-- Public runtime surface for Python `get(key)`. -/
-def pyGetOpt? [BEq α] [Hashable α] (m : Std.HashMap α β) (key : α) : Option β :=
-  pyDictGetOpt? m key
+/-- Public runtime surface for Python `get(key)`, over any dict-like container (`PyMapGet`). -/
+def pyGetOpt? {δ κ ν : Type} [PyMapGet δ κ ν] (m : δ) (key : κ) : Option ν :=
+  PyMapGet.get? m key
 
-/-- Public runtime surface for Python `get(key, default)`. -/
-def pyGetD [BEq α] [Hashable α] (m : Std.HashMap α β) (key : α) (default : β) : β :=
-  pyDictGetD m key default
+/-- Public runtime surface for Python `get(key, default)`, over any dict-like container (`PyMapGet`). -/
+def pyGetD {δ κ ν : Type} [PyMapGet δ κ ν] (m : δ) (key : κ) (default : ν) : ν :=
+  match PyMapGet.get? m key with
+  | some value => value
+  | none => default
 
 
 theorem pyDict_length_eq_items_length [BEq α] [EquivBEq α] [Hashable α] [LawfulHashable α](m : Std.HashMap α β) :

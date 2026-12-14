@@ -39,7 +39,7 @@ partial def PyType.toLeanName (paren : Bool := false) : PyType → String
   | .list e => wrap paren s!"List {toLeanName true e}"
   | .set e => wrap paren s!"PySet {toLeanName true e}"
   | .opt e => wrap paren s!"Option {toLeanName true e}"
-  | .dict k v => wrap paren s!"Std.HashMap {toLeanName true k} {toLeanName true v}"
+  | .dict k v => wrap paren s!"PyDict {toLeanName true k} {toLeanName true v}"
   | .tuple es =>
       match es with
       | [] => "Unit"

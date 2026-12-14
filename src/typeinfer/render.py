@@ -19,6 +19,7 @@ _SCALAR_PY = {
 _CONTAINER_PY = {
     "List": "list", "list": "list",
     "Dict": "dict", "dict": "dict", "Std.HashMap": "dict",
+    "PyDict": "dict", "PastaLean.PyDict": "dict",
     "PyDefaultDict": "defaultdict", "Counter": "Counter",
     "Set": "set", "set": "set", "frozenset": "frozenset",
     "Tuple": "tuple", "tuple": "tuple",

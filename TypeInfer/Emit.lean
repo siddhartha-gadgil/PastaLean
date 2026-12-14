@@ -42,10 +42,11 @@ partial def toTypeSyntax? [Monad m] [MonadQuotation m]
   | .opt e => do
       let some inner ← toTypeSyntax? floatTy anyTy e | return none
       return some (← `(Option $inner))
+  -- Dicts keep insertion order: a key array + hash map (`PyAPI/PyDict.lean`), as sets do above.
   | .dict k v => do
       let some key ← toTypeSyntax? floatTy anyTy k | return none
       let some val ← toTypeSyntax? floatTy anyTy v | return none
-      return some (← `(Std.HashMap $key $val))
+      return some (← `(PastaLean.PyDict $key $val))
   | .tuple es => do
       let mut parts := #[]
       for e in es do

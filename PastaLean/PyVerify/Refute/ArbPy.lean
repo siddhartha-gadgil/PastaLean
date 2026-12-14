@@ -2,12 +2,14 @@ import PastaLean.PyVerify.Refute.Arb
 import PastaLean.PyAPI.PyAny
 import PastaLean.PyAPI.Sets
 import PastaLean.PyAPI.Dicts
+import PastaLean.PyAPI.PyDict
 
 /-!
 # Generators for PastaLean's own runtime types
 
-Dicts (`Std.HashMap`), sets (`PySet`, insertion-ordered) and untyped values (`PyAny`). A dict reads back
-in its Lean iteration order; CPython rebuilds it in that order, so any difference in how the two
+Dicts (`PyDict`, insertion-ordered, and the older `Std.HashMap`), sets (`PySet`, insertion-ordered) and
+untyped values (`PyAny`). A `PyDict` reads back in insertion order, which is the order CPython rebuilds
+it in; a `Std.HashMap` reads back in its Lean iteration order, so any difference in how the two
 iterate shows up as a fidelity finding rather than being hidden.
 -/
 
@@ -80,5 +82,24 @@ instance [PyArb κ] [PyArb ν] [BEq κ] [Hashable κ] : PyArb (Std.HashMap κ ν
       if let some k := keys[i.val]? then return m.insert k (← PyArb.arb)
     return Std.HashMap.ofList (← PyArb.mutate m.toList)
   enum d lim := ((PyArb.enum d lim : List (List (κ × ν))).map Std.HashMap.ofList).take lim
+
+instance [ToPyLit κ] [ToPyLit ν] [BEq κ] [Hashable κ] : ToPyLit (PyDict κ ν) where
+  toLit m := .dict (m.toPairs.map fun (k, v) => (ToPyLit.toLit k, ToPyLit.toLit v))
+instance [PyArb κ] [PyArb ν] [BEq κ] [Hashable κ] : PyArb (PyDict κ ν) where
+  arb := do
+    -- a third of the time, keys are a subset of the program's literals (`d["age1"]`, `d["age2"]`)
+    let keys := (PyArb.fromPool () : List κ)
+    if !keys.isEmpty && (← Gen.choose Nat 0 2 (by omega)).val == 0 then
+      let picked ← keys.filterM fun _ => Gen.chooseAny Bool
+      return PyDict.ofList (← picked.mapM fun k => do return (k, ← (PyArb.arb : Gen ν)))
+    return PyDict.ofList (← (PyArb.arb : Gen (List (κ × ν))))
+  shrink m := (PyArb.shrink m.toPairs).map PyDict.ofList
+  mutate m := do
+    let keys := (PyArb.fromPool () : List κ)
+    if !keys.isEmpty && (← Gen.choose Nat 0 3 (by omega)).val == 0 then
+      let i ← Gen.choose Nat 0 (keys.length - 1) (by omega)
+      if let some k := keys[i.val]? then return m.insert k (← PyArb.arb)
+    return PyDict.ofList (← PyArb.mutate m.toPairs)
+  enum d lim := ((PyArb.enum d lim : List (List (κ × ν))).map PyDict.ofList).take lim
 
 end PastaLean.Refute

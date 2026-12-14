@@ -294,8 +294,8 @@ def dictCompSyntax : (kind : SyntaxNodeKind) → Json →
     PygenM (TSyntax kind)
   | `term, json => do
       -- A dict comprehension `{k: v for x in …}` lowers like a list comprehension whose element
-      -- is the pair `(k, v)`, producing a `List (κ × ν)`, then builds a hash map from the pairs
-      -- (later keys overwrite earlier ones, matching Python).
+      -- is the pair `(k, v)`, producing a `List (κ × ν)`, then builds an insertion-ordered dict from
+      -- the pairs (a repeated key keeps its first position and takes its last value, as in Python).
       let .ok keyJson := json.getObjValAs? Json "key" | throwError
         s!"DictComp node does not have a 'key' field: {json}"
       let .ok valueJson := json.getObjValAs? Json "value" | throwError
@@ -306,7 +306,7 @@ def dictCompSyntax : (kind : SyntaxNodeKind) → Json →
       let pairElt := Json.mkObj [("node_type", Json.str "Tuple"),
         ("elts", Json.arr #[keyJson, valueJson])]
       let pairsCode ← lowerComprehensionClauses pairElt generatorsJson.toList
-      `($(mkIdent ``Std.HashMap.ofList) $pairsCode)
+      `($(mkIdent ``PastaLean.PyDict.ofList) $pairsCode)
   | _, _ => throwError s!"Unsupported syntax category for DictComp node"
 
 @[pygen "Range"]

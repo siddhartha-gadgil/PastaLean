@@ -1,4 +1,5 @@
 import PastaLean.PyAPI.Dicts
+import PastaLean.PyAPI.PyDict
 import PastaLean.PyAPI.CommonProtocols.Length
 import PastaLean.PyAPI.CommonProtocols.Mapping
 import PastaLean.PyAPI.CommonProtocols.Pop
@@ -111,3 +112,57 @@ private def itemStrings (m : Std.HashMap String Int) : List String :=
 #guard_msgs in
 #eval pySetSubset (pySetFromList (pyKeys (Std.HashMap.ofList [("d", 4), ("b", 9)] : Std.HashMap String Int)))
   (pySetFromList (pyKeys (Std.HashMap.ofList [("a", 1), ("b", 2), ("c", 3)] : Std.HashMap String Int)))
+
+/-! `PyDict` keeps insertion order: a key's position is fixed by its first insertion, an update keeps
+it, and deleting a key and inserting it again moves it to the end. -/
+
+private def abcDict : PyDict String Int := PyDict.ofList [("a", 1), ("b", 2), ("c", 3)]
+
+-- A repeated key keeps its first position and takes its last value.
+#guard pyItems (PyDict.ofList [("b", 2), ("a", 1), ("b", 10)] : PyDict String Int) == [("b", 10), ("a", 1)]
+#guard pyItems (pyDictOf ([("y", 1), ("x", 2), ("y", 9)] : List (String × Int)) : PyDict String Int) == [("y", 9), ("x", 2)]
+
+-- Updating a key keeps its position; a new key goes at the end.
+#guard pyItems (pySetItem abcDict "b" 9) == [("a", 1), ("b", 9), ("c", 3)]
+#guard pyKeys (pySetItem abcDict "z" 0) == ["a", "b", "c", "z"]
+#guard pyAnys (pySetItem abcDict "a" 7) == [7, 2, 3]
+
+-- Deleting a key and inserting it again moves it to the end.
+#guard pyItems (pySetItem (pyDelItem abcDict "a") "a" 5) == [("b", 2), ("c", 3), ("a", 5)]
+#guard pyLen (pyDelItem abcDict "b") == 2
+
+-- Iteration, membership and lookup.
+#guard pyIter abcDict == ["a", "b", "c"]
+#guard pyContains abcDict "b" && !pyContains abcDict "z"
+#guard pyGetItem abcDict "b" == 2
+#guard pyGetD abcDict "c" 0 == 3
+#guard pyGetD abcDict "z" 0 == 0
+#guard pyGetOpt? abcDict "a" == some 1
+#guard pyGetOpt? abcDict "z" == (none : Option Int)
+
+-- setdefault, update and pop.
+#guard pyItems (pyDictSetdefaultRest abcDict "z" 7) == [("a", 1), ("b", 2), ("c", 3), ("z", 7)]
+#guard pyItems (pyDictSetdefaultRest abcDict "a" 7) == [("a", 1), ("b", 2), ("c", 3)]
+#guard pyItems (pyUpdate abcDict ([("d", 4), ("a", 9)] : List (String × Int))) ==
+  [("a", 9), ("b", 2), ("c", 3), ("d", 4)]
+#guard pyKeys (pyDictPopRest abcDict "a") == ["b", "c"]
+#guard pyDictPopValue abcDict "b" 0 == 2
+
+-- `sorted(d)` sorts the keys, and `clear()` empties the dict.
+#guard pySort (PyDict.ofList [("b", 1), ("a", 2)] : PyDict String Int) == ["a", "b"]
+#guard pyLen (pyClear abcDict) == 0
+
+-- Equality ignores order. Printing, and boxing (what `json.dumps` reads), follow insertion order.
+#guard (PyDict.ofList [("a", 1), ("b", 2)] : PyDict String Int) == PyDict.ofList [("b", 2), ("a", 1)]
+#guard !((PyDict.ofList [("a", 1)] : PyDict String Int) == PyDict.ofList [("a", 2)])
+#guard pyPrintStr (PyDict.ofList [("b", 2), ("a", 1)] : PyDict String Int) == "{'b': 2, 'a': 1}"
+#guard pyPrintStr (PyDict.empty : PyDict String Int) == "{}"
+#guard PyAny.toStr false (toValue (PyDict.ofList [("b", 2), ("a", 1)] : PyDict String Int)) == "{'b': 2, 'a': 1}"
+
+-- Lean's `getElem!`, which codegen emits for a key written as a negated attribute or element, reads the
+-- dict as `d[k]` does.
+private def signDict : PyDict Int String := PyDict.ofList [(-1, "minus"), (1, "plus")]
+
+#guard getElem! signDict (-1 : Int) == "minus"
+#guard getElem? signDict (-1 : Int) == some "minus"
+#guard getElem? signDict (2 : Int) == (none : Option String)
