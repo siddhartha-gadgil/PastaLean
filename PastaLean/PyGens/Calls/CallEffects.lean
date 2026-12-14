@@ -182,6 +182,10 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
           let arg0 ← inlineEffectfulTerm argsArray[0]!
           if argsArray.size == 2 then
             `($(mkIdent ``pyIntBase) $arg0 $(← inlineEffectfulTerm argsArray[1]!))
+          else if isRaisingOpJson json then
+            -- `int(x)` the driver marked `_raising_op`: the raising cast, awaited here because this
+            -- branch returns before the generic await below.
+            `((← $(mkIdent ``PastaLean.pyIntE):term $arg0))
           else
             `($(mkIdent ``pyInt) $arg0)
       | _, _ =>
@@ -260,8 +264,10 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
                     heapAwait := heap
                 | none =>
                     -- A builtin's lowering claims the name only when the user did not bind it.
+                    -- `float(x)` and `next(iter(xs))` the driver marked `_raising_op` take their raising
+                    -- form; the await below applies because the node is stamped.
                     let builtin? ← match userBound? with
-                      | none => builtinMappedName? funcName
+                      | none => builtinCallName? (isRaisingOpJson json) funcName
                       | some _ => pure none
                     match builtin? with
                     | some mappedName => funcTerm := (mkIdent mappedName : TSyntax `term)
@@ -301,7 +307,11 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
         s!"FormattedValue node does not have a 'value' field or it is not a JSON value: {json}"
       let valueCode ← inlineEffectfulTerm valueJson
       let toStringIdent := mkIdent ``toString
-      `($toStringIdent $valueCode)
+      -- A `:.2f`-style format spec formats the awaited value, as the pure f-string lowering does
+      -- (`joinedInterpTerm`); without it the spec would be dropped when the value is awaited.
+      match json.getObjValAs? String "format_spec" with
+      | .ok spec => `($(mkIdent ``PastaLean.pyFormatSpec) $valueCode $(Syntax.mkStrLit spec))
+      | .error _ => `($toStringIdent $valueCode)
   | "JoinedStr" => do
       let .ok valuesJson := json.getObjValAs? Json "values" | throwError
         s!"JoinedStr node does not have a 'values' field or it is not a JSON value: {json}"
@@ -322,6 +332,8 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
       let .ok rightJson := json.getObjValAs? Json "right" | throwError s!"BinOp node missing 'right': {json}"
       let leftCode ← inlineEffectfulTerm leftJson
       let rightCode ← inlineEffectfulTerm rightJson
+      -- A division the driver marked as observable (`_raising_op`): the raising form, awaited in place.
+      if let some t ← raisingBinOpTerm? json op leftCode rightCode then return ← `((← $t:term))
       let t ← binOpApplyTerm op leftCode rightCode
       -- An operator dunder that raises (`effect_mode` stamped by TypeInfer) yields an action.
       if (json.getObjValAs? String "effect_mode").toOption.isSome then `((← $t:term)) else pure t
@@ -378,7 +390,11 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
       let .ok sliceJson := json.getObjValAs? Json "slice" | throwError
         s!"Subscript node does not have a 'slice' field: {json}"
       let valueCode ← inlineEffectfulTerm valueJson
-      subscriptTermFromValue valueJson sliceJson valueCode
+      -- A read the driver marked as observable (`_raising_op`): the raising read, awaited in place.
+      if isRaisingOpJson json then
+        let t ← raisingSubscriptTerm valueJson sliceJson valueCode
+        `((← $t:term))
+      else subscriptTermFromValue valueJson sliceJson valueCode
   | "Tuple" | "List" => do
       let elts := (json.getObjValAs? (Array Json) "elts").toOption.getD #[]
       if elts.any (jsonNodeType? · == some "Starred") then return ← getCode json `term

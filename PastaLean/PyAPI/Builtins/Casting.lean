@@ -10,8 +10,8 @@ namespace PastaLean
 /--
 Typeclass for Python-style `int(...)` coercions used by translated code.
 
-This intentionally keeps the current CP-oriented behavior forgiving: invalid strings
-become `0` instead of raising, so `int(input())` stays simple in the current subset.
+This is the total form: an invalid string is a `pyPanic` (`ValueError`, logically `0`), so a program
+that never observes the exception still runs. `PyIntCastE` is the raising form.
 -/
 class PyIntCast (α : Type) where
   pyInt : α → Int
@@ -80,6 +80,28 @@ instance : PyIntCast String where
 /-- Python `int(x)` on a float truncates toward zero (e.g. `int(n ** 0.5)`). -/
 instance : PyIntCast Float where
   pyInt := pyFloatToInt
+
+/-- The raising form of `PyIntCast`: text that is not an integer literal is an `Except.error` carrying
+Python's `ValueError`. A type that only has the total cast forwards to it. Codegen emits it only where
+the program can observe the exception. -/
+class PyIntCastE (α : Type) where
+  pyIntE : α → Except PyException Int
+
+instance (priority := low) {α : Type} [PyIntCast α] : PyIntCastE α where
+  pyIntE x := .ok (pyInt x)
+
+instance : PyIntCastE String where
+  pyIntE s :=
+    match pyParseIntLiteral? s with
+    | some n => .ok n
+    | none => .error (PyException.Raise "ValueError" s!"invalid literal for int() with base 10: {pyReprString s}")
+
+/-- `int(x)`, raising `ValueError` through the surrounding exception monad. -/
+def pyIntE {α : Type} {m : Type → Type} [PyIntCastE α] [Monad m] [MonadExcept PyException m]
+    (x : α) : m Int :=
+  match PyIntCastE.pyIntE x with
+  | .ok v => pure v
+  | .error e => throw e
 
 /-- Python `int(s, base)`: parse the string `s` as an integer in `base` (2–36), with an optional
 sign and the usual `0x`/`0b`/`0o` prefix for base 16/2/8. Malformed input yields `0`. -/
@@ -210,6 +232,30 @@ private def parseFloatString (s : String) : Float :=
 instance : PyFloatCast String where
   pyFloat s := pyParseFloat s
 
+/-- The raising form of `PyFloatCast`: text that is not a float literal is an `Except.error` carrying
+Python's `ValueError`. A type that only has the total cast forwards to it. -/
+class PyFloatCastE (α : Type) where
+  pyFloatE : α → Except PyException Float
+
+instance (priority := low) {α : Type} [PyFloatCast α] : PyFloatCastE α where
+  pyFloatE x := .ok (pyFloat x)
+-- As with `PyFloatCast Int`: an otherwise-unconstrained `pyFloatE x` defaults to `Int`.
+@[default_instance]
+instance : PyFloatCastE Int where pyFloatE x := .ok (floatOfInt x)
+
+instance : PyFloatCastE String where
+  pyFloatE s :=
+    match pyParseFloat? s with
+    | some r => .ok r
+    | none => .error (PyException.Raise "ValueError" s!"could not convert string to float: {pyReprString s}")
+
+/-- `float(x)` in the run twin, raising `ValueError` through the surrounding exception monad. -/
+def pyFloatE {α : Type} {m : Type → Type} [PyFloatCastE α] [Monad m] [MonadExcept PyException m]
+    (x : α) : m Float :=
+  match PyFloatCastE.pyFloatE x with
+  | .ok v => pure v
+  | .error e => throw e
+
 /-- Python true division `a / b` in the run twin, which always yields a float. Two ints divide
 exactly and round once (as CPython does); anything else widens the left operand to `Float` first. -/
 class PyTrueDiv (α β : Type) where
@@ -228,6 +274,15 @@ instance : PyTrueDiv Int Bool := ⟨fun a b => pyIntTrueDiv a (if b then 1 else 
 
 /-- Python `a / b` in the run twin. -/
 def pyTrueDiv {α β : Type} [PyTrueDiv α β] (a : α) (b : β) : Float := PyTrueDiv.trueDiv a b
+
+/-- Python `a / b` in the run twin, raising `ZeroDivisionError` on a zero divisor. -/
+def pyTrueDivE {α β : Type} {m : Type → Type} [PyTrueDiv α β] [PyIsZero β] [PyFloatLike α]
+    [PyFloatLike β] [Monad m] [MonadExcept PyException m] (a : α) (b : β) : m Float :=
+  if PyIsZero.isZero b then
+    throw (PyException.Raise "ZeroDivisionError"
+      (if PyFloatLike.isFloat a || PyFloatLike.isFloat b then "float division by zero"
+       else "division by zero"))
+  else pure (pyTrueDiv a b)
 
 /-! ## Exact-mode `float(...)` → `ℚ`
 
@@ -308,7 +363,7 @@ private def parseRatString (s : String) : Rat :=
   -- the literal `float('inf')`, which lowers to `pyRatNonFinite`. Routing through it keeps them
   -- consistent (and makes `nan` fail loudly there rather than silently becoming `0`).
   if tl == "inf" || tl == "+inf" || tl == "infinity" || tl == "-inf" || tl == "-infinity"
-     || tl == "+infinity" || tl == "nan" || tl == "-nan" then pyRatNonFinite t
+     || tl == "+infinity" || tl == "nan" || tl == "-nan" || tl == "+nan" then pyRatNonFinite t
   else
     let (neg, body) :=
       if t.startsWith "-" then (true, (t.drop 1).toString)
@@ -338,6 +393,38 @@ private def parseRatString (s : String) : Rat :=
     let v := base * scale
     if neg then -v else v
 
-instance : PyRatCast String where pyRat s := parseRatString s
+/-- Exact-mode `float(s)` on text: `none` exactly where Python (and `pyParseFloat?`) rejects it, else the
+exact rational. Underscore separators are dropped first, since `parseRatString` does not read them. -/
+def pyParseRat? (s : String) : Option Rat :=
+  if (pyParseFloat? s).isSome then
+    some (parseRatString (String.ofList (s.toList.filter (· != '_'))))
+  else none
+
+instance : PyRatCast String where
+  pyRat s :=
+    match pyParseRat? s with
+    | some q => q
+    | none => pyPanic s!"ValueError: could not convert string to float: {pyReprString s}"
+
+/-- The raising form of `PyRatCast`: text that is not a float literal is an `Except.error` carrying
+Python's `ValueError`. A type that only has the total cast forwards to it. -/
+class PyRatCastE (α : Type) where
+  pyRatE : α → Except PyException Rat
+
+instance (priority := low) {α : Type} [PyRatCast α] : PyRatCastE α where
+  pyRatE x := .ok (pyRat x)
+
+instance : PyRatCastE String where
+  pyRatE s :=
+    match pyParseRat? s with
+    | some q => .ok q
+    | none => .error (PyException.Raise "ValueError" s!"could not convert string to float: {pyReprString s}")
+
+/-- `float(x)` in the exact twin, raising `ValueError` through the surrounding exception monad. -/
+def pyRatE {α : Type} {m : Type → Type} [PyRatCastE α] [Monad m] [MonadExcept PyException m]
+    (x : α) : m Rat :=
+  match PyRatCastE.pyRatE x with
+  | .ok v => pure v
+  | .error e => throw e
 
 end PastaLean

@@ -1,5 +1,6 @@
 import PastaLean.Imports
 import PastaLean.PyAPI.PyPanic
+import PastaLean.PyAPI.Core
 import PastaLean.PyAPI.FloatOps
 import PastaLean.PyAPI.TasteIngr
 
@@ -210,7 +211,9 @@ instance (priority := high) : PyModulo Int Nat Int where hMod a b := pyMod a (b 
 
 /-- Python `%` on rationals: the result takes the *divisor's* sign (`a - b·⌊a/b⌋`), unlike Lean's
 truncating `%`. So `(-5.5 : ℚ) % 2 = 0.5`. -/
-def pyRatMod (a b : Rat) : Rat := if b == 0 then a else a - b * ((⌊a / b⌋ : Int) : Rat)
+def pyRatMod (a b : Rat) : Rat :=
+  if b == 0 then pyRaiseOr "ZeroDivisionError: integer modulo by zero" a
+  else a - b * ((⌊a / b⌋ : Int) : Rat)
 
 /-- Python `%` on floats (floored, divisor-signed) — see `pyRatMod`. -/
 def pyFloatMod (a b : Float) : Float := pyFloatModPy a b
@@ -466,7 +469,10 @@ instance : PyFloorDiv Int Int Int where
 only auto-derives `+ - * /`, so each `//` pair is spelled out. Result type follows Python: a float
 operand keeps the result float, otherwise it stays in the integer/rational domain. -/
 instance : PyFloorDiv Float Float Float where floorDiv := pyFloatFloorDivPy
-instance : PyFloorDiv Rat Rat Rat where floorDiv a b := if b == 0 then a else ((⌊a / b⌋ : Int) : Rat)
+instance : PyFloorDiv Rat Rat Rat where
+  floorDiv a b :=
+    if b == 0 then pyRaiseOr "ZeroDivisionError: integer division or modulo by zero" a
+    else ((⌊a / b⌋ : Int) : Rat)
 instance : PyFloorDiv Nat Nat Nat where floorDiv a b := a / b
 -- Float with an integer operand → Float (Python promotes).
 instance : PyFloorDiv Float Int Float where floorDiv a b := pyFloatFloorDivPy a (pyIntToFloat b)
@@ -474,16 +480,83 @@ instance : PyFloorDiv Int Float Float where floorDiv a b := pyFloatFloorDivPy (p
 instance : PyFloorDiv Float Nat Float where floorDiv a b := pyFloatFloorDivPy a (pyIntToFloat (b : Int))
 instance : PyFloorDiv Nat Float Float where floorDiv a b := pyFloatFloorDivPy (pyIntToFloat (a : Int)) b
 -- Rat with an integer operand → Rat (exact mode).
-instance : PyFloorDiv Rat Int Rat where floorDiv a b := if b == 0 then a else ((⌊a / (b : Rat)⌋ : Int) : Rat)
-instance : PyFloorDiv Int Rat Rat where floorDiv a b := if b == 0 then (a : Rat) else ((⌊(a : Rat) / b⌋ : Int) : Rat)
-instance : PyFloorDiv Rat Nat Rat where floorDiv a b := if b == 0 then a else ((⌊a / (b : Rat)⌋ : Int) : Rat)
-instance : PyFloorDiv Nat Rat Rat where floorDiv a b := if b == 0 then (a : Rat) else ((⌊(a : Rat) / b⌋ : Int) : Rat)
+instance : PyFloorDiv Rat Int Rat where
+  floorDiv a b :=
+    if b == 0 then pyRaiseOr "ZeroDivisionError: integer division or modulo by zero" a
+    else ((⌊a / (b : Rat)⌋ : Int) : Rat)
+instance : PyFloorDiv Int Rat Rat where
+  floorDiv a b :=
+    if b == 0 then pyRaiseOr "ZeroDivisionError: integer division or modulo by zero" (a : Rat)
+    else ((⌊(a : Rat) / b⌋ : Int) : Rat)
+instance : PyFloorDiv Rat Nat Rat where
+  floorDiv a b :=
+    if b == 0 then pyRaiseOr "ZeroDivisionError: integer division or modulo by zero" a
+    else ((⌊a / (b : Rat)⌋ : Int) : Rat)
+instance : PyFloorDiv Nat Rat Rat where
+  floorDiv a b :=
+    if b == 0 then pyRaiseOr "ZeroDivisionError: integer division or modulo by zero" (a : Rat)
+    else ((⌊(a : Rat) / b⌋ : Int) : Rat)
 -- Nat/Int mixes → Int (floored).
 instance : PyFloorDiv Nat Int Int where floorDiv a b := if b == 0 then (a : Int) else Int.fdiv (a : Int) b
 instance : PyFloorDiv Int Nat Int where floorDiv a b := if b == 0 then a else Int.fdiv a (b : Int)
 -- Bool coerces to int (`True // 2 = 0`).
 instance : PyFloorDiv Bool Int Int where floorDiv a b := if b == 0 then pyBoolToInt a else Int.fdiv (pyBoolToInt a) b
 instance : PyFloorDiv Int Bool Int where floorDiv a b := if pyBoolToInt b == 0 then a else Int.fdiv a (pyBoolToInt b)
+
+/-! The raising forms of `/`, `//` and `%`: a zero divisor raises `ZeroDivisionError` through the
+surrounding exception monad instead of the total operator's `pyPanic` default, with CPython's message
+(`float division by zero` and the like when either operand is a float). Codegen emits them only where
+the program can observe the exception (inside a `try` body, or in a function it calls). -/
+
+/-- Is this divisor zero, as Python decides when it raises `ZeroDivisionError`? -/
+class PyIsZero (β : Type) where
+  isZero : β → Bool
+
+instance : PyIsZero Int := ⟨fun b => b == 0⟩
+instance : PyIsZero Nat := ⟨fun b => b == 0⟩
+instance : PyIsZero Rat := ⟨fun b => b == 0⟩
+instance : PyIsZero Float := ⟨fun b => b == 0.0⟩
+instance : PyIsZero Bool := ⟨fun b => b == false⟩
+-- A type with no instance of its own never reports a zero divisor, so the raising forms then act
+-- like the total ones.
+instance (priority := low) {β : Type} : PyIsZero β := ⟨fun _ => false⟩
+
+/-- Is this operand a Python `float` (`Float` in the run twin, `Rat` in the exact twin)? CPython's
+`ZeroDivisionError` message names the float operation when either operand is one. -/
+class PyFloatLike (α : Type) where
+  isFloat : α → Bool
+
+instance : PyFloatLike Float := ⟨fun _ => true⟩
+instance : PyFloatLike Rat := ⟨fun _ => true⟩
+-- Every other operand type (`Int`, `Nat`, `Bool`) is an `int` to Python.
+instance (priority := low) {α : Type} : PyFloatLike α := ⟨fun _ => false⟩
+
+/-- `a // b`, raising `ZeroDivisionError` on a zero divisor. -/
+def pyFloorDivE {α β γ : Type} {m : Type → Type} [PyFloorDiv α β γ] [PyIsZero β] [PyFloatLike α]
+    [PyFloatLike β] [Monad m] [MonadExcept PyException m] (a : α) (b : β) : m γ :=
+  if PyIsZero.isZero b then
+    throw (PyException.Raise "ZeroDivisionError"
+      (if PyFloatLike.isFloat a || PyFloatLike.isFloat b then "float floor division by zero"
+       else "integer division or modulo by zero"))
+  else pure (pyFloorDiv a b)
+
+/-- `a % b`, raising `ZeroDivisionError` on a zero divisor. -/
+def pyModE {α β γ : Type} {m : Type → Type} [PyModulo α β γ] [PyIsZero β] [PyFloatLike α]
+    [PyFloatLike β] [Monad m] [MonadExcept PyException m] (a : α) (b : β) : m γ :=
+  if PyIsZero.isZero b then
+    throw (PyException.Raise "ZeroDivisionError"
+      (if PyFloatLike.isFloat a || PyFloatLike.isFloat b then "float modulo by zero"
+       else "integer modulo by zero"))
+  else pure (a %ₚ b)
+
+/-- `a / b` (exact twin), raising `ZeroDivisionError` on a zero divisor. -/
+def pyDivE {α β γ : Type} {m : Type → Type} [PyHDiv α β γ] [PyIsZero β] [PyFloatLike α]
+    [PyFloatLike β] [Monad m] [MonadExcept PyException m] (a : α) (b : β) : m γ :=
+  if PyIsZero.isZero b then
+    throw (PyException.Raise "ZeroDivisionError"
+      (if PyFloatLike.isFloat a || PyFloatLike.isFloat b then "float division by zero"
+       else "division by zero"))
+  else pure (a /ₚ b)
 
 /-!
 Python-style integer bitwise operators, modelling Python's infinite two's-complement (`-1 & 15 = 15`,

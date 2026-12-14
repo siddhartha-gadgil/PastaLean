@@ -172,6 +172,12 @@ def pyListGetItem {α : Type} [Inhabited α] (xs : List α) (idx : Int) : α :=
       | some value => value
       | none => PastaLean.pyPanic "IndexError: list index out of range"
 
+/-- `xs[idx]` with Python's negative indexing, or `none` where Python raises `IndexError`. -/
+def pyListGetItem? {α : Type} (xs : List α) (idx : Int) : Option α :=
+  let lenInt : Int := xs.length
+  let trueIdx := if idx < 0 then lenInt + idx else idx
+  if trueIdx < 0 || trueIdx >= lenInt then none else xs[trueIdx.toNat]?
+
 /-- Python-style slicing for lists. -/
 def pyListSlice {α : Type} (xs : List α) (start : Option Int) (stop : Option Int) : List α :=
   let len := xs.length

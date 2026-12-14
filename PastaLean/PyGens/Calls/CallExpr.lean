@@ -522,6 +522,10 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
       | _ => throwError s!"Call node 'args' field is not an array: {argsJson}"
     -- mutable: the `startswith`/`endswith` arm below replaces a one-element affix tuple by its element
     let mut argsArray := argsArray
+    -- A call the driver marked `_raising_op` takes its raising form, an action that the consumer
+    -- awaits. An `IO` argument is bound in a wrapper typed `IO`, which cannot host the exception, so
+    -- such a call keeps its total form on this path; the effect-inlining path awaits both in place.
+    let raisingForm := isRaisingOpJson json && !(argsArray.toList.any basicJsonUsesIOEffect)
     if let some nonFinite ← nonFiniteFloatTerm? funcJson argsArray then
       -- Ascribe the polymorphic sentinel to its inferred `_ty` when TypeInfer pinned one (e.g. a
       -- `float('inf')` element of a list appended to a `list[int]` slot → `(pyNonFinite "inf" : ℤ)`),
@@ -803,6 +807,11 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
             -- `int(a > b)` casts a VALUE, so its argument is `Bool`, not `Prop`, even inside an `if`
             -- test (`if int(cmp):`) — re-lower in value context so a comparison becomes `Bool`.
             let intArgsCodes ← withPropCondition false (argsArray.mapM (getCode · `term))
+            -- An `int(x)` the driver marked `_raising_op` is the raising cast: an action that the
+            -- consumer awaits, so it is built as an action rather than as a pure application.
+            if raisingForm && argsArray.size == 1 then
+              return ← buildIOActionApplicationFromArgs argsArray intArgsCodes fun resolvedArgs =>
+                `($(mkIdent ``PastaLean.pyIntE) $(resolvedArgs[0]!))
             return ← buildIOPureApplicationFromArgs argsArray intArgsCodes fun resolvedArgs => do
               -- `int(s, base)` parses a string in the given radix; `int(x)` is the plain cast.
               if resolvedArgs.size == 2 then
@@ -991,7 +1000,7 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
               argsCodes ← derefBuiltinArgCodes argsArray argsCodes
               return ← buildIOPureApplicationFromArgs argsArray argsCodes fun resolvedArgs => do
                 foldBinaryOverArgs foldIdent dir resolvedArgs
-            else match ← builtinMappedName? funcName with
+            else match ← builtinCallName? raisingForm funcName with
             | some mappedName =>
                 -- A mapped builtin (`sum`, `reversed`, `enumerate`, …) consumes its iterable by value;
                 -- deref container-ref args so it sees contents, not the `Ref` (a user call keeps the
@@ -1079,6 +1088,9 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
       s!"Call node does not have a 'keywords' field or it is not json pairs: {json}"
     let .ok keyWordsMap := keyWordsJson.getObj? | throwError
       s!"Call node 'keywords' field is not a JSON object: {keyWordsJson}"
+    -- A call the driver marked `_raising_op` takes its raising form unless an argument is an `IO`
+    -- action; see `callSyntaxTerm`.
+    let raisingForm := isRaisingOpJson json && !(argsArray.toList.any basicJsonUsesIOEffect)
 
     let codeOf (j : Json) : PygenM (TSyntax `term) :=
       if basicJsonUsesMonadicEffect j && !basicJsonUsesIOEffect j && !basicJsonUsesIOEffect json then
@@ -1415,6 +1427,14 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
               throwError "int() keyword arguments are not supported yet."
             unless argsArray.size == 1 || argsArray.size == 2 do
               throwError "int() expects one or two positional arguments."
+            -- A bare `int(x)` statement the driver marked `_raising_op` still raises `ValueError`:
+            -- run the raising cast. The argument is lowered afresh, since `argsCodes` already awaits
+            -- an argument that carries an effect and the application below binds it itself.
+            if raisingForm && argsArray.size == 1 then
+              let rawCodes ← withPropCondition false (argsArray.mapM (getCode · `term))
+              let t ← buildIOActionApplicationFromArgs argsArray rawCodes fun resolvedArgs =>
+                `($(mkIdent ``PastaLean.pyIntE) $(resolvedArgs[0]!))
+              return ← `(doElem| let _ ← $t:term)
             let t ← buildIOPureApplicationFromArgs argsArray argsCodes fun resolvedArgs => do
               if resolvedArgs.size == 2 then
                 `($(mkIdent ``pyIntBase) $(resolvedArgs[0]!) $(resolvedArgs[1]!))
@@ -1504,7 +1524,7 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
                 return ← `(doElem| let _ ← $t:term)
               funcIdent := ctorId
             | none =>
-            match ← builtinMappedName? funcName with
+            match ← builtinCallName? raisingForm funcName with
             | some mappedName =>
                 -- Deref container-ref args for a mapped builtin (consumed by value); see the term
                 -- handler above. No-op off `--heap` / for non-container args.

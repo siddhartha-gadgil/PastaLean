@@ -1,22 +1,46 @@
+import PastaLean.PyGens.Basic
 import PastaLean.PyGens.Core.Utils
+import PastaLean.PyGens.Calls.CallEffects
 import PastaLean.PyVerify.AssertTactic
 
 open Lean Meta Elab Term Qq Std
 
 namespace PastaLean
 
+/-- The test of an `assert` in the run twin, as a `Bool`. A test that carries an effect (a call to a
+function that raises, `input()`) is awaited in place, the way an `if` test is. -/
+def assertConditionTerm (testJson : Json) : PygenM (TSyntax `term) := do
+  if jsonUsesMonadicEffect testJson then
+    truthyConditionTerm testJson (← inlineEffectfulTerm testJson)
+  else
+    truthyConditionTerm testJson (← withPropCondition false (getCode testJson `term))
+
+/-- The message of the `AssertionError` of a failing `assert`: `str(msg)`, or `""` without one. -/
+def assertMessageTerm (json : Json) : PygenM (TSyntax `term) := do
+  match jsonFieldOption json "msg" with
+  | some msgJson =>
+      let msgCode ← getCode msgJson `term
+      `($(mkIdent ``PastaLean.pyStr) $msgCode)
+  | none => `("")
+
 @[pygen "Assert"]
 def assertSyntax : (kind : SyntaxNodeKind) → Json →
     PygenM (TSyntax kind)
     | `doElem, json => do
-        -- An `assert` is a PROOF obligation — only meaningful in the prove (exact) version. The
-        -- runnable `'rn` / `--mode run` (approx) twin exists to execute, not to prove, so drop the
-        -- `have` there and emit a no-op statement instead.
-        if (← getNumericMode) == .approx then
+        -- The runnable `'rn` / `--mode run` (approx) twin drops an `assert` the driver did not mark
+        -- `_raising_op`, before its test is lowered: it is a proof obligation of the prove (exact)
+        -- version, kept below. A marked assert sits where a handler can observe it and its test and
+        -- message cannot raise first, so it throws `AssertionError` when the test fails.
+        if (← getNumericMode) == .approx && !(isRaisingOpJson json) then
           return ← `(doElem| let _ := ())
         let .ok testJson := json.getObjValAs? Json "test" |
           throwError
           s!"Assert node does not have a 'test' field or it is not a JSON value: {json}"
+        if (← getNumericMode) == .approx then
+          let condTerm ← assertConditionTerm testJson
+          let msgTerm ← assertMessageTerm json
+          let excTerm ← `($(mkIdent ``PastaLean.PyException.Raise) "AssertionError" $msgTerm)
+          return ← `(doElem| if $condTerm then pure () else throw $excTerm)
         let testTerm ← withPropCondition true (getCode testJson `term)
         let hName := mkIdent (← freshName `ht)
         `(doElem | have $hName : $testTerm := by
@@ -51,7 +75,8 @@ def assertHeadSyntax : (kind : SyntaxNodeKind) → Json →
     | `term, json => do
         let .ok rest := json.getObjValAs? (List Json) "rest" | throwError
           s!"Assert node does not have a 'rest' field or it is not a JSON value: {json}"
-        -- Run twin drops the obligation and continues with the rest.
+        -- Run twin drops the obligation and continues with the rest. An assert the driver marked makes
+        -- its function raise, so `assertSyntax` lowers it in a `do` block and it never reaches this path.
         if (← getNumericMode) == .approx then
           return ← (if rest.isEmpty then `(()) else withoutCheck do getCode (← splitList rest) `term)
         let .ok testJson := json.getObjValAs? Json "test" | throwError

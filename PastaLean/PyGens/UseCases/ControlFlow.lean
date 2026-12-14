@@ -128,7 +128,11 @@ def augAssignSyntax : (kind : SyntaxNodeKind) → Json →
         let mutating? ← mutatingCallRhsLowering? valueJson
         let valueCode ← match mutating? with
           | some (valueTerm, _) => pure valueTerm
-          | none => getCode valueJson `term
+          | none =>
+              -- A value that carries a raising operation (`total += int(text)`) is awaited in place,
+              -- so the `←` sits in the update statement and the sum sees the result.
+              if jsonUsesExceptionEffect valueJson then inlineEffectfulTerm valueJson
+              else getCode valueJson `term
         -- The current value: for a Name target this is the variable; for a subscript target
         -- `s[i]` it is the element read, so `s[i] += v` works on both.
         let curTerm ← getCode targetJson `term
@@ -137,11 +141,17 @@ def augAssignSyntax : (kind : SyntaxNodeKind) → Json →
           | "sub" => `($curTerm -ₚ $valueCode)
           | "mul" => `($curTerm *ₚ $valueCode)
           | "div" => `($curTerm /ₚ $valueCode)
-          | "mod" => `($curTerm %ₚ $valueCode)
+          -- `x %= y` and `x //= y` the driver marked `_raising_op` raise `ZeroDivisionError` on a zero
+          -- divisor: the raising form is awaited in place, in the update.
+          | "mod" =>
+              if isRaisingOpJson json then `((← $(mkIdent ``PastaLean.pyModE):term $curTerm $valueCode))
+              else `($curTerm %ₚ $valueCode)
           | "pow" => `($curTerm ^ₚ $valueCode)
           | "floordiv" =>
               let floorDivIdent := mkIdent ``PastaLean.pyFloorDiv
-              `($floorDivIdent $curTerm $valueCode)
+              if isRaisingOpJson json then
+                `((← $(mkIdent ``PastaLean.pyFloorDivE):term $curTerm $valueCode))
+              else `($floorDivIdent $curTerm $valueCode)
           -- AUGASSIGN_MAP spells bitwise ops `and`/`or`/`xor` (vs BINOP's `bitand`/...).
           | "and" => `($(mkIdent ``PastaLean.pyBitAnd) $curTerm $valueCode)
           | "or" => `($(mkIdent ``PastaLean.pyBitOr) $curTerm $valueCode)

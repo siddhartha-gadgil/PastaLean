@@ -495,7 +495,9 @@ partial def rebindsName (x : String) (j : Json) : Bool :=
   | _ => false
 
 /-- `a + b` dispatching to a user class's operator dunder that raises (`!raises:` keys, see
-`stampModuleWith`) is an exception effect: stamp the `BinOp` `effect_mode: except` so it is awaited. -/
+`stampModuleWith`) is an exception effect: stamp the `BinOp` `effect_mode: except` so it is awaited, and
+`_dunder_class` so codegen can tell it from the driver's own `_raising_op` division marks, which a class
+operator must not take. -/
 def markEffectfulOperator (sigs : Sigs) (env : Env) (json : Json) : Json :=
   let dunder? : Option String := match (json.getObjValAs? String "op").toOption with
     | some "add" => some "__add__" | some "sub" => some "__sub__" | some "mul" => some "__mul__"
@@ -505,7 +507,7 @@ def markEffectfulOperator (sigs : Sigs) (env : Env) (json : Json) : Json :=
   | some d, some (.cls c), some r =>
       let operand := PyType.operandName r
       if sigs.contains s!"!raises:{c}.{d}'" || sigs.contains s!"!raises:{c}.{d}'{operand}" then
-        json.setObjVal! "effect_mode" (Json.str "except")
+        (json.setObjVal! "effect_mode" (Json.str "except")).setObjVal! "_dunder_class" (Json.str c)
       else json
   | _, _, _ => json
 

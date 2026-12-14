@@ -39,6 +39,12 @@ def pyArrayGetItem {α : Type} [Inhabited α] (xs : Array α) (idx : Int) : α :
     if trueIdx < 0 || trueIdx >= lenInt then PastaLean.pyPanic "IndexError: list index out of range"
     else xs[trueIdx.toNat]!
 
+/-- `xs[idx]` with Python's negative indexing, or `none` where Python raises `IndexError`. -/
+def pyArrayGetItem? {α : Type} (xs : Array α) (idx : Int) : Option α :=
+  let lenInt : Int := xs.size
+  let trueIdx := if idx < 0 then lenInt + idx else idx
+  if trueIdx < 0 || trueIdx >= lenInt then none else xs[trueIdx.toNat]?
+
 /-- O(1) indexed write with Python negative-index semantics (mirrors the `PySetItem (List β)` body).
 `Array.set!` mutates in place when `xs` is uniquely owned. -/
 def pyArraySetItem {α : Type} (xs : Array α) (idx : Int) (v : α) : Array α :=
@@ -89,6 +95,13 @@ def pyArrayPopLeftRest {α : Type} (xs : Array α) : Array α := xs.toList.tail.
 
 instance {β : Type} [Inhabited β] : PyGetItem (Array β) Int β where
   getItem xs i := pyArrayGetItem xs i
+
+/-- The raising read: an index out of range is an `IndexError`, as for a `List`. -/
+instance {β : Type} : PyGetItemE (Array β) Int β where
+  getItemE xs i :=
+    match pyArrayGetItem? xs i with
+    | some v => .ok v
+    | none => .error (PyException.Raise "IndexError" "list index out of range")
 
 instance {β : Type} : PySetItem (Array β) Int β where
   setItem xs i v := pyArraySetItem xs i v

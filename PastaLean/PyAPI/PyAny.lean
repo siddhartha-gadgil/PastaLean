@@ -457,6 +457,16 @@ instance : PyFloatCast PyAny where
     | some (.inr q) => q.toFloat
     | Option.none => 0.0
 
+/-- A boxed divisor of `0`, `False` or `0.0` is what the raising division forms test for. -/
+instance : PyIsZero PyAny where
+  isZero v := match PyAny.asNum v with
+    | some (.inl n) => n == 0
+    | some (.inr q) => q == 0
+    | Option.none => false
+
+/-- A boxed `float` makes the raising division forms name the float operation in their message. -/
+instance : PyFloatLike PyAny := ⟨fun v => match v with | .float _ => true | _ => false⟩
+
 /-! ### Container protocols — delegate to the boxed value's own instance
 
 A boxed slot that is indexed, iterated, or `len`-ed dispatches on the runtime tag and reuses the
@@ -499,6 +509,86 @@ instance : PyGetItem PyAny PyAny PyAny where
 instance; any other index yields the empty string. -/
 instance : PyGetItem String PyAny String where
   getItem s i := match i with | .int n => pyStringGetItemStr s n | _ => ""
+
+/-! #### Raising forms
+
+`PyGetItemE` twins of the instances above, for reads the program can observe: what CPython rejects
+raises instead of defaulting. -/
+
+/-- `d[k]` on a boxed dict as an `Option`: `none` when no key is equal. -/
+def PyAny.dictGet? (kvs : List (PyAny × PyAny)) (k : PyAny) : Option PyAny :=
+  (kvs.find? (fun (k', _) => PyAny.beq k k')).map (·.2)
+
+/-- The Python type name of a boxed value, as `TypeError` messages spell it. -/
+def PyAny.typeName : PyAny → String
+  | .int _ => "int"
+  | .bool _ => "bool"
+  | .str _ => "str"
+  | .float _ => "float"
+  | .list _ => "list"
+  | .dict _ => "dict"
+  | .none => "NoneType"
+
+/-- `v[i]` on boxed values as CPython evaluates it: `IndexError` past the end of a list or string,
+`KeyError` (message: the key's `repr`) for a missing dict key, `TypeError` for a bad index type or a
+value that is not subscriptable. -/
+def PyAny.getItemE (v i : PyAny) : Except PyException PyAny :=
+  match v, i with
+  | .list xs, .int n =>
+      match pyListGetItem? xs n with
+      | some x => .ok x
+      | Option.none => .error (PyException.Raise "IndexError" "list index out of range")
+  | .str s, .int n =>
+      match pyStringGetItem s n with
+      | some c => .ok (.str c.toString)
+      | Option.none => .error (PyException.Raise "IndexError" "string index out of range")
+  -- A `bool` index is the int `0` or `1` (`["a", "b"][True]` is `"b"`).
+  | .list xs, .bool b =>
+      match pyListGetItem? xs (if b then 1 else 0) with
+      | some x => .ok x
+      | Option.none => .error (PyException.Raise "IndexError" "list index out of range")
+  | .str s, .bool b =>
+      match pyStringGetItem s (if b then 1 else 0) with
+      | some c => .ok (.str c.toString)
+      | Option.none => .error (PyException.Raise "IndexError" "string index out of range")
+  | .dict kvs, k =>
+      match PyAny.dictGet? kvs k with
+      | some x => .ok x
+      | Option.none => .error (PyException.Raise "KeyError" (PyAny.toStr true k))
+  | .list _, k =>
+      .error (PyException.Raise "TypeError" s!"list indices must be integers or slices, not {k.typeName}")
+  | .str _, k =>
+      .error (PyException.Raise "TypeError" s!"string indices must be integers, not '{k.typeName}'")
+  | v, _ => .error (PyException.Raise "TypeError" s!"'{v.typeName}' object is not subscriptable")
+
+instance : PyGetItemE PyAny PyAny PyAny where
+  getItemE := PyAny.getItemE
+
+instance {α : Type} : PyGetItemE (List α) PyAny α where
+  getItemE xs i :=
+    match i with
+    | .int n =>
+        match pyListGetItem? xs n with
+        | some x => .ok x
+        | Option.none => .error (PyException.Raise "IndexError" "list index out of range")
+    | .bool b =>
+        match pyListGetItem? xs (if b then 1 else 0) with
+        | some x => .ok x
+        | Option.none => .error (PyException.Raise "IndexError" "list index out of range")
+    | k => .error (PyException.Raise "TypeError" s!"list indices must be integers or slices, not {k.typeName}")
+
+instance : PyGetItemE String PyAny String where
+  getItemE s i :=
+    match i with
+    | .int n =>
+        match pyStringGetItem s n with
+        | some c => .ok c.toString
+        | Option.none => .error (PyException.Raise "IndexError" "string index out of range")
+    | .bool b =>
+        match pyStringGetItem s (if b then 1 else 0) with
+        | some c => .ok c.toString
+        | Option.none => .error (PyException.Raise "IndexError" "string index out of range")
+    | k => .error (PyException.Raise "TypeError" s!"string indices must be integers, not '{k.typeName}'")
 
 instance : PySetItem PyAny PyAny PyAny where
   setItem v k x :=
@@ -580,15 +670,32 @@ instance : PyNonFinite PyAny where nonFinite s := .float (PyNonFinite.nonFinite 
 These let an un-inferred (`PyAny`) parameter be `int()`-cast, membership-tested, `count`-ed, sliced,
 sorted, and summed, reusing the concrete `List`/`String` runtime and reboxing results. -/
 
+/-- The `TypeError` text of `int(x)` for a boxed value that is neither a number nor a string. -/
+def PyAny.intCastTypeError (v : PyAny) : String :=
+  s!"int() argument must be a string, a bytes-like object or a real number, not '{v.typeName}'"
+
 /-- `int(x)` on a boxed value: numeric tags read directly (float truncates toward zero, matching
-Python `int()`); a numeric string parses; everything else is `0`. -/
+Python `int()`); a string reads as `int()` of a `str` does; `None`, a list or a dict is a `pyPanic`
+(`TypeError`, logically `0`). -/
 instance : PyIntCast PyAny where
   pyInt
     | .int n => n
     | .bool b => if b then 1 else 0
     | .float q => q.num.tdiv (q.den : Int)
-    | .str s => (s.trimAscii.toInt?).getD 0
-    | _ => 0
+    | .str s => PyIntCast.pyInt s
+    | v => PastaLean.pyPanic s!"TypeError: {v.intCastTypeError}"
+
+/-- The raising `int(x)` on a boxed value: what the total form reads, with `ValueError` for text that
+is not an integer literal and `TypeError` for `None`, a list or a dict. -/
+def PyAny.intCastE : PyAny → Except PyException Int
+  | .int n => .ok n
+  | .bool b => .ok (if b then 1 else 0)
+  | .float q => .ok (q.num.tdiv (q.den : Int))
+  | .str s => PyIntCastE.pyIntE s
+  | v => .error (PyException.Raise "TypeError" v.intCastTypeError)
+
+instance : PyIntCastE PyAny where
+  pyIntE := PyAny.intCastE
 
 /-- `needle in x` on a boxed container: list membership (element equality) or substring test.
 `β` is an `outParam`, so a concrete needle (e.g. `ℤ`) coerces to `PyAny` via `CoeTail`; only this

@@ -286,6 +286,7 @@ class Session:
                 str(filepath) if filepath else None,
                 best_effort=opts["best_effort"],
                 infer_only=infer_only,
+                raising_ops=not opts["heap"],
             )
         return json.loads(raw)
 

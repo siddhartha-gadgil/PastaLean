@@ -195,6 +195,25 @@ def subscriptTermFromValue (valueJson sliceJson : Json) (valueCode : TSyntax `te
             let sliceCode ← getCode sliceJson `term
             `($valueCode⦋$sliceCode⦌)
 
+/-- `value[slice]` for a node the driver marked `_raising_op`: the raising read `pyGetItemE`, which throws
+`IndexError`, `KeyError` or `TypeError` through the surrounding exception monad where `pyGetItem` returns a
+default. The result is an action that the consumer awaits. Only plain container indexing can raise: a slice
+clamps, a constant index into a tuple is a static projection and an index TypeInfer proved in range cannot
+fail. Those keep the total term from `subscriptTermFromValue`, wrapped in `pure` so that the consumer's await
+stays well typed. The plain indexing is recognized by the term `subscriptTermFromValue` built for it: the
+`c⦋i⦌` notation, or the `pyStringGetItemStr s i` application it builds for a string literal. So the choice
+of the raising form follows the branch order of `subscriptTermFromValue` and never repeats it. -/
+def raisingSubscriptTerm (valueJson sliceJson : Json) (valueCode : TSyntax `term) :
+    PygenM (TSyntax `term) := do
+  let total ← subscriptTermFromValue valueJson sliceJson valueCode
+  match total with
+  | `($c⦋$i⦌) => `($(mkIdent ``PastaLean.pyGetItemE) $c $i)
+  | `($f $s $i) =>
+      if f.raw.isIdent && f.raw.getId == `PastaLean.pyStringGetItemStr then
+        `($(mkIdent ``PastaLean.pyGetItemE) $s $i)
+      else `(pure $total)
+  | _ => `(pure $total)
+
 @[pygen "Subscript"]
 def subscriptSyntax : (kind : SyntaxNodeKind) → Json →
     PygenM (TSyntax kind)
@@ -208,7 +227,8 @@ def subscriptSyntax : (kind : SyntaxNodeKind) → Json →
     let valueCode ← match ← heapContainerDeref? valueJson with
       | some deref => pure deref
       | none => getCode valueJson `term
-    subscriptTermFromValue valueJson sliceJson valueCode
+    if isRaisingOpJson json then raisingSubscriptTerm valueJson sliceJson valueCode
+    else subscriptTermFromValue valueJson sliceJson valueCode
   | _, _ => throwError s!"Unsupported syntax category for Subscript node"
 
 end PastaLean
