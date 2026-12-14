@@ -3462,7 +3462,9 @@ def _copy_scalar(node, param, shadowed):
 
 def _copy_of_param(value, param, shadowed):
     """Whether `value` builds a new container from the one `param` names: `list(param)`, `dict(param)`,
-    `set(param)`, `sorted(param)`, `param.copy()` or a slice of `param`."""
+    `set(param)`, `sorted(param)`, `param.copy()` or a slice of `param`. The last two copy only when no
+    class of the program defines `copy` or `__getitem__` (`shadowed` holds the method names too), since
+    such a method may hand back the object itself."""
     node_type = _node_type(value)
     if node_type == "Call":
         func, args = value.get("func"), value.get("args") or []
@@ -3472,13 +3474,13 @@ def _copy_of_param(value, param, shadowed):
             return len(args) == 1 and _alias_is_name(args[0], param)
         return (
             _node_type(func) == "Attribute" and func.get("attr") == "copy" and not args
-            and _alias_is_name(func.get("value"), param)
+            and _alias_is_name(func.get("value"), param) and "copy" not in shadowed
         )
     if node_type == "Subscript":
         index = value.get("slice")
         return (
             _alias_is_name(value.get("value"), param) and _node_type(index) == "Slice"
-            and not _mentions_name(index, param)
+            and not _mentions_name(index, param) and "__getitem__" not in shadowed
         )
     return False
 
@@ -3561,7 +3563,8 @@ def _param_copied_first(fn, param, shadowed):
     changed through itself (a method called on it, a store into or `del` of one of its slots, `param += ...`),
     read into a number, bool or string, rebound, tested or returned. No other name can then hold the caller's
     object or one of its elements, so the copy is all the function changes. `shadowed` holds the names the
-    program binds, which are not builtins. The shapes are few on purpose: any other use counts as a change."""
+    program binds, which are not builtins, and the method names its classes define. The shapes are few on
+    purpose: any other use counts as a change."""
     body = [stmt for stmt in fn.get("body") or [] if isinstance(stmt, dict)]
     first = next((i for i, stmt in enumerate(body) if _mentions_name(stmt, param)), None)
     if first is None:
@@ -3822,7 +3825,7 @@ def annotate_threaded_params(module_json):
     # elements, rather than only a copy it makes first (`row = list(row)` before anything else names `row`).
     # A function that passes its parameter on to such a copying position changes nothing of the caller's
     # either. The aliasing check counts a call as a write to its argument at these positions only.
-    module_bound = _alias_scope_names(body)[0]
+    module_bound = _alias_scope_names(body)[0] | class_methods
     copied = {
         name: {
             params[name][i]
