@@ -351,7 +351,11 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
       let leftCode ← inlineEffectfulTerm leftJson
       let rightCode ← inlineEffectfulTerm rightJson
       if let some t ← raisingCompareTerm? json leftCode rightCode then return ← `((← $t:term))
-      compareApplyTerm op leftJson leftCode rightCode (rightJson := some rightJson)
+      -- Type objects are unique, so `type(x) is T` is `type(x) == T`, as `compareSyntax` lowers it.
+      let typeCmp := isTypeCall leftJson || isTypeCall rightJson
+      let cmpOp := if typeCmp && op == "is" then "eq" else if typeCmp && op == "isnot" then "ne" else op
+      compareApplyTerm cmpOp leftJson leftCode rightCode (rightJson := some rightJson)
+        (isSameObject? := isVerdictOf? json)
   | "BoolOp" => do
       let .ok op := json.getObjValAs? String "op" | throwError s!"BoolOp node missing 'op': {json}"
       let .ok valuesJson := json.getObjValAs? Json "values" | throwError s!"BoolOp node missing 'values': {json}"

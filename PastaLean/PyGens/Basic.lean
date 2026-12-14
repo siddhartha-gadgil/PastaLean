@@ -657,12 +657,22 @@ private def unwrapOptionOperand (j : Json) (code : TSyntax `term) : PygenM (TSyn
         return ← `(($code).get!)
   return code
 
+/-- The answer the driver settled for an `is` / `is not` between two names, stamped `_is_verdict`:
+`some true` when they are one object, `some false` when they are two. -/
+def isVerdictOf? (json : Json) : Option Bool :=
+  match json.getObjValAs? String "_is_verdict" with
+  | .ok "same" => some true
+  | .ok "distinct" => some false
+  | _ => none
+
 /-- Apply a Python comparison operator to already-lowered terms. `leftJson` only affects
 membership lowering: a string literal on the left of `in`/`not in` means substring containment
 (`pyStrContainsSubstr`) — unless the container is a set — otherwise membership uses `pyContains`,
-whose `outParam` element type pins the element from the container. -/
+whose `outParam` element type pins the element from the container. `isSameObject?` is the driver's
+answer to an `is` / `is not` between two names (see `isVerdictOf?`). -/
 def compareApplyTerm (op : String) (leftJson : Json) (leftCode rightCode : TSyntax `term)
-    (rightJson : Option Json := none) (classCmp : Bool := false) : PygenM (TSyntax `term) := do
+    (rightJson : Option Json := none) (classCmp : Bool := false) (isSameObject? : Option Bool := none) :
+    PygenM (TSyntax `term) := do
   -- Set comparisons are order-independent (subset / set-equality), unlike the list-backed `==`/`≤`
   -- the same `List` value would otherwise select. Fires when either operand is statically a set, or
   -- when both are `keys()` views (`d.keys() <= e.keys()`), which Python compares as sets too.
@@ -722,10 +732,26 @@ def compareApplyTerm (op : String) (leftJson : Json) (leftCode rightCode : TSynt
   match op with
   -- User-class (node) operands compare through `BEq` (`==`): they derive `BEq` but not `DecidableEq`,
   -- so the propositional `=`/`≠` the exact twin would otherwise emit has no `Decidable` instance.
-  | "eq" | "is" =>
+  | "eq" =>
       if prop && exact && !classCmp then `($leftCode = $rightCode) else `($leftCode == $rightCode)
-  | "ne" | "isnot" =>
+  | "ne" =>
       if prop && exact && !classCmp then `($leftCode ≠ $rightCode) else `($leftCode != $rightCode)
+  -- `is` asks whether two names are one object, which no value can tell: the driver settles it from where
+  -- each name was bound. The same name on both sides is one object whatever it holds (even `nan`).
+  | "is" | "isnot" =>
+      let nameOf (j : Json) : Option String :=
+        if j.getObjValAs? String "node_type" == .ok "Name" then (j.getObjValAs? String "id").toOption else none
+      let same? : Option Bool :=
+        match isSameObject? with
+        | some s => some s
+        | none =>
+            match nameOf leftJson, rightJson.bind nameOf with
+            | some a, some b => if a == b then some true else none
+            | _, _ => none
+      match same? with
+      | some same => if same == (op == "is") then `(true) else `(false)
+      | none => throwError
+          "'is' compares object identity, which the default translation does not model, and these operands cannot be traced to one binding. Compare values with ==, test against None, True or False, or bind both names from one assignment in the same function."
   | "lt" | "gt" | "le" | "ge" =>
       let l ← unwrapOptionOperand leftJson leftCode
       let r ← match rightJson with | some rj => unwrapOptionOperand rj rightCode | none => pure rightCode
@@ -988,11 +1014,14 @@ def compareSyntax : (kind : SyntaxNodeKind) → Json →
     -- A `type(x) == T` check is a runtime `Bool` (never a proof goal), and `PyType` has `BEq` but no
     -- `DecidableEq`, so force the Bool `==`/`!=` form rather than the prop `=`/`≠` exact mode would emit.
     if typeCmp then
-      return ← withPropCondition false (compareApplyTerm op leftJson leftCode rightCode
+      -- Type objects are unique, so `type(x) is T` is exactly `type(x) == T`.
+      let typeOp := if op == "is" then "eq" else if op == "isnot" then "ne" else op
+      return ← withPropCondition false (compareApplyTerm typeOp leftJson leftCode rightCode
         (rightJson := some rightJson))
     let classCmp := json.getObjValAs? Bool "_class_cmp" == .ok true
     if let some t ← raisingCompareTerm? json leftCode rightCode then return t
     compareApplyTerm op leftJson leftCode rightCode (rightJson := some rightJson) (classCmp := classCmp)
+      (isSameObject? := isVerdictOf? json)
   | _, _ => throwError s!"Unsupported syntax category for Compare node"
 
 /-- Does a `Name`-call to `name` appear anywhere in `json`? (Local mirror of `containsCallTo`, kept

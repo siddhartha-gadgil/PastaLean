@@ -325,6 +325,9 @@ partial def bodyThreadsName (name : String) (json : Json) : Bool :=
         | .obj fs => fs.toList.any (fun (_, v) => bodyThreadsName name v)
         | _ => false)
 
+/-- The container a `for x in C:` loop writes `x`'s in-place changes back into, or none. The Python
+driver repeats this test in `_alias_writes_back` (src/transpile/driver.py) to know which loops keep `C`
+up to date, so the two must change together. -/
 def forElemWriteback? (iterJson targetJson : Json) (bodyElems : Array Json) : Option String :=
   if jsonNodeType? iterJson != some "Name" || jsonNodeType? targetJson != some "Name" then none
   else do
@@ -373,6 +376,43 @@ def forDictWriteback? (iterJson targetJson : Json) (bodyElems : Array Json) : Op
   guard (!bodyElems.any (jsonContainsNodeType · ["Break", "Continue"]))
   guard (!bodyElems.any (bodyMutatesElemInPlace dName))
   pure dName
+
+/-- Does `json` write through `name` in place: `name[i] = v`, `name.f = v`, `name[i] += v`, or a mutating
+method on `name` or on an element reached from it (`name.append(x)`, `name[i].append(x)`)? Unlike
+`bodyMutatesElemInPlace`, `name += x` does not count: for a number or string it only rebinds. The
+methods are `Libraries.isBuiltinMutator`'s. -/
+partial def bodyWritesThroughName (name : String) (json : Json) : Bool :=
+  let here :=
+    match jsonNodeType? json with
+    | some "Assign" | some "AugAssign" =>
+        (json.getObjVal? "target").toOption.any fun t =>
+          (jsonNodeType? t == some "Subscript" || jsonNodeType? t == some "Attribute")
+            && targetRootName? t == some name
+    | some "Call" =>
+        (json.getObjVal? "func").toOption.any fun f =>
+          jsonNodeType? f == some "Attribute"
+            && ((f.getObjValAs? String "attr").toOption.any Libraries.isBuiltinMutator)
+            && (f.getObjVal? "value").toOption.bind targetRootName? == some name
+    | _ => false
+  here || (match json with
+    | .arr xs => xs.any (bodyWritesThroughName name)
+    | .obj fs => fs.toList.any (fun (_, v) => bodyWritesThroughName name v)
+    | _ => false)
+
+/-- `(C, x)` for a `for x in C:` whose body writes through `x` in place but leaves early or grows `C`, so
+`forElemWriteback?` declines and nothing carries the change back into `C`. A body that rebinds `x`
+anywhere is left alone here: a write after the rebind changes a copy, and a write before it is lost like
+the others, which the Python driver reports when it follows `C` (`_alias_writes_back` in
+src/transpile/driver.py repeats `forElemWriteback?`). -/
+def forElemWriteLost? (iterJson targetJson : Json) (bodyElems : Array Json) : Option (String × String) := do
+  guard (jsonNodeType? iterJson == some "Name" && jsonNodeType? targetJson == some "Name")
+  let iterName ← (iterJson.getObjValAs? String "id").toOption
+  let tgtName ← (targetJson.getObjValAs? String "id").toOption
+  guard (bodyElems.any (bodyWritesThroughName tgtName))
+  guard (!bodyElems.any (bodyReboundsName tgtName))
+  let leaves := bodyElems.any (jsonContainsNodeType · ["Break", "Continue"])
+  guard (leaves || bodyElems.any (bodyGrowsListVar iterName))
+  pure (iterName, tgtName)
 
 /-- `for i, x in enumerate(C):` whose body mutates `C` by subscript (`C[i+1] ^= 1`). Python's
 `enumerate` reads `C[i]` live, so a later mutation of `C` is seen by subsequent iterations; a snapshot
@@ -951,6 +991,9 @@ def forSyntax : (kind : SyntaxNodeKind) → Json →
               let growVar? := if jsonNodeType? iterJson == some "Name" then
                   (iterJson.getObjValAs? String "id").toOption.filter (bodyElems.any <| bodyGrowsListVar ·)
                 else none
+              if (forElemWriteback? iterJson targetJson bodyElems).isNone then
+                if let some (cName, rowName) := forElemWriteLost? iterJson targetJson bodyElems then
+                  throwError s!"the loop over '{cName}' changes its element '{rowName}' in place, but the change cannot be written back to '{cName}' because the loop body leaves early or grows the list. Change the element by index ({cName}[i] = ...), or translate with --heap."
               let pyLenId := mkIdent ``PastaLean.pyLen
               let getId := mkIdent ``PastaLean.pyGetItem
               let setId := mkIdent ``PastaLean.pySetItem
