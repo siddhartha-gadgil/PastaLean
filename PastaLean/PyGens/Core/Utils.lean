@@ -33,6 +33,10 @@ def withFreshVariables {α : Type} (x : PygenM α) : PygenM α :=
   withPygenStateField
     (·.setVars)
     (fun st setVars => { st with setVars := setVars })
+    (HashSet.emptyWithCapacity 16) <|
+  withPygenStateField
+    (·.keysViewVars)
+    (fun st keysViewVars => { st with keysViewVars := keysViewVars })
     (HashSet.emptyWithCapacity 16)
     x
 

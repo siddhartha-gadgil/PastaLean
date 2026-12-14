@@ -17,3 +17,18 @@ treats a `0`-count (from `cnt[x] -= 1`) as an ABSENT key, so a sliding-window an
 -- A genuine count difference is NOT equal.
 #guard ((((PyDefaultDict.empty (0 : Int)).insert "a" 1).insert "b" 1) ==
          ((PyDefaultDict.empty (0 : Int)).insert "a" 1)) == false
+
+-- `dict(Counter(...))` copies the counts; `d.update(Counter(...))` merges them.
+#guard
+  let copy : Std.HashMap String Int := PastaLean.pyDict (pyCounter "abca")
+  copy.get? "a" == some 2 && copy.get? "c" == some 1 && copy.size == 3
+#guard
+  let base : Std.HashMap String Int := Std.HashMap.ofList [("z", 9)]
+  let merged := PastaLean.pyUpdate base (pyCounter "abca")
+  merged.get? "z" == some 9 && merged.get? "b" == some 1 && merged.size == 4
+
+-- A key that is itself a pair is a key, not a `(key, value)` pair: `dict(seen)` keeps `(1, 2) ↦ 1`.
+#guard
+  let seen := ((PyDefaultDict.empty (0 : Int)).insert ((1, 2) : Int × Int) 1).insert ((3, 4) : Int × Int) 2
+  let copy : Std.HashMap (Int × Int) Int := PastaLean.pyDict seen
+  copy.get? ((1, 2) : Int × Int) == some 1 && copy.get? ((3, 4) : Int × Int) == some 2 && copy.size == 2

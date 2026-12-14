@@ -153,3 +153,11 @@ end, and reverses on a negative step. -/
 #guard pyListSliceStep [1, 2, 3, 4, 5] (some (-2)) none (some 1) == [4, 5]    -- xs[-2:]
 #guard pyListSliceStep [1, 2, 3, 4, 5] (some 2) (some 100) none == [3, 4, 5]  -- xs[2:100]
 #guard pyListSliceStep [1, 2, 3] none none (some (-1)) == [3, 2, 1]           -- xs[::-1]
+
+/-! `del xs[a:b:c]` removes exactly the elements the read slice `xs[a:b:c]` selects. -/
+
+#guard pySliceDel ([10, 20, 30, 40, 50] : List Int) (some 2) none none == [10, 20]          -- del xs[2:]
+#guard pySliceDel ([10, 20, 30, 40, 50] : List Int) (some 1) (some 3) none == [10, 40, 50]  -- del xs[1:3]
+#guard pySliceDel ([10, 20, 30, 40, 50] : List Int) none none (some (-2)) == [20, 40]       -- del xs[::-2]
+#guard pySliceDel ([10, 20, 30, 40, 50] : List Int) (some 4) (some 1) none == [10, 20, 30, 40, 50]  -- del xs[4:1]
+#guard pySliceDel ([] : List Int) none none none == []                                      -- del xs[:] on []

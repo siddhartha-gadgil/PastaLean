@@ -107,6 +107,11 @@ instance : PyLen (PyDefaultDict κ ν) where
 instance : PyIterable (PyDefaultDict κ ν) κ where
   toPyList d := d.order
 
+-- `dict(c)` / `d.update(c)` copy the pairs of a `defaultdict`/`Counter`. At default priority this beats
+-- the low-priority iterable fallback, which would read a dict with pair keys as a list of pairs.
+instance : PyDictSource (PyDefaultDict κ ν) κ ν where
+  toPairs d := d.toPairs
+
 instance : PyContains (PyDefaultDict κ ν) κ where
   contains d k := d.map.contains k
 

@@ -996,6 +996,11 @@ partial def listUsePorted (v : String) (allowAppend : Bool) (json : Json) : Bool
             else listUsePorted v allowAppend tv && listUsePorted v allowAppend ts
         | _ => listUsePorted v allowAppend tgt
       tgtOk && listUsePorted v allowAppend value
+  -- `del v[i]` / `del v[a:b:c]` rebuild through `pyDelItem` / `pySliceDel`, which take a `List`.
+  | some "Delete" =>
+      ((json.getObjValAs? (Array Json) "targets").toOption.getD #[]).all (fun t =>
+        !(nodeTypeOf t == some "Subscript" && (getField t "value").any (fun r => nameId? r == some v))
+          && listUsePorted v allowAppend t)
   | _ =>
       match json with
       | .arr xs => xs.all (listUsePorted v allowAppend)

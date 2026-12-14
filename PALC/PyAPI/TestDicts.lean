@@ -2,6 +2,7 @@ import PastaLean.PyAPI.Dicts
 import PastaLean.PyAPI.CommonProtocols.Length
 import PastaLean.PyAPI.CommonProtocols.Mapping
 import PastaLean.PyAPI.CommonProtocols.Pop
+import PastaLean.PyAPI.Sets
 
 open PastaLean
 
@@ -46,6 +47,24 @@ private def itemStrings (m : Std.HashMap String Int) : List String :=
 #guard_msgs in
 #eval itemStrings <| pyDictUpdate (Std.HashMap.ofList [("left", 1)] : Std.HashMap String Int) [("right", 2), ("up", 3)]
 
+/-- info: ["left=1", "right=2"] -/
+#guard_msgs in
+#eval itemStrings <| pyUpdate (Std.HashMap.ofList [("left", 1)] : Std.HashMap String Int)
+  (Std.HashMap.ofList [("right", 2)] : Std.HashMap String Int)
+
+/-- info: ["a=1", "b=2"] -/
+#guard_msgs in
+#eval itemStrings <| pyDict (Std.HashMap.ofList [("b", 2), ("a", 1)] : Std.HashMap String Int)
+
+/-- info: ["a=1", "b=2"] -/
+#guard_msgs in
+#eval itemStrings <| pyDict ([("b", 2), ("a", 1)] : List (String × Int))
+
+-- A dict whose keys are pairs is copied as a mapping (key type `Int × Int`), not read as a list of pairs.
+/-- info: some "x" -/
+#guard_msgs in
+#eval (pyDict (Std.HashMap.ofList [((1, 2), "x")] : Std.HashMap (Int × Int) String)).get? ((1, 2) : Int × Int)
+
 /-- info: some 10 -/
 #guard_msgs in
 #eval pyGetOpt? (Std.HashMap.ofList [("apple", 10), ("banana", 20)] : Std.HashMap String Int) "apple"
@@ -81,3 +100,14 @@ private def itemStrings (m : Std.HashMap String Int) : List String :=
 /-- info: some 99 -/
 #guard_msgs in
 #eval (pyDictSetdefaultRest (Std.HashMap.ofList [("apple", 10)] : Std.HashMap String Int) "pear" 99).get? "pear"
+
+-- `d.keys() <= e.keys()` compares the key SETS, not the insertion-ordered key lists.
+/-- info: true -/
+#guard_msgs in
+#eval pySetSubset (pySetFromList (pyKeys (Std.HashMap.ofList [("c", 3), ("b", 9)] : Std.HashMap String Int)))
+  (pySetFromList (pyKeys (Std.HashMap.ofList [("a", 1), ("b", 2), ("c", 3)] : Std.HashMap String Int)))
+
+/-- info: false -/
+#guard_msgs in
+#eval pySetSubset (pySetFromList (pyKeys (Std.HashMap.ofList [("d", 4), ("b", 9)] : Std.HashMap String Int)))
+  (pySetFromList (pyKeys (Std.HashMap.ofList [("a", 1), ("b", 2), ("c", 3)] : Std.HashMap String Int)))

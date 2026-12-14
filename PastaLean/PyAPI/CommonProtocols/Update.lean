@@ -26,4 +26,10 @@ instance [BEq α] [Hashable α] : PyUpdate (Std.HashMap α β) (Std.HashMap α �
 instance [BEq α] [Hashable α] : PyUpdate (Std.HashMap α β) (List (α × β)) where
   pyUpdate m pairs := pyDictUpdate m pairs
 
+/-- `d.update(src)` for any other mapping or iterable of pairs (a `Counter`, a `defaultdict`,
+`zip(keys, values)`): its pairs are inserted in order, later keys winning. -/
+instance (priority := low) {γ α β : Type} [BEq α] [Hashable α] [PyDictSource γ α β] :
+    PyUpdate (Std.HashMap α β) γ where
+  pyUpdate m src := pyDictUpdate m (PyDictSource.toPairs src)
+
 end PastaLean
