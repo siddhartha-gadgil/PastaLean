@@ -1,4 +1,5 @@
 import PastaLean.PyAPI.ProofMode.IOStream
+import PastaLean.PyAPI.ProofMode.InputM
 import PastaLean.PyAPI.Operators
 import PastaLean.PyAPI.Input
 
@@ -35,3 +36,21 @@ open PastaLean
 #guard (PastaLean.ProofMode.IOStream.ofText "a\n\nb\n").str 1 == .success ""
 #guard (PastaLean.ProofMode.IOStream.ofText "").str 0 == .error .EndOfFile
 #guard PastaLean.pyFloatDiv 6.0 4.0 == 1.5
+
+-- A pure exception action (`ExceptT PyException Id`) awaited inside `PyProofM` returns its value and
+-- leaves the state alone; a `throw` in it comes out as the same exception.
+#guard
+  let act : ProofMode.PyProofM Int := do
+    let v ← (pure 3 : ExceptT PyException Id Int)
+    return v + 1
+  match (act.run).run default with
+  | (.ok n, s) => n == 4 && s.output.isEmpty
+  | (.error _, _) => false
+
+#guard
+  let act : ProofMode.PyProofM Int := do
+    let v ← (throw (PyException.Raise "ValueError" "bad") : ExceptT PyException Id Int)
+    return v + 1
+  match (act.run).run default with
+  | (.error e, _) => e.kind == "ValueError" && e.msg == "bad"
+  | (.ok _, _) => false

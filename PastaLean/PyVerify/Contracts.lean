@@ -703,10 +703,14 @@ def buildBullets (li : LoopInv) : PygenM (Array (TSyntax `term)) := do
 
 /-- Build the monadic spec theorem `⦃⌜Requires⌝⦄ fn params ⦃⇓ _ => ⌜True⌝⦄` proven by
 `mvcgen [fn] invariants …` + a trailing `taste?`. Only the precondition is lifted from `Requires`/
-`Assume`; the postcondition stays `True` (`Ensures`/`Assert` are proved as in-body checkpoints). -/
+`Assume`; the postcondition stays `True` (`Ensures`/`Assert` are proved as in-body checkpoints).
+`threadedParams` are the parameters the function hands back: it returns
+`(value, threadedParams…)`, or just `threadedParams…` when `threadedHasValue` is false. `tryMvcgen`
+guards `mvcgen` with `try` for a body that awaits a callee with no `@[spec]`. -/
 def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable : Bool)
     (argInfos : Array (TSyntax `ident × Option (TSyntax `term)))
-    (info : MonadicContract) (threadedParams : Array String) (threadedHasValue : Bool) :
+    (info : MonadicContract) (threadedParams : Array String) (threadedHasValue : Bool)
+    (tryMvcgen : Bool := false) :
     PygenM (TSyntax `command) :=
     withFreshVariables do
   let paramIdents : Array (TSyntax `ident) := argInfos.map (·.1)
@@ -737,8 +741,9 @@ def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable
   -- loop that carries no `Invariant(...)` (so no bullet) — "Lacking definitions for the following
   -- invariants". `try` rolls that back to the raw goal, which the trailing `taste? ; all_goals sorry`
   -- degrades to a compiling `sorry`. Transparent when `mvcgen` succeeds.
+  -- `tryMvcgen`: the function awaits a callee that has no `@[spec]`, so `mvcgen` may find nothing to apply.
   let mv ← if bullets.isEmpty then
-      `(tactic| mvcgen [$lemmas,*])
+      if tryMvcgen then `(tactic| try mvcgen [$lemmas,*]) else `(tactic| mvcgen [$lemmas,*])
     else
       `(tactic| try mvcgen [$lemmas,*] invariants $[· $bullets:term]*)
 
@@ -832,9 +837,21 @@ def buildMonadicSpec (thmName correctName fnName : TSyntax `ident) (emitReadable
         `(let $runBinder := $runResult; $body)
     let hpre := mkIdent `hpre
     let mut body : TSyntax `term := readableConcl
-    let proof ← if info.requires.isEmpty
-      then `(tactic| exact $thmName True.intro)
-      else `(tactic| exact $thmName $hpre)
+    let hArg : TSyntax `term ← if info.requires.isEmpty then `(True.intro) else pure (⟨hpre.raw⟩ : TSyntax `term)
+    -- A parameter that neither `Requires` nor `Ensures` mentions is not fixed by unification (nor by
+    -- the result, when `Ensures` ignores it), so the spec's auto-bound implicit for it is passed by name.
+    -- With threaded parameters the spec binds the value as `retId` and each parameter's exit value as
+    -- `p'post_<p>`; the result is used when an `Ensures` reads either.
+    let usesResult :=
+      info.ensures.any (fun e => jsonMentionsResult e || jsonRefsName e retId) ||
+      threadedParams.any (fun q => info.ensures.any (jsonRefsName · (postParamName q)))
+    let free : Array (TSyntax `ident) := if usesResult then #[] else paramIdents.filter fun p =>
+      !(info.requires.any (jsonRefsName · p.getId.toString)) && !(info.ensures.any (jsonRefsName · p.getId.toString))
+    let proof ← if free.isEmpty then `(tactic| exact $thmName $hArg) else do
+      let named ← free.mapM fun p => `(Lean.Parser.Term.namedArgument| ($p:ident := $p))
+      let app : TSyntax `term := ⟨Syntax.node .none ``Lean.Parser.Term.app
+        #[thmName.raw, mkNullNode (named.map (·.raw) ++ #[hArg.raw])]⟩
+      `(tactic| exact $app)
     if !info.requires.isEmpty then
       body ← `($pre → $body)
     let introTac ← if info.requires.isEmpty

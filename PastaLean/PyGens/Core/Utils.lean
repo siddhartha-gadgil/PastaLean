@@ -327,6 +327,17 @@ partial def jsonUsesExceptionEffect (json : Json) : Bool :=
     | .obj fields => fields.toList.any (fun (_, value) => jsonUsesExceptionEffect value)
     | _ => false
 
+/-- Does a call marked as raising (`effect_mode = "except"`) sit anywhere in this subtree?
+Narrower than `jsonUsesExceptionEffect`, which also counts the code's own `try` or `raise`. -/
+partial def jsonCallsExceptEffect (json : Json) : Bool :=
+  if jsonNodeType? json == some "Call" && json.getObjValAs? String "effect_mode" == .ok "except" then
+    true
+  else
+    match json with
+    | .arr elems => elems.toList.any jsonCallsExceptEffect
+    | .obj fields => fields.toList.any (fun (_, value) => jsonCallsExceptEffect value)
+    | _ => false
+
 /-- Recursively check whether a JSON subtree is marked as using translated `IO` effects. -/
 partial def jsonUsesIOEffect (json : Json) : Bool :=
   let directMatches :=
@@ -458,6 +469,10 @@ def derefBuiltinArgCodes (argsArray : Array Json) (argsCodes : Array (TSyntax `t
 /-- Detect whether a statement list uses translated exceptions and therefore should not run under `Id`. -/
 def bodyNeedsExceptionMonad (bodyElems : Array Json) : Bool :=
   bodyElems.toList.any jsonUsesExceptionEffect
+
+/-- Detect whether a statement list calls a function the driver marked as raising. -/
+def bodyCallsExceptEffect (bodyElems : Array Json) : Bool :=
+  bodyElems.toList.any jsonCallsExceptEffect
 
 /-- Detect whether a statement list uses translated `IO` effects and therefore should run under `IO`. -/
 def bodyNeedsIOMonad (bodyElems : Array Json) : Bool :=

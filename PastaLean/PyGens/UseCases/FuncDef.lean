@@ -1300,7 +1300,11 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
         -- Reference the function by name in its `_spec`/`_correct` UNLESS the name is a Python builtin
         -- (`sum`, `max`, …), where a `Call` would dispatch to the builtin, not the user def — inline there.
         let refFn := (← builtinMappedName? name).isNone
-        if let some (cleanBody, letJsons, hypJsons, conclJsons) := contractShape? name refFn paramNames bodyArr substantive then
+        -- `HeapM` has no Hoare logic yet, so a heap-tier function gets no contract theorem.
+        let heapTier := (← getHeapMode) && ((← needsHeapMonad (stripResultMarkers substantive)) ||
+          !(← functionHeapRefParams json).isEmpty || !(← functionHeapCellParams json).isEmpty)
+        if let some (cleanBody, letJsons, hypJsons, conclJsons) :=
+            (if heapTier then none else contractShape? name refFn paramNames bodyArr substantive) then
           let argInfos ← functionArgInfos json
           -- A `float`-annotated contracted body whose `return` mixes `int` and true-division
           -- (`median`) needs its result ascribed to `ℚ`/`Float` so the `int` branch coerces — same
@@ -1348,7 +1352,7 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
         -- monad, which this `Id`-typed mvcgen track cannot host — its awaited sub-actions would not
         -- sequence. Skip the strict spec for it and fall through to the generic emitter, which emits a
         -- compiling monadic `def` (contracts kept as runtime checkpoints) for hand-written proofs.
-        if (← getNumericMode) == .exact && !(bodyNeedsIOMonad substantive) then
+        if (← getNumericMode) == .exact && !(bodyNeedsIOMonad substantive) && !heapTier then
           if let some info := monadicContractInfo? paramNames threadedParams substantive then
             let argInfos ← functionArgInfos json
             -- Pick the monad mvcgen sees. A `try`/`raise` body needs a *pure* exception monad with
@@ -1357,6 +1361,9 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
             -- metavariables in `Spec.throw_Except` for an *uncaught* `throw`; `PyExcept` drags in `IO`
             -- (no mvcgen specs). `ExceptT … Id` avoids all three. A pure body stays `Id _`.
             let usesExc := bodyNeedsExceptionMonad info.cleanBody
+            -- A body that awaits a raising function runs in `PyProofM`, the monad the generic emitter gives
+            -- every raising function, so the await has the callee's monad.
+            let usesProofExc := usesExc && bodyCallsExceptEffect info.cleanBody
             -- A `float`-annotated body whose `return` is a mixed `int`/true-division ternary needs the
             -- `retFloat` context so the `IfExp`'s `int` branch coerces to `ℚ` (see `Assign.lean`).
             let annFloatM := match returnAnnotation? json with
@@ -1376,7 +1383,8 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
               -- A nullable return (`return None` / `return v`) pins the codomain to `Id (Option τ)` so
               -- the `none`/`some v` branches share a type Lean can't infer from a bare `Id _`.
               let optRet? ← optionalReturnAscription? json
-              let monadTy ← if usesExc then `(ExceptT PastaLean.PyException Id _)
+              let monadTy ← if usesProofExc then `(PastaLean.ProofMode.PyProofM _)
+                else if usesExc then `(ExceptT PastaLean.PyException Id _)
                 else if boxReturnM then `(Id PastaLean.PyAny)
                 else match optRet? with | some t => `(Id $t) | none => `(Id _)
               let mut v ← `(($doStx : $monadTy))
@@ -1399,7 +1407,7 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
             let finalDef ← applyPrivacy name defCmd
             let thmCmd ← buildMonadicSpec (mkIdent (name ++ "_spec").toName)
               (mkIdent (name ++ "_correct").toName) nameIdent (!pythonNameIsPrivate name) argInfos info
-              threadedParams threadedHasValue
+              threadedParams threadedHasValue (tryMvcgen := usesProofExc)
             -- `thmCmd` is a null node of one-or-two commands (spec + optional readable corollary);
             -- splice its children flat so each elaborates as a command.
             return ⟨mkNullNode (#[finalDef.raw] ++ thmCmd.raw.getArgs)⟩

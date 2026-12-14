@@ -483,6 +483,65 @@ def sliceTargetParts? (target : Json) :
     | none => pure none
   return some (containerIdent, lowerTerm, upperTerm, stepTerm?)
 
+/-- Under `--heap`, `xs[a:b] = repl` (also with a step) on a container held by reference writes
+through the ref, which cannot be rebound. `none` in value mode or for any other target. -/
+def heapSliceSetDoElem? (target value : Json) (rhs : TSyntax `term) :
+    PygenM (Option (TSyntax `doElem)) := do
+  unless (← getHeapMode) && jsonNodeType? target == some "Subscript" do return none
+  let some containerJson := (target.getObjVal? "value").toOption | return none
+  let some sliceJson := (target.getObjVal? "slice").toOption | return none
+  unless jsonNodeType? sliceJson == some "Slice" do return none
+  let some refCode ← heapContainerRef? containerJson | return none
+  let lowerTerm ← sliceBoundOptTerm (jsonFieldOption sliceJson "lower")
+  let upperTerm ← sliceBoundOptTerm (jsonFieldOption sliceJson "upper")
+  -- A replacement held by reference (a list variable or parameter, a container field, a call that returns a
+  -- list) or a container literal is a ref here, which `heapValueDeref?` reads as `(← readRefM <ref>)`.
+  let replRef? ← match jsonNodeType? value with
+    | some "List" | some "Dict" | some "Set" => pure (some (← getCode value `term))
+    | _ => heapContainerRef? value
+  let repl ← match replRef? with
+    | some replRef => `((← PastaLean.readRefM $replRef))
+    | none => pure ((← heapValueDeref? value).getD rhs)
+  let lVar := mkIdent `__hc_l
+  let stepTerm? ← match jsonFieldOption sliceJson "step" with
+    | some stepJson => pure (some (← getCode stepJson `term))
+    | none => pure none
+  let newVal ← match stepTerm? with
+    | some stepTerm =>
+        `($(mkIdent ``PastaLean.pySliceSetStep) $lVar $lowerTerm $upperTerm (some $stepTerm) $repl)
+    | none => `($(mkIdent ``PastaLean.pySliceSet) $lVar $lowerTerm $upperTerm $repl)
+  unless syntaxHasLift newVal do
+    return some (← `(doElem| PastaLean.modifyRefM $refCode (fun $lVar => $newVal)))
+  -- An await cannot sit in `modifyRefM`'s lambda, so hoist the parts as `let`s in Python's order.
+  let rVar := mkIdent `__hc_r
+  let refVar := mkIdent `__hc_ref
+  let loVar := mkIdent `__hc_lo
+  let hiVar := mkIdent `__hc_hi
+  let replFirst := replRef?.getD repl
+  let replAtStore : TSyntax `term ← if replRef?.isSome then `((← PastaLean.readRefM $rVar))
+    else pure ⟨rVar.raw⟩
+  match stepTerm? with
+  | some stepTerm =>
+      let stVar := mkIdent `__hc_st
+      let stored ← `($(mkIdent ``PastaLean.pySliceSetStep) $lVar $loVar $hiVar $stVar $replAtStore)
+      return some (← `(doElem| do
+        let $rVar:ident := $replFirst
+        let $refVar:ident := $refCode
+        let $loVar:ident : Option Int := $lowerTerm
+        let $hiVar:ident : Option Int := $upperTerm
+        let $stVar:ident : Option Int := some $stepTerm
+        let $lVar ← PastaLean.readRefM $refVar
+        PastaLean.writeRefM $refVar $stored))
+  | none =>
+      let stored ← `($(mkIdent ``PastaLean.pySliceSet) $lVar $loVar $hiVar $replAtStore)
+      return some (← `(doElem| do
+        let $rVar:ident := $replFirst
+        let $refVar:ident := $refCode
+        let $loVar:ident : Option Int := $lowerTerm
+        let $hiVar:ident : Option Int := $upperTerm
+        let $lVar ← PastaLean.readRefM $refVar
+        PastaLean.writeRefM $refVar $stored))
+
 /-- Simple returned expressions can stay unparenthesized; more complex or effectful ones
 keep parentheses so Lean parses multiline `return` expressions reliably. -/
 def shouldParenthesizeReturnValue (value : Json) : Bool :=
@@ -765,6 +824,7 @@ def assignSyntax : (kind : SyntaxNodeKind) → Json →
               let .ok attr := target.getObjValAs? String "attr" | throwError s!"Attribute missing 'attr': {target}"
               return ← attrRecordUpdateDoElem recv attr rhs
                 (target.getObjValAs? Bool "_unwrap_opt" == .ok true)
+            if let some w ← heapSliceSetDoElem? target value rhs then return w
             match ← sliceTargetParts? target with
             | some (containerIdent, lowerTerm, upperTerm, stepTerm?) =>
                 match stepTerm? with
