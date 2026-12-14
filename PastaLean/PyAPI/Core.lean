@@ -100,7 +100,8 @@ def pyRange (stop : Int) (start : Int := 0) (step : Int := 1) : List Int := do
   else
     []
 
-/-- Pad `s` to `width` with `fill`, honouring alignment (`<` left, `>` right, `^` centre). -/
+/-- Pad `s` to `width` with `fill`, honouring alignment (`<` left, `>` right, `^` centre, `=` pad
+after the sign). -/
 def pyFmtPad (s : String) (width : Nat) (fill : Char) (align : Char) : String :=
   let n := s.length
   if n ≥ width then s
@@ -110,6 +111,11 @@ def pyFmtPad (s : String) (width : Nat) (fill : Char) (align : Char) : String :=
     | '<' => s ++ String.ofList (List.replicate total fill)
     | '^' => let l := total / 2
              String.ofList (List.replicate l fill) ++ s ++ String.ofList (List.replicate (total - l) fill)
+    | '=' =>
+        match s.toList with
+        | '-' :: rest => "-" ++ String.ofList (List.replicate total fill) ++ String.ofList rest
+        | '+' :: rest => "+" ++ String.ofList (List.replicate total fill) ++ String.ofList rest
+        | _ => String.ofList (List.replicate total fill) ++ s
     | _   => String.ofList (List.replicate total fill) ++ s   -- '>' (default for a numeric field)
 
 /-- `|n|` in `radix` (2/8/16), Python `format`-style: no `0x` prefix, sign kept, `x`/`X` case. -/
@@ -119,24 +125,25 @@ def pyIntToRadix (radix : Nat) (upper : Bool) (n : Int) : String :=
   if n < 0 then "-" ++ s else s
 
 /-- Apply one Python format spec (the part after `:`) to an already-stringified argument. Handles
-the common `[fill][align][0]width` forms — `{:02d}`, `{:>5}`, `{:<10}`, `{:5d}` — plus a radix type
-char (`{:02x}`/`{:o}`/`{:b}`) on an integer arg. Other type chars and any `.precision` are ignored:
-the argument is already rendered. -/
+the common `[fill][align][0]width` forms (aligns `<` `>` `^` `=`), for example `{:02d}`, `{:>5}`,
+`{:<10}` and `{:5d}`, plus a radix type char (`{:02x}`/`{:o}`/`{:b}`) on an integer arg. A bare
+`0` flag zero-fills and pads after the sign (`{:05d}` of `-5` is `-0005`). Other type chars and
+any `.precision` are ignored: the argument is already rendered. -/
 def pyFmtApply (spec : String) (arg : String) : String :=
   let cs := spec.toList
   -- optional `[fill]align`: an explicit align, possibly preceded by a fill char.
   let (fill, align, cs) :=
     match cs with
     | f :: a :: rest =>
-        if a == '<' || a == '>' || a == '^' then (f, a, rest)
-        else if f == '<' || f == '>' || f == '^' then (' ', f, a :: rest)
+        if a == '<' || a == '>' || a == '^' || a == '=' then (f, a, rest)
+        else if f == '<' || f == '>' || f == '^' || f == '=' then (' ', f, a :: rest)
         else (' ', ' ', cs)
-    | [a] => if a == '<' || a == '>' || a == '^' then (' ', a, []) else (' ', ' ', cs)
+    | [a] => if a == '<' || a == '>' || a == '^' || a == '=' then (' ', a, []) else (' ', ' ', cs)
     | [] => (' ', ' ', cs)
-  -- `0` before the width zero-fills and right-aligns.
+  -- `0` before the width zero-fills and, with no explicit align, pads after the sign (`=`).
   let (fill, align, cs) :=
     match cs with
-    | '0' :: rest => ('0', (if align == ' ' then '>' else align), rest)
+    | '0' :: rest => ('0', (if align == ' ' then '=' else align), rest)
     | _ => (fill, align, cs)
   let width := (String.ofList (cs.takeWhile Char.isDigit)).toNat?.getD 0
   -- A radix type char after the width (`{:02x}` → hex, `{:o}`/`{:b}`) converts an integer arg. Both

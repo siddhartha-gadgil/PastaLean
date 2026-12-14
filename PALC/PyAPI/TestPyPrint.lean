@@ -128,3 +128,8 @@ info: 9
 /-- info: "49382716054938271744.00" -/
 #guard_msgs in
 #eval pyFormatSpec (49382716054938271744.0 : Float) ".2f"
+
+-- A bare `0` flag zero-pads after the sign.
+#guard pyFormatSpec (-5 : Int) "05d" == "-0005"
+#guard pyFormatSpec (-2.5 : Float) "07.2f" == "-002.50"
+#guard pyFormatSpec (2.5 : Float) "07.2f" == "0002.50"
