@@ -93,6 +93,15 @@ instance [Inhabited ν] : PyGetItem (PyDict κ ν) κ ν where
     | some v => v
     | none => PastaLean.pyPanic "KeyError"
 
+/-- The raising `d[k]` (`PyGetItemE`), for a read the program can observe: a missing key raises `KeyError`
+whose message is the key's `repr`, as the `Std.HashMap` instance does. Without it the low-priority
+instance over `PyGetItem` would read a missing key as the panicking default. -/
+instance [PyPrintable κ] : PyGetItemE (PyDict κ ν) κ ν where
+  getItemE d k :=
+    match d.map.get? k with
+    | some v => .ok v
+    | none => .error (PyException.Raise "KeyError" (pyReprify k))
+
 /-- Lean's own indexing, shaped like the `Std.HashMap` instance. Codegen emits `getElem!` for a key
 written as a negated attribute, element or non-integer constant (`d[-o.b]`, `d[-xs[0]]`; see
 `PyGens/Core/Subscript.lean`), and it reads the dict as `d[k]` does, with the same `KeyError`. -/

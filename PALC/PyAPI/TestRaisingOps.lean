@@ -1,5 +1,6 @@
 import PastaLean.PyAPI.PyAny
 import PastaLean.PyAPI.Arrays
+import PastaLean.PyAPI.PyDict
 
 open PastaLean
 
@@ -51,6 +52,13 @@ private def squares : Std.HashMap Int String := Std.HashMap.ofList [(3, "nine")]
 #guard msgOf (pyGetItemE scores "zz" : Except PyException Int) == some "'zz'"
 #guard okOf (pyGetItemE squares (3 : Int) : Except PyException String) == some "nine"
 #guard msgOf (pyGetItemE squares (4 : Int) : Except PyException String) == some "4"
+
+-- A typed dict is a `PyDict`, and reads a missing key the same way.
+private def scoresDict : PyDict String Int := PyDict.ofList [("a", 1), ("b", 2)]
+
+#guard okOf (pyGetItemE scoresDict "b" : Except PyException Int) == some 2
+#guard kindOf (pyGetItemE scoresDict "zz" : Except PyException Int) == some "KeyError"
+#guard msgOf (pyGetItemE scoresDict "zz" : Except PyException Int) == some "'zz'"
 
 -- boxed values
 private def boxedDict : PyAny := PyAny.dict [(PyAny.str "a", PyAny.int 1)]
