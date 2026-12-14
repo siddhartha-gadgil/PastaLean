@@ -72,6 +72,17 @@ private def boxedList : PyAny := PyAny.list [PyAny.int 1, PyAny.int 2]
   some "IndexError"
 #guard okOf (pyGetItemE (PyAny.str "xy") (PyAny.bool true) : Except PyException PyAny) ==
   some (PyAny.str "y")
+-- A boxed tuple reads its elements as `(1, 2)[i]` does, with the tuple's messages.
+private def boxedTuple : PyAny := PyAny.tuple [PyAny.int 1, PyAny.int 2]
+
+#guard okOf (pyGetItemE boxedTuple (PyAny.int 0) : Except PyException PyAny) == some (PyAny.int 1)
+#guard okOf (pyGetItemE boxedTuple (PyAny.int (-1)) : Except PyException PyAny) == some (PyAny.int 2)
+#guard okOf (pyGetItemE boxedTuple (PyAny.bool true) : Except PyException PyAny) == some (PyAny.int 2)
+#guard kindOf (pyGetItemE boxedTuple (PyAny.int 2) : Except PyException PyAny) == some "IndexError"
+#guard msgOf (pyGetItemE boxedTuple (PyAny.int 2) : Except PyException PyAny) ==
+  some "tuple index out of range"
+#guard msgOf (pyGetItemE boxedTuple (PyAny.str "k") : Except PyException PyAny) ==
+  some "tuple indices must be integers or slices, not str"
 
 /-! ### `next(iter(xs))` -/
 

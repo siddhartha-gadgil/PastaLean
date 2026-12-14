@@ -599,6 +599,15 @@ def PyAny.getItemE (v i : PyAny) : Except PyException PyAny :=
       match pyStringGetItem s (if b then 1 else 0) with
       | some c => .ok (.str c.toString)
       | Option.none => .error (PyException.Raise "IndexError" "string index out of range")
+  -- A boxed tuple indexes as the total `getItem` reads it, as a list, with the tuple's own messages.
+  | .tuple xs, .int n =>
+      match pyListGetItem? xs n with
+      | some x => .ok x
+      | Option.none => .error (PyException.Raise "IndexError" "tuple index out of range")
+  | .tuple xs, .bool b =>
+      match pyListGetItem? xs (if b then 1 else 0) with
+      | some x => .ok x
+      | Option.none => .error (PyException.Raise "IndexError" "tuple index out of range")
   | .dict kvs, k =>
       match PyAny.dictGet? kvs k with
       | some x => .ok x
@@ -607,6 +616,8 @@ def PyAny.getItemE (v i : PyAny) : Except PyException PyAny :=
       .error (PyException.Raise "TypeError" s!"list indices must be integers or slices, not {k.typeName}")
   | .str _, k =>
       .error (PyException.Raise "TypeError" s!"string indices must be integers, not '{k.typeName}'")
+  | .tuple _, k =>
+      .error (PyException.Raise "TypeError" s!"tuple indices must be integers or slices, not {k.typeName}")
   | v, _ => .error (PyException.Raise "TypeError" s!"'{v.typeName}' object is not subscriptable")
 
 instance : PyGetItemE PyAny PyAny PyAny where
