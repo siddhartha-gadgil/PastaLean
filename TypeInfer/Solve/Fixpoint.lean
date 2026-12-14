@@ -406,12 +406,134 @@ def defaultLiteralSeed (sigs : Sigs) (fn : Json) : Env := Id.run do
           m := m.insert pn t
   return m
 
+/-! ### Reads under `is not None` guards: a flow-insensitive join would leave them `Optional` -/
+
+/-- `x` when `t` tests the bare name `x` against `None`: `x is not None` / `not (x is None)` when `positive`,
+`x is None` / `not (x is not None)` otherwise. -/
+private def noneTestName? (positive : Bool) (t : Json) : Option String :=
+  let isTest (op : String) (c : Json) : Option String :=
+    if nodeTypeOf c == some "Compare" && (c.getObjValAs? String "op").toOption == some op
+        && (getField c "right").any isNoneConst then (getField c "left").bind nameId? else none
+  let (direct, negated) := if positive then ("isnot", "is") else ("is", "isnot")
+  match nodeTypeOf t with
+  | some "Compare" => isTest direct t
+  | some "UnaryOp" =>
+      if (t.getObjValAs? String "op").toOption == some "not" then (getField t "operand").bind (isTest negated)
+      else none
+  | _ => none
+
+/-- The names an assignment target writes (`x`, `a, (b, c)`, `*rest`). -/
+private partial def nnTargetNames (t : Json) : List String :=
+  match nodeTypeOf t with
+  | some "Name" => ((t.getObjValAs? String "id").toOption).toList
+  | some "Tuple" | some "List" => ((t.getObjValAs? (Array Json) "elts").toOption.getD #[]).toList.flatMap nnTargetNames
+  | some "Starred" => ((getField t "value").map nnTargetNames).getD []
+  | _ => []
+
+/-- Does `j` bind `x` (an assignment, augmented assignment, loop or comprehension target, or a walrus)? -/
+private partial def nnBinds (x : String) (j : Json) : Bool :=
+  match j with
+  | .arr xs => xs.any (nnBinds x)
+  | .obj fs =>
+      let direct := ["target", "targets"].any fun f => match getField j f with
+        | some (.arr ts) => ts.any (fun t => (nnTargetNames t).contains x)
+        | some t => (nnTargetNames t).contains x
+        | none => false
+      direct || fs.toList.any (fun (_, v) => nnBinds x v)
+  | _ => false
+
+/-- Stamp `_not_none` on every `Name x` in `j`, not entering a nested def, class or lambda (own scope). -/
+private partial def nnMark (x : String) (j : Json) : Json :=
+  match j with
+  | .arr xs => Json.arr (xs.map (nnMark x))
+  | .obj _ =>
+      if ["FunctionDef", "ClassDef", "Lambda"].any (nodeTypeOf j == some ·) then j
+      else
+        let j := if nameId? j == some x then j.setObjVal! "_not_none" (Json.bool true) else j
+        match j with
+        | .obj fs => Json.mkObj (fs.toList.map (fun (k, v) => (k, nnMark x v)))
+        | _ => j
+  | _ => j
+
+/-- `nnMark` over a guarded region, unless the region rebinds `x` (the guard then no longer says what `x` is). -/
+private def nnMarkRegion (x : String) (region : Json) : Json :=
+  if nnBinds x region then region else nnMark x region
+
+/-- `if x is not None:` stamps its body (only the direct comparison: that is what codegen unwraps with
+`_unwrap_some`). The `else` of `if x is None:` is left alone: codegen reads a bare name there as the `Optional`. -/
+private def nnGuardIf (j : Json) : Json :=
+  let test := (getField j "test").getD Json.null
+  let stamp (field x : String) (j : Json) : Json :=
+    (getField j field).elim j fun r => j.setObjVal! field (nnMarkRegion x r)
+  match noneTestName? true test with
+  | some x => if nodeTypeOf test == some "Compare" then stamp "body" x j else j
+  | none => j
+
+/-- `v if x is not None else w` (also under an `and` chain) stamps `v`; `v if x is None else w` stamps `w`. -/
+private def nnGuardIfExp (j : Json) : Json :=
+  let test := (getField j "test").getD Json.null
+  let stamp (field x : String) (j : Json) : Json :=
+    (getField j field).elim j fun r => j.setObjVal! field (nnMarkRegion x r)
+  let tests := if nodeTypeOf test == some "BoolOp" && (test.getObjValAs? String "op").toOption == some "and"
+    then (test.getObjValAs? (Array Json) "values").toOption.getD #[] else #[test]
+  let j := tests.foldl (fun j t => match noneTestName? true t with
+    | some x => stamp "body" x j
+    | none => j) j
+  match noneTestName? false test with
+  | some x => stamp "orelse" x j
+  | none => j
+
+/-- `x is not None and e` (`x is None or e`) stamps the reads of `x` in the operands after the test. -/
+private def nnGuardBoolOp (j : Json) : Json :=
+  let positive := (j.getObjValAs? String "op").toOption == some "and"
+  let vals := (j.getObjValAs? (Array Json) "values").toOption.getD #[]
+  let vals := Id.run do
+    let mut vs := vals
+    for i in [0:vs.size] do
+      if let some x := noneTestName? positive vs[i]! then
+        for k in [i + 1:vs.size] do vs := vs.set! k (nnMarkRegion x vs[k]!)
+    return vs
+  j.setObjVal! "values" (Json.arr vals)
+
+/-- Does `j` compare a name with `None`? A read-only gate: most functions have no such test. -/
+private partial def nnHasNoneTest (j : Json) : Bool :=
+  match j with
+  | .arr xs => xs.any nnHasNoneTest
+  | .obj fs =>
+      (nodeTypeOf j == some "Compare" && (getField j "right").any isNoneConst
+        && ((getField j "left").bind nameId?).isSome)
+      || fs.toList.any (fun (_, v) => nnHasNoneTest v)
+  | _ => false
+
+private partial def nnStamp (j : Json) : Json :=
+  match j with
+  | .arr xs => Json.arr (xs.map nnStamp)
+  | .obj _ =>
+      if ["FunctionDef", "ClassDef", "Lambda"].any (nodeTypeOf j == some ·) then j
+      else
+        let j := match nodeTypeOf j with
+          | some "If" => nnGuardIf j
+          | some "IfExp" => nnGuardIfExp j
+          | some "BoolOp" => nnGuardBoolOp j
+          | _ => j
+        match j with
+        | .obj fs => Json.mkObj (fs.toList.map (fun (k, v) => (k, nnStamp v)))
+        | _ => j
+  | _ => j
+
+/-- `fn` with `_not_none` stamped on the guarded `Optional` reads of its body, for type inference only. -/
+def stampNotNoneReads (fn : Json) : Json :=
+  match getField fn "body" with
+  | some body => if nnHasNoneTest body then fn.setObjVal! "body" (nnStamp body) else fn
+  | none => fn
+
 /-- Infer a type for every local in `fn`, reflowing to a fixpoint. `outer` seeds the environment
 with the enclosing scope so a nested def's captures start typed; `hints` seeds unannotated
 parameters with types learned from call sites; `sigs` resolves calls to user functions. Precedence:
 enclosing captures > annotations > call-site hints > body-usage. -/
 partial def inferFunction (sigs : Sigs) (outer hints : Env) (fn : Json)
     (siblings : Std.HashMap String (Array PyType) := {}) : Env := Id.run do
+  let fn := stampNotNoneReads fn
   let body := (fn.getObjValAs? (Array Json) "body").toOption.getD #[]
   let stmts := flatStmts body.toList
   -- Weakest → strongest: body-usage, enclosing captures, call-site hints, annotations. Hints and
@@ -483,6 +605,7 @@ partial def inferFunction (sigs : Sigs) (outer hints : Env) (fn : Json)
 `inferFunction`. Split out so a caller that already holds the env (the interprocedural fixpoint, which
 also needs it for call-site refinement) computes the body env ONCE instead of inferring it twice. -/
 partial def returnTypeFromEnv (sigs : Sigs) (env : Env) (fn : Json) : PyType := Id.run do
+  let fn := stampNotNoneReads fn
   -- A return annotation that fixes the type wins: the codegen signature uses it too.
   let ann := match getField fn "returns" with
     | some r => if r.isNull then PyType.unknown else ofAnnotation r (anyDynamic := true)

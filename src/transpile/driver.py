@@ -2689,7 +2689,10 @@ def translate_to_lean(source_code, target="term", filepath = None, imports_add =
     client = client or _LEAN_BACKEND
     # Library facts (raising / IO members) drive the effect passes inside `translate_to_json`.
     refresh_library_info(client)
-    json_ir = translate_to_json(source_code, filepath, best_effort=best_effort)
+    try:
+        json_ir = translate_to_json(source_code, filepath, best_effort=best_effort)
+    except NotImplementedError as err:
+        return {"result": False, "error": str(err)}
     ast_json = json.loads(json_ir)
     # Reference (`--heap`) semantics are opt-in only. `_module_needs_heap` is kept as a discovery tool
     # (a caller/harness can pass `heap=True` for the trie/linked-list problems it flags), but it never

@@ -709,15 +709,19 @@ def forSyntax : (kind : SyntaxNodeKind) → Json →
         -- Parenthesize the iterable so its last token never glues to the `do` keyword
         -- (e.g. an iterable ending in `none` would otherwise pretty-print as `nonedo`).
         let coreElems : Array (TSyntax `doElem) ←
-          if jsonUsesIOEffect iterJson then
+          if jsonUsesMonadicEffect iterJson then
             -- The iterable is IO-derived (e.g. `range(int(input()))` → `IO (List Int)`, or
             -- `input()` → `IO String`). Await it once into a local, then iterate over the pure
             -- value — otherwise a raw `IO X` would flow into a pure position. The awaited value is
             -- normalized through `pyIter` (unless it is a `range`, already a `List Int`) so a
             -- string iterable binds one-character strings, matching the pure path.
-            let rawIter ← getCode iterJson `term
+            -- A call that raises (`mk(n)` → `PyExcept (List Int)`) is awaited inline, like a `while` test.
+            let isIO := jsonUsesIOEffect iterJson
+            let rawIter ← if isIO then getCode iterJson `term else inlineEffectfulTerm iterJson
             let itIdent := mkIdent (← freshName `__py_iter)
-            let bindIt ← `(doElem| let $itIdent:ident ← $rawIter:term)
+            let bindIt ←
+              if isIO then `(doElem| let $itIdent:ident ← $rawIter:term)
+              else `(doElem| let $itIdent:ident := $rawIter:term)
             let iterTerm ←
               if isRangeIter iterJson then pure (itIdent : TSyntax `term)
               else `($(mkIdent ``pyIter) $itIdent)

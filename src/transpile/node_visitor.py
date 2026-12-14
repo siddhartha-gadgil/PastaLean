@@ -549,6 +549,11 @@ class ASTToJsonLeanVisitorBase:
         # `unknown` for it rather than mistaking it for `None`, which is a different type.
         if node.value is Ellipsis:
             return {"node_type": "Constant", "value": None, "python_literal_kind": "ellipsis"}
+        # `bytes` and `complex` values are not JSON-serializable either, and the runtime has no such types.
+        if isinstance(node.value, (bytes, complex)):
+            kind = "bytes" if isinstance(node.value, bytes) else "complex"
+            hint = " Hold bytes data as a str or a list of ints." if kind == "bytes" else ""
+            raise NotImplementedError(f"line {node.lineno}: {kind} literals are not supported.{hint}")
         result = {
             "node_type": "Constant",
             "value": node.value
