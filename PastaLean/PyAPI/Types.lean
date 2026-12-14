@@ -52,6 +52,12 @@ instance {α : Type} : PyTyped (Array α) where pyTypeOf _ := .list .unknown
 instance {α β : Type} : PyTyped (α × β) where pyTypeOf _ := .tuple []
 instance {α β : Type} [BEq α] [Hashable α] : PyTyped (Std.HashMap α β) where
   pyTypeOf _ := .dict .unknown .unknown
+/-- An `Optional` value reports its payload's type, or `NoneType` when it is `None`. -/
+instance {α : Type} [PyTyped α] : PyTyped (Option α) where
+  pyTypeOf
+    | some x => pyType x
+    | none => .none
+instance : PyTyped Unit where pyTypeOf _ := .none
 
 /-- `isinstance(x, t)` — is `x`'s runtime type `t` (or a subclass)? Python's numeric tower has
 `bool ⊂ int`, so `isinstance(True, int)` is `True`; every other type is checked by equality. -/

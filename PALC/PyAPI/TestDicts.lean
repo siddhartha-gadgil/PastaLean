@@ -4,6 +4,7 @@ import PastaLean.PyAPI.CommonProtocols.Length
 import PastaLean.PyAPI.CommonProtocols.Mapping
 import PastaLean.PyAPI.CommonProtocols.Pop
 import PastaLean.PyAPI.Sets
+import PastaLean.PyAPI.PyAny
 
 open PastaLean
 
@@ -182,3 +183,16 @@ private def signDict : PyDict Int String := PyDict.ofList [(-1, "minus"), (1, "p
 #guard getElem! signDict (-1 : Int) == "minus"
 #guard getElem? signDict (-1 : Int) == some "minus"
 #guard getElem? signDict (2 : Int) == (none : Option String)
+
+-- A stored `None` and an absent key both read as `None` through `get`, as in Python.
+#guard pyIsNone (pyGetOpt? (Std.HashMap.ofList [("a", (Option.none : Option String)), ("b", some "x")]) "a")
+#guard !pyIsNone (pyGetOpt? (Std.HashMap.ofList [("a", (Option.none : Option String)), ("b", some "x")]) "b")
+#guard pyIsNone (pyGetOpt? (Std.HashMap.ofList [("a", (Option.none : Option String)), ("b", some "x")]) "zz")
+#guard pyIsNone (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "k")
+#guard !pyIsNone (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "m")
+#guard pyIsNone (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "zz")
+-- The wrapper collapses: an `Option`-valued dict answers `Option T`, a `PyAny`-valued dict answers `PyAny`.
+#guard (pyGetOpt? (Std.HashMap.ofList [("a", (Option.none : Option String)), ("b", some "x")]) "b" : Option String) == some "x"
+#guard (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "m" : PyAny) == PyAny.int 3
+#guard (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "k" : PyAny) == PyAny.none
+#guard (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.none), ("m", PyAny.int 3)]) "zz" : PyAny) == PyAny.none

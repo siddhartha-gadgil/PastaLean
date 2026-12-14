@@ -26,6 +26,16 @@ open TypeInfer (PyType)
 #guard pyIsInstanceAny (PyAny.str "x") [PyType.int, PyType.str]
 #guard (pyIsInstanceAny (PyAny.float 1) [PyType.int, PyType.str]) == false
 
+/-! ### `isinstance()` on `Optional` values and on `d.get(k)` -/
+#guard pyIsInstance (some (5 : Int)) PyType.int
+#guard (pyIsInstance (none : Option Int) PyType.int) == false
+#guard pyIsInstance (none : Option Int) PyType.none
+#guard pyType () == PyType.none
+#guard pyIsInstance (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.str "v")]) "k") PyType.str
+#guard (pyIsInstance (pyGetOpt? (Std.HashMap.ofList [("k", PyAny.str "v")]) "zz") PyType.str) == false
+#guard pyIsInstance (pyGetOpt? (Std.HashMap.ofList [("k", (1 : Int))]) "k") PyType.int
+#guard (pyIsInstance (pyGetOpt? (Std.HashMap.ofList [("k", (1 : Int))]) "zz") PyType.int) == false
+
 /-! ### `eval()` — the integer-arithmetic sublanguage, correct precedence -/
 #guard pyEval "2+3*4-5"   == 9      -- do_algebra example
 #guard pyEval "2*3+4"     == 10

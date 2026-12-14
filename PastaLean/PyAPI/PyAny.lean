@@ -21,6 +21,7 @@ import PastaLean.PyAPI.CommonProtocols.Update
 import PastaLean.PyAPI.CommonProtocols.Find
 import PastaLean.PyAPI.CommonProtocols.Index
 import PastaLean.PyAPI.CommonProtocols.Sorting
+import PastaLean.PyAPI.Dicts
 
 /-!
 # `PyAny` — the dynamic-value fallback
@@ -484,6 +485,63 @@ def PyAny.dictSet (kvs : List (PyAny × PyAny)) (k v : PyAny) : List (PyAny × P
   if kvs.any (fun (k', _) => PyAny.beq k k') then kvs.map fun (k', v') => if PyAny.beq k k' then (k', v) else (k', v')
   else kvs ++ [(k, v)]
 
+/-- The key/value pairs of a boxed dict, in insertion order; any other value has none. -/
+def PyAny.pairsOf : PyAny → List (PyAny × PyAny)
+  | .dict kvs => kvs
+  | _ => []
+
+/-- A boxed dict built from pairs in source order, as a Python display or `{**a, k: v}` builds it: a
+repeated key keeps the position of its first occurrence and takes the value of its last. -/
+def PyAny.dictOfPairs (kvs : List (PyAny × PyAny)) : PyAny :=
+  .dict (kvs.foldl (fun acc (k, v) => PyAny.dictSet acc k v) [])
+
+/-! ### Unboxing: `pyUnbox` reads a boxed value back as a concrete type, by its runtime tag -/
+
+/-- The Python type name of a boxed value, as `TypeError` messages spell it. A class instance is
+named by its class, as `type(x).__name__` is. -/
+def PyAny.typeName : PyAny → String
+  | .int _ => "int"
+  | .bool _ => "bool"
+  | .str _ => "str"
+  | .float _ => "float"
+  | .list _ => "list"
+  | .dict _ => "dict"
+  | .tuple _ => "tuple"
+  | .set _ => "set"
+  | .obj cls _ => cls
+  | .none => "NoneType"
+
+/-- Read a boxed value back as `α`, by its runtime tag. -/
+class PyUnbox (α : Type) where
+  unbox : PyAny → α
+
+def pyUnbox {α : Type} [PyUnbox α] (v : PyAny) : α := PyUnbox.unbox v
+
+private def unboxMismatch {α : Type} [Inhabited α] (want : String) (v : PyAny) : α :=
+  PastaLean.pyPanic s!"TypeError: expected {want}, got {v.typeName}"
+
+instance : PyUnbox PyAny := ⟨id⟩
+/-- An `int`; a boxed `bool` reads as `0`/`1`, as Python's arithmetic sees it. -/
+instance : PyUnbox Int where
+  unbox | .int n => n | .bool b => if b then 1 else 0 | v => unboxMismatch "int" v
+instance : PyUnbox Bool where
+  unbox | .bool b => b | v => unboxMismatch "bool" v
+instance : PyUnbox String where
+  unbox | .str s => s | v => unboxMismatch "str" v
+/-- A `float` is not widened from an `int`, so `1` never reads back as `1.0`. -/
+instance : PyUnbox Rat where
+  unbox | .float q => q | v => unboxMismatch "float" v
+instance : PyUnbox Float where
+  unbox | .float q => Rat.toFloat q | v => unboxMismatch "float" v
+instance {α : Type} [PyUnbox α] : PyUnbox (List α) where
+  unbox | .list xs => xs.map (fun x => pyUnbox x) | v => unboxMismatch "list" v
+instance {α : Type} [PyUnbox α] : PyUnbox (Option α) where
+  unbox | .none => none | v => some (pyUnbox v)
+instance {κ ν : Type} [BEq κ] [Hashable κ] [PyUnbox κ] [PyUnbox ν] : PyUnbox (Std.HashMap κ ν) where
+  unbox
+    | .dict kvs => Std.HashMap.ofList (kvs.map fun (k, v) => (pyUnbox k, pyUnbox v))
+    | v => unboxMismatch "dict" v
+
 /-- A *typed* list indexed by a *boxed* index (`xs[k]` where `k` is dynamic, e.g. a loop variable
 that stayed `PyAny`) — unbox an integer index and delegate to the list instance. -/
 instance {α : Type} [Inhabited α] : PyGetItem (List α) PyAny α where
@@ -518,16 +576,6 @@ raises instead of defaulting. -/
 /-- `d[k]` on a boxed dict as an `Option`: `none` when no key is equal. -/
 def PyAny.dictGet? (kvs : List (PyAny × PyAny)) (k : PyAny) : Option PyAny :=
   (kvs.find? (fun (k', _) => PyAny.beq k k')).map (·.2)
-
-/-- The Python type name of a boxed value, as `TypeError` messages spell it. -/
-def PyAny.typeName : PyAny → String
-  | .int _ => "int"
-  | .bool _ => "bool"
-  | .str _ => "str"
-  | .float _ => "float"
-  | .list _ => "list"
-  | .dict _ => "dict"
-  | .none => "NoneType"
 
 /-- `v[i]` on boxed values as CPython evaluates it: `IndexError` past the end of a list or string,
 `KeyError` (message: the key's `repr`) for a missing dict key, `TypeError` for a bad index type or a
@@ -625,6 +673,8 @@ instance : PyStringJoin PyAny where
   toJoinString | .str s => s | v => PyAny.toStr false v
 /-- A `PyAny` is `None` exactly when it carries the `none` tag. -/
 instance : PyIsNone PyAny where isNoneVal | .none => true | _ => false
+/-- `d.get(k)` on a `PyAny`-valued dict: a stored `None` and a missing key both read as `PyAny.none`. -/
+instance : PyDictGetResult PyAny PyAny := ⟨fun o => o.getD .none⟩
 instance : PyTruthy PyAny where
   truthy
     | .int n => n != 0

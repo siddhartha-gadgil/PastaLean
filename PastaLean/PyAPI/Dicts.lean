@@ -101,9 +101,20 @@ def pyDictGetD [BEq α] [Hashable α] (m : Std.HashMap α β) (key : α) (defaul
   | some value => value
   | none => default
 
-/-- Public runtime surface for Python `get(key)`, over any dict-like container (`PyMapGet`). -/
-def pyGetOpt? {δ κ ν : Type} [PyMapGet δ κ ν] (m : δ) (key : κ) : Option ν :=
-  PyMapGet.get? m key
+/--
+Result of `d.get(key)`: a stored `None` reads as missing, so `Option (Option T)` becomes `Option T`.
+-/
+class PyDictGetResult (β : Type) (ρ : outParam Type) where
+  ofGet : Option β → ρ
+
+instance (priority := low) {β : Type} : PyDictGetResult β (Option β) := ⟨id⟩
+
+instance {β : Type} : PyDictGetResult (Option β) (Option β) := ⟨Option.join⟩
+
+/-- Public runtime surface for Python `get(key)`, over any dict-like container (`PyMapGet`). A
+stored `None` reads as a missing key (`PyDictGetResult`). -/
+def pyGetOpt? {δ κ ν ρ : Type} [PyMapGet δ κ ν] [PyDictGetResult ν ρ] (m : δ) (key : κ) : ρ :=
+  PyDictGetResult.ofGet (PyMapGet.get? m key)
 
 /-- Public runtime surface for Python `get(key, default)`, over any dict-like container (`PyMapGet`). -/
 def pyGetD {δ κ ν : Type} [PyMapGet δ κ ν] (m : δ) (key : κ) (default : ν) : ν :=

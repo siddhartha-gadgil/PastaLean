@@ -349,10 +349,12 @@ partial def nestedSubscriptSetDoElem? (target : Json) (value : TSyntax `term) :
   -- `d[i, j] = v` on a dict is a single tuple-KEY write; otherwise each level is a plain index.
   -- A level into a boxed `PyAny` container (`_box_index`) boxes its index, and the last one the value.
   let boxed := fun (s : Json) => s.getObjValAs? Bool "_box_index" == .ok true
+  -- A typed container of dynamic values (`_box_value`) keeps its index but boxes the stored value too.
+  let boxedValue := fun (s : Json) => boxed s || s.getObjValAs? Bool "_box_value" == .ok true
   let idxTerms ← slices.mapM fun s => do
     let t := (← dictTupleKeyTerm? s).getD (← getCode s `term)
     if boxed s then `(($t : PastaLean.PyAny)) else pure t
-  let value ← if slices.back?.any boxed then `(($value : PastaLean.PyAny)) else pure value
+  let value ← if slices.back?.any boxedValue then `(($value : PastaLean.PyAny)) else pure value
   match jsonNodeType? root with
   | some "Name" =>
       let rootIdent ← getCode root `ident
@@ -569,57 +571,6 @@ def jsonLibObjectModule? (value : Json) : PygenM (Option String) := do
       libObjVarModule? id.toName
   | _ => return none
 
-/-- `match v with | (x₀, …, xₙ) => (box x₀, …)`, boxing the components typed `Any`. -/
-partial def boxTupleParts (v : TSyntax `term) (ts : List TypeInfer.PyType) : PygenM (TSyntax `term) := do
-  if ts.length < 2 then return v
-  let xs ← ts.mapM fun _ => do return mkIdent (← freshName `p'_part)
-  let parts ← (xs.zip ts).mapM fun (x, t) => match t with
-    | .any => `(($x : PastaLean.PyAny))
-    | .tuple us => boxTupleParts x us
-    | _ => pure x
-  let pat ← xs.dropLast.foldrM (fun x acc => `(($x, $acc))) (xs.getLast! : TSyntax `term)
-  let body ← parts.dropLast.foldrM (fun p acc => `(($p, $acc))) parts.getLast!
-  `(match $v:term with | $pat => $body)
-
-/-- Lower `value` against its declared type `ty`, boxing the parts typed `Any` (a tuple literal is
-matched componentwise), so `return None, i` in a `-> tuple[Any, int]` function yields `(PyAny.none, i)`. -/
-partial def lowerAgainstType (lower : Json → PygenM (TSyntax `term)) (value : Json) :
-    TypeInfer.PyType → PygenM (TSyntax `term)
-  | .any => do
-      match jsonNodeType? value with
-      -- A literal in an `Any` slot is a boxed, insertion-ordered container, not a `PyDict`/`List`.
-      | some "Dict" =>
-          let ks := (value.getObjValAs? (Array Json) "keys").toOption.getD #[]
-          let vs := (value.getObjValAs? (Array Json) "values").toOption.getD #[]
-          if ks.any (·.isNull) then return ← lower value
-          let kvs ← (ks.zip vs).mapM fun (k, v) => do
-            `(($(← lowerAgainstType lower k .any), $(← lowerAgainstType lower v .any)))
-          `(PastaLean.PyAny.dict [$kvs,*])
-      | some "List" =>
-          let es := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
-          let xs ← es.mapM fun e => lowerAgainstType lower e .any
-          `(PastaLean.PyAny.list [$xs,*])
-      | _ =>
-          let v ← withBoxReturnContext true (lower value)
-          `(($v : PastaLean.PyAny))
-  | .tuple ts => do
-      let elts := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
-      if jsonNodeType? value != some "Tuple" || elts.size != ts.length || elts.size < 2
-          || !ts.any TypeInfer.PyType.boxesAny then
-        if ts.any TypeInfer.PyType.boxesAny then
-          -- A non-literal tuple (`return scanstring(s, i)`) is destructured and its `Any` parts boxed.
-          return ← boxTupleParts (← lower value) ts
-        return ← lower value
-      let parts ← (elts.toList.zip ts).mapM fun (e, t) => lowerAgainstType lower e t
-      let init := parts.getLast!
-      parts.dropLast.foldrM (fun p acc => `(($p, $acc))) init
-  | .list .any => do
-      if jsonNodeType? value != some "List" then return ← lower value
-      let es := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
-      let xs ← es.mapM fun e => lowerAgainstType lower e .any
-      `(([$xs,*] : List PastaLean.PyAny))
-  | _ => lower value
-
 @[pygen "Assign"]
 def assignSyntax : (kind : SyntaxNodeKind) → Json →
     PygenM (TSyntax kind)
@@ -789,10 +740,23 @@ def assignSyntax : (kind : SyntaxNodeKind) → Json →
                   pure valueStx
             let annTy := (((jsonFieldOption json "annotation").orElse fun _ => jsonFieldOption json "_decl_ty").map
               (TypeInfer.ofAnnotation · (anyDynamic := true))).getD .unknown
-            let rhs ← if TypeInfer.PyType.boxesAny annTy then lowerAgainstType lowerRhs value annTy else lowerRhs value
+            -- A `None` or a display stored into a container of dynamic values (`d["note"] = None`) lowers as `Any`;
+            -- any other stored value is boxed by the store itself.
+            let boxedStore := jsonNodeType? target == some "Subscript" && ((target.getObjVal? "slice").toOption.any fun s =>
+              s.getObjValAs? Bool "_box_index" == .ok true || s.getObjValAs? Bool "_box_value" == .ok true)
+              && (isNoneConstantJson value || jsonNodeType? value == some "Dict" || jsonNodeType? value == some "List")
+            -- An unascribed `Optional[…]` or `Any`-valued dict keeps the type Lean infers.
+            let rhs ← if boxedStore then lowerAgainstType lowerRhs value .any
+              else if annTy.boxesAnyThroughListsAndTuples || (annTy.boxesAny && ascribedAsDeclared target annTy)
+              then lowerAgainstType lowerRhs value annTy else lowerRhs value
             -- `node = node.children[idx]`: TypeInfer marked the `Option[Node]` value `_narrow` (the
             -- cursor var is a bare node, and the value is guarded non-`None`). Unwrap it (`.get!`).
             let rhs ← if value.getObjValAs? Bool "_narrow" == .ok true then `(($rhs).get!) else pure rhs
+            -- Nothing converts out of `PyAny`, so read the boxed value back by its runtime tag.
+            let unboxTy? ← if value.getObjValAs? Bool "_unbox" == .ok true then runAwareTypeSyntax? annTy else pure none
+            let rhs ← match unboxTy? with
+              | some tyStx => `(($(mkIdent ``PastaLean.pyUnbox) $rhs : $tyStx))
+              | none => pure rhs
             -- Ascribe to the value's inferred type when the inference pass stamped one (a `c[i] = v`
             -- into a float container: put an `Int` value into the container's `ℚ`/`Float` element).
             let rhs ← match ← stampedTypeSyntax? value with
@@ -998,8 +962,12 @@ def returnSyntax : (kind : SyntaxNodeKind) → Json →
               else
                 let s ← getCode v `term
                 if jsonUsesMonadicEffect v then `((← $s:term)) else pure s
-            let retTy := ((← getReturnAnnotation).map (TypeInfer.ofAnnotation · (anyDynamic := true))).getD .unknown
-            let valueStx ← lowerAgainstType lowerValue value retTy
+            -- A declared `dict[K, Any]` is lowered against only when it is the codomain (`returnFitsAnyDict`); `Any`,
+            -- list and tuple returns are lowered against as before.
+            let retAnn? ← getReturnAnnotation
+            let retTy := (retAnn?.map (TypeInfer.ofAnnotation · (anyDynamic := true))).getD .unknown
+            let valueStx ← if retTy.boxesAnyThroughListsAndTuples || retAnn?.any returnFitsAnyDict
+              then lowerAgainstType lowerValue value retTy else lowerValue value
             -- In a boxed-return function, ascribe each value to `PyAny` so `try/catch` branches
             -- coerce individually (Lean would otherwise unify the branch types from the first return).
             let valueStx ← if (← getBoxReturnContext)

@@ -666,7 +666,10 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
               return ← `($pyGetOptIdent $valCode $keyCode)
           | 2 =>
               let keyCode ← getCode argsArray[0]! `term
-              let defaultCode ← getCode argsArray[1]! `term
+              -- A dict of dynamic values takes a boxed default (`None` → `PyAny.none`, `{}` → a boxed dict).
+              let defaultCode ← if json.getObjValAs? Bool "_box_default" == .ok true
+                then lowerAgainstType (getCode · `term) argsArray[1]! .any
+                else getCode argsArray[1]! `term
               let pyGetDIdent := mkIdent ``pyGetD
               return ← `($pyGetDIdent $valCode $keyCode $defaultCode)
           | _ =>
@@ -1284,7 +1287,9 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
                 `($pyGetOptIdent $valCode $keyCode)
             | 2 =>
                 let keyCode ← getCode argsArray[0]! `term
-                let defaultCode ← getCode argsArray[1]! `term
+                let defaultCode ← if json.getObjValAs? Bool "_box_default" == .ok true
+                  then lowerAgainstType (getCode · `term) argsArray[1]! .any
+                  else getCode argsArray[1]! `term
                 let pyGetDIdent := mkIdent ``pyGetD
                 `($pyGetDIdent $valCode $keyCode $defaultCode)
             | _ =>

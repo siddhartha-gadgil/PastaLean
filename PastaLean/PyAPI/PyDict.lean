@@ -230,4 +230,12 @@ instance [PyToValue κ] [PyToValue ν] : PyToValue (PyDict κ ν) where
 
 instance [PyToValue κ] [PyToValue ν] : CoeHead (PyDict κ ν) PyAny := ⟨toValue⟩
 
+/-- A boxed dict reads back as a `PyDict` in its insertion order, as `pyUnbox` reads one back as a
+`Std.HashMap` (`PyAPI/PyAny.lean`), so `inner: Dict[str, Any] = p["a"]` unboxes to the type the
+annotation emits. Any other boxed value is a `TypeError`. -/
+instance [PyUnbox κ] [PyUnbox ν] : PyUnbox (PyDict κ ν) where
+  unbox
+    | .dict kvs => PyDict.ofList (kvs.map fun (k, v) => (pyUnbox k, pyUnbox v))
+    | v => PastaLean.pyPanic s!"TypeError: expected dict, got {v.typeName}"
+
 end PastaLean

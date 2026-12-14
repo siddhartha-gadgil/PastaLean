@@ -67,3 +67,21 @@ open scoped PastaLean.Generic
 #guard decide ((1 : PyAny) < ("a" : PyAny)) == false
 #guard decide ((1 : PyAny) ≤ (2 : PyAny)) == true
 end
+
+-- A boxed dict display keeps insertion order; a repeated key keeps its first position and takes its last value.
+private def pairStrings (d : PyAny) : List (String × String) :=
+  (PyAny.pairsOf d).map fun (k, v) => (pyStringify k, pyStringify v)
+
+#guard pairStrings (PyAny.dictOfPairs [(.str "a", .int 1), (.str "b", .int 2), (.str "a", .int 3)]) == [("a", "3"), ("b", "2")]
+#guard pairStrings (PyAny.dictOfPairs (PyAny.pairsOf (PyAny.dictOfPairs [(.str "k", .int 1), (.str "m", .int 5)]) ++ [(.str "k", .int 2)])) == [("k", "2"), ("m", "5")]
+#guard PyAny.dictOfPairs [] == PyAny.dict []
+#guard PyAny.pairsOf (.int 1) == []
+
+-- A boxed value reads back as its concrete type by its runtime tag.
+#guard (pyUnbox (PyAny.int 3) : Int) == 3
+#guard (pyUnbox (PyAny.bool true) : Int) == 1
+#guard (pyUnbox (PyAny.str "a") : String) == "a"
+#guard (pyUnbox (PyAny.list [.str "a"]) : List String) == ["a"]
+#guard (pyUnbox (PyAny.dict [(.str "k", .int 1)]) : Std.HashMap String Int).size == 1
+#guard (pyUnbox PyAny.none : Option String) == none
+#guard (pyUnbox (PyAny.str "x") : Option String) == some "x"

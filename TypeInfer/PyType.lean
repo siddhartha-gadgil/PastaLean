@@ -119,6 +119,60 @@ def isContainer : PyType → Bool
   | .list _ | .set _ | .dict _ _ => true
   | _ => false
 
+/-- No `unknown` part: an annotation that fixes the whole value type (`any` parts included). -/
+def isDeclared : PyType → Bool
+  | .unknown => false
+  | .list e | .set e | .opt e => isDeclared e
+  | .dict k v => isDeclared k && isDeclared v
+  | .tuple es => es.attach.all fun ⟨e, _⟩ => isDeclared e
+  | .fn as r => (as.attach.all fun ⟨e, _⟩ => isDeclared e) && isDeclared r
+  | _ => true
+termination_by t => sizeOf t
+decreasing_by
+  all_goals simp_wf
+  all_goals
+    first
+    | omega
+    | · rename_i h
+        have := List.sizeOf_lt_of_mem h
+        omega
+
+/-- Does a tuple or list type have a dynamic (`any`) part, which values flowing into it must box?
+Sets, dict values and `Optional` payloads count too, but not a dict KEY or an `Optional[Any]`. -/
+def boxesAny : PyType → Bool
+  | .any => true
+  | .list e | .set e => boxesAny e
+  | .opt e => e != .any && boxesAny e
+  | .dict _ v => boxesAny v
+  | .tuple es => es.attach.any fun ⟨e, _⟩ => boxesAny e
+  | _ => false
+termination_by t => sizeOf t
+decreasing_by
+  all_goals simp_wf
+  all_goals
+    first
+    | omega
+    | · rename_i h
+        have := List.sizeOf_lt_of_mem h
+        omega
+
+/-- `boxesAny` through `Any`, lists and tuples only: what a return or a local is lowered against
+unconditionally; a dict, set or `Optional` also needs a binding or codomain of that type. -/
+def boxesAnyThroughListsAndTuples : PyType → Bool
+  | .any => true
+  | .list e => boxesAnyThroughListsAndTuples e
+  | .tuple es => es.attach.any fun ⟨e, _⟩ => boxesAnyThroughListsAndTuples e
+  | _ => false
+termination_by t => sizeOf t
+decreasing_by
+  all_goals simp_wf
+  all_goals
+    first
+    | omega
+    | · rename_i h
+        have := List.sizeOf_lt_of_mem h
+        omega
+
 /-- Should a *local* binding of this type be ascribed at all? Only discrete scalars, where an
 unascribed literal would otherwise default (`5` → `ℚ` in exact mode). Containers/floats are left for
 Lean to infer from the assignment RHS, so an ascription never *forces* an element type (e.g. `ℚ`)
@@ -168,40 +222,6 @@ def containsFn : PyType → Bool
   | .list e | .set e | .opt e => containsFn e
   | .dict k v => containsFn k || containsFn v
   | .tuple es => es.attach.any fun ⟨e, _⟩ => containsFn e
-  | _ => false
-termination_by t => sizeOf t
-decreasing_by
-  all_goals simp_wf
-  all_goals
-    first
-    | omega
-    | · rename_i h
-        have := List.sizeOf_lt_of_mem h
-        omega
-
-/-- No `unknown` part: an annotation that fixes the whole value type (`any` parts included). -/
-def isDeclared : PyType → Bool
-  | .unknown => false
-  | .list e | .set e | .opt e => isDeclared e
-  | .dict k v => isDeclared k && isDeclared v
-  | .tuple es => es.attach.all fun ⟨e, _⟩ => isDeclared e
-  | .fn as r => (as.attach.all fun ⟨e, _⟩ => isDeclared e) && isDeclared r
-  | _ => true
-termination_by t => sizeOf t
-decreasing_by
-  all_goals simp_wf
-  all_goals
-    first
-    | omega
-    | · rename_i h
-        have := List.sizeOf_lt_of_mem h
-        omega
-
-/-- Does a tuple or list type have a dynamic (`any`) part, which values flowing into it must box? -/
-def boxesAny : PyType → Bool
-  | .any => true
-  | .list e | .set e => boxesAny e
-  | .tuple es => es.attach.any fun ⟨e, _⟩ => boxesAny e
   | _ => false
 termination_by t => sizeOf t
 decreasing_by

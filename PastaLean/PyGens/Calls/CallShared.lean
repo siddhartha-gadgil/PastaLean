@@ -81,6 +81,18 @@ def stampedTypeSyntax? (node : Json) : PygenM (Option (TSyntax `term)) := do
       | none => seqAwareTypeSyntax? ann
   | none => return none
 
+/-- Did TypeInfer find that every `return` of the function produces its declared `dict[K, Any]` (`_any_dict_return` on
+the `returns` annotation)? Only then is that type the codomain, and returned displays are lowered against it. -/
+def returnFitsAnyDict (ann : Json) : Bool :=
+  ann.getObjValAs? Bool "_any_dict_return" == .ok true
+
+/-- Is `target` ascribed with its declared type `ty`: does its `_ty` stamp read back as `ty`? A value lowered against `ty`
+then has the binding's own type. Both sides go through the annotation form, which spells `Any` as `PyAny`. -/
+def ascribedAsDeclared (target : Json) (ty : TypeInfer.PyType) : Bool :=
+  match jsonFieldOption target "_ty", TypeInfer.toAnnotation? ty with
+  | some stamped, some declared => TypeInfer.ofAnnotation stamped == TypeInfer.ofAnnotation declared
+  | _, _ => false
+
 /-- Infer a simple runtime type from a value expression when the shape is obvious. -/
 def inferSimpleValueTypeSyntax? (json : Json) : PygenM (Option (TSyntax `term)) :=
   pyTypeSyntax? (TypeInfer.ofValue json)
@@ -91,6 +103,99 @@ def inferIterableElemTypeSyntax? (json : Json) : PygenM (Option (TSyntax `term))
   match TypeInfer.ofValue json with
   | .str => return some (mkIdent ``Char)
   | t => pyTypeSyntax? t.elemType
+
+/-- `match v with | (x₀, …, xₙ) => (box x₀, …)`, boxing the components typed `Any`. -/
+partial def boxTupleParts (v : TSyntax `term) (ts : List TypeInfer.PyType) : PygenM (TSyntax `term) := do
+  if ts.length < 2 then return v
+  let xs ← ts.mapM fun _ => do return mkIdent (← freshName `p'_part)
+  let parts ← (xs.zip ts).mapM fun (x, t) => match t with
+    | .any => `(($x : PastaLean.PyAny))
+    | .tuple us => boxTupleParts x us
+    | _ => pure x
+  let pat ← xs.dropLast.foldrM (fun x acc => `(($x, $acc))) (xs.getLast! : TSyntax `term)
+  let body ← parts.dropLast.foldrM (fun p acc => `(($p, $acc))) parts.getLast!
+  `(match $v:term with | $pat => $body)
+
+/-- Lower `value` against its declared type `ty`, boxing the parts typed `Any` (a tuple literal is
+matched componentwise), so `return None, i` in a `-> tuple[Any, int]` function yields `(PyAny.none, i)`. -/
+partial def lowerAgainstType (lower : Json → PygenM (TSyntax `term)) (value : Json) :
+    TypeInfer.PyType → PygenM (TSyntax `term)
+  | .any => do
+      match jsonNodeType? value with
+      -- A literal in an `Any` slot is a boxed, insertion-ordered container, not a `PyDict`/`List`.
+      | some "Dict" =>
+          let entries := (value.getObjValAs? (Array Json) "entries").toOption.getD #[]
+          let pairOf (entryJson : Json) : PygenM (TSyntax `term) := do
+            let .ok keyJson := entryJson.getObjValAs? Json "key" | throwError
+              s!"Dict entry is missing a 'key' field: {entryJson}"
+            let .ok valueJson := entryJson.getObjValAs? Json "value" | throwError
+              s!"Dict entry is missing a 'value' field: {entryJson}"
+            `(($(← lowerAgainstType lower keyJson .any), $(← lowerAgainstType lower valueJson .any)))
+          if entries.any (·.getObjVal? "spread" |>.toOption.isSome) then
+            -- A spread of a typed dict (a `PyDict`) boxes in insertion order.
+            let chunks ← entries.mapM fun entryJson => do
+              match entryJson.getObjVal? "spread" with
+              | .ok spreadJson =>
+                  `(PastaLean.PyAny.pairsOf $(← lowerAgainstType lower spreadJson .any))
+              | _ => `([$(← pairOf entryJson)])
+            match chunks.toList with
+            | [] => `(PastaLean.PyAny.dict [])
+            | first :: rest =>
+                let joined ← rest.foldlM (fun acc chunk => `($acc ++ $chunk)) first
+                `(PastaLean.PyAny.dictOfPairs $joined)
+          else
+            let kvs ← entries.mapM pairOf
+            `(PastaLean.PyAny.dictOfPairs [$kvs,*])
+      | some "List" =>
+          let es := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
+          let xs ← es.mapM fun e => lowerAgainstType lower e .any
+          `(PastaLean.PyAny.list [$xs,*])
+      | _ =>
+          let v ← withBoxReturnContext true (lower value)
+          `(($v : PastaLean.PyAny))
+  | .tuple ts => do
+      let elts := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
+      if jsonNodeType? value != some "Tuple" || elts.size != ts.length || elts.size < 2
+          || !ts.any TypeInfer.PyType.boxesAny then
+        if ts.any TypeInfer.PyType.boxesAny then
+          -- A non-literal tuple (`return scanstring(s, i)`) is destructured and its `Any` parts boxed.
+          return ← boxTupleParts (← lower value) ts
+        return ← lower value
+      let parts ← (elts.toList.zip ts).mapM fun (e, t) => lowerAgainstType lower e t
+      let init := parts.getLast!
+      parts.dropLast.foldrM (fun p acc => `(($p, $acc))) init
+  | .list .any => do
+      if jsonNodeType? value != some "List" then return ← lower value
+      let es := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
+      let xs ← es.mapM fun e => lowerAgainstType lower e .any
+      `(([$xs,*] : List PastaLean.PyAny))
+  -- A list whose element has a dynamic part (`list[tuple[str, Any]]`): lower each element against it. Not
+  -- under `--heap`, where a list display is allocated by `listSyntax`.
+  | .list e => do
+      if !e.boxesAny || jsonNodeType? value != some "List" || (← getHeapMode) then return ← lower value
+      let es := (value.getObjValAs? (Array Json) "elts").toOption.getD #[]
+      let xs ← es.mapM fun elt => lowerAgainstType lower elt e
+      match ← runAwareTypeSyntax? e with
+      | some et => `(([$xs,*] : List $et))
+      | none => `([$xs,*])
+  -- A dict display with `Any` values: box each value (a `None` becomes `PyAny.none`) and ascribe
+  -- `PyDict K PyAny`, the type a `dict[K, Any]` annotation emits. An `Any` key, or `--heap`, keeps the
+  -- plain lowering.
+  | .dict k .any => do
+      if jsonNodeType? value != some "Dict" || k == .any || (← getHeapMode) then return ← lower value
+      let entries := (value.getObjValAs? (Array Json) "entries").toOption.getD #[]
+      let dictTerm ← dictOfListTerm entries lower fun v => lowerAgainstType lower v .any
+      match ← pyTypeSyntax? k with
+      | some kTy => `(($dictTerm : PastaLean.PyDict $kTy PastaLean.PyAny))
+      | none => pure dictTerm
+  -- `Optional[T]` where `T` has a dynamic part: a display is lowered against `T`, and the codomain's `some`
+  -- coercion wraps it. `None` and any other value (a name, a call) keep the plain lowering.
+  | .opt e => do
+      match jsonNodeType? value with
+      | some "Dict" | some "List" | some "Tuple" =>
+          if e != .any && e.boxesAny then lowerAgainstType lower value e else lower value
+      | _ => lower value
+  | _ => lower value
 
 /-- Read the positional parameter names from a lambda node without depending on `FuncDef.lean`. -/
 def lambdaArgIdents (json : Json) : PygenM (Array (TSyntax `ident)) := do

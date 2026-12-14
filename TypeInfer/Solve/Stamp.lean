@@ -528,20 +528,69 @@ def markReceiverClass (sigs : Sigs) (env : Env) (json : Json) : Json :=
           | _, _ => json
     | none => json
 
+/-- A `dict[k, Any]` holds `PyAny` values. Not a `list[Any]`: the solver also infers one for a list of counters. -/
+def anyValuedContainer (sigs : Sigs) (env : Env) (c : Json) : Bool :=
+  match typeOfExpr sigs env c with
+  | .dict _ v => v == .any
+  | _ => false
+
+/-- Dynamic only when rooted at a boxed value: indexing a `PyAny` yields a `PyAny`, while an element
+TypeInfer merely failed to type (`cc[i]` of a list of counters) keeps its concrete Lean type. -/
+partial def boxedContainer (sigs : Sigs) (env : Env) (e : Json) : Bool :=
+  if nodeTypeOf e == some "Subscript" then
+    (getField e "value").any fun c => boxedContainer sigs env c || anyValuedContainer sigs env c
+  else typeOfExpr sigs env e == .any
+
 /-- `x[k]` on a dynamic (`PyAny`) container: mark the index `_box_index` so codegen boxes it (the
-container's `PyGetItem`/`PySetItem` index is the `outParam` `PyAny`). -/
-partial def markBoxIndex (sigs : Sigs) (env : Env) (json : Json) : Json :=
-  -- Dynamic only when rooted at a boxed value: indexing a `PyAny` yields a `PyAny`, while an element
-  -- TypeInfer merely failed to type (`cc[i]` of a list of counters) keeps its concrete Lean type.
-  let rec dynamic (e : Json) : Bool :=
-    if nodeTypeOf e == some "Subscript" then (getField e "value").any dynamic
-    else typeOfExpr sigs env e == .any
-  if (getField json "value").any dynamic then
+container's `PyGetItem`/`PySetItem` index is the `outParam` `PyAny`). A `dict[k, Any]` keeps its own key type, but a
+value stored into it is boxed: `_box_value`. -/
+def markBoxIndex (sigs : Sigs) (env : Env) (json : Json) : Json :=
+  let boxIndex := (getField json "value").any (boxedContainer sigs env)
+  let boxValue := (getField json "value").any (anyValuedContainer sigs env)
+  if boxIndex || boxValue then
     match getField json "slice" with
     | some sl => if nodeTypeOf sl == some "Slice" then json
-        else json.setObjVal! "slice" (sl.setObjVal! "_box_index" (Json.bool true))
+        else
+          let sl := if boxIndex then sl.setObjVal! "_box_index" (Json.bool true) else sl
+          let sl := if boxValue then sl.setObjVal! "_box_value" (Json.bool true) else sl
+          json.setObjVal! "slice" sl
     | none => json
   else json
+
+/-- `d.get(k, default)` on a `dict[k, Any]`: mark the call `_box_default`, as `pyGetD`'s default has the value type.
+A receiver typed `Any` is not marked: it is a plain map, or a `PyAny` that `pyGetD` does not take. -/
+def markBoxDefault (sigs : Sigs) (env : Env) (json : Json) : Json :=
+  match getField json "func" with
+  | some f =>
+      if nodeTypeOf f == some "Attribute" && (f.getObjValAs? String "attr").toOption == some "get"
+          && ((getField json "args").bind (·.getArr?.toOption)).map (·.size) == some 2 then
+        match (getField f "value").map (typeOfExpr sigs env) with
+        | some (.dict _ .any) => json.setObjVal! "_box_default" (Json.bool true)
+        | _ => json
+      else json
+  | none => json
+
+/-- `x: T = <a read of a boxed value>` with a concrete `T`: nothing converts out of `PyAny`,
+so mark the value `_unbox` for codegen to unbox by tag. Only dynamic-container reads are marked. -/
+def markUnbox (sigs : Sigs) (env : Env) (json : Json) : Json :=
+  match getField json "target", getField json "value",
+      (getField json "_decl_ty").map (ofAnnotation · (anyDynamic := true)) with
+  | some target, some value, some declared =>
+      let readsBoxed :=
+        match nodeTypeOf value with
+        | some "Subscript" =>
+            (getField value "slice").all (nodeTypeOf · != some "Slice")
+              && (getField value "value").any fun c => boxedContainer sigs env c || anyValuedContainer sigs env c
+        | some "Call" =>
+            (getField value "func").any fun f =>
+              nodeTypeOf f == some "Attribute" && (f.getObjValAs? String "attr").toOption == some "get"
+                && (getField f "value").any fun r =>
+                  (match typeOfExpr sigs env r with | .dict _ .any => true | _ => false)
+        | _ => false
+      if nodeTypeOf target == some "Name" && readsBoxed && declared != .any && declared.needsAscription then
+        json.setObjVal! "value" (value.setObjVal! "_unbox" (Json.bool true))
+      else json
+  | _, _, _ => json
 
 /-- `a < b` (`>`, `<=`, `>=`) on a class whose `__lt__`/`__le__` raises (a naive `datetime` against an
 aware one): stamp `_dunder_class` and `effect_mode: except` so codegen calls and awaits the method. -/
@@ -729,10 +778,11 @@ partial def markBoxIndices (sigs : Sigs) (env : Env) (json : Json) : Json :=
   else
     let json := if nodeTypeOf json == some "Subscript" then markBoxIndex sigs env json
       else if nodeTypeOf json == some "BinOp" then markEffectfulOperator sigs env json
-      else if nodeTypeOf json == some "Call" then markTupleArgs sigs env (markReceiverClass sigs env json)
+      else if nodeTypeOf json == some "Call" then markBoxDefault sigs env (markTupleArgs sigs env (markReceiverClass sigs env json))
       else if nodeTypeOf json == some "UnaryOp" then markEffectfulUnary sigs env json
       else if nodeTypeOf json == some "BoolOp" then markOrElse sigs env json
       else if nodeTypeOf json == some "Compare" then markEffectfulCompare sigs env json else json
+    let json := if nodeTypeOf json == some "Assign" then markUnbox sigs env json else json
     match json with
     | .arr xs => Json.arr (xs.map (markBoxIndices sigs env))
     | .obj fs => Json.mkObj (fs.toList.map (fun (k, v) => (k, markBoxIndices sigs env v)))
@@ -764,7 +814,7 @@ partial def markOptAttrs (sigs : Sigs) (env : Env) (noneTested : Std.HashSet Str
       -- does not re-wrap it in `some`, which would nest to `Option (Option _)`.
       else if nodeTypeOf json == some "Subscript" then markBoxIndex sigs env json
       else if nodeTypeOf json == some "BinOp" then markEffectfulOperator sigs env json
-      else if nodeTypeOf json == some "Call" then markTupleArgs sigs env (markReceiverClass sigs env json)
+      else if nodeTypeOf json == some "Call" then markBoxDefault sigs env (markTupleArgs sigs env (markReceiverClass sigs env json))
       else if nodeTypeOf json == some "UnaryOp" then markEffectfulUnary sigs env json
       else if nodeTypeOf json == some "BoolOp" then markOrElse sigs env json
       -- `if x is not None:` on an `Option`-typed `x` the branch does not rebind: mark `_unwrap_some`
@@ -836,6 +886,7 @@ partial def markOptAttrs (sigs : Sigs) (env : Env) (noneTested : Std.HashSet Str
             | _, _ => json
         | _, _ => json
       else json
+    let json := if nodeTypeOf json == some "Assign" then markUnbox sigs env json else json
     match json with
     | .arr xs => Json.arr (xs.map (markOptAttrs sigs env noneTested))
     | .obj fs => Json.mkObj (fs.toList.map (fun (k, v) => (k, markOptAttrs sigs env noneTested v)))
@@ -1523,6 +1574,17 @@ partial def stampInBounds (env : Env) (eligible : Std.HashSet String) (fnBody : 
     | .obj fs => Json.mkObj (fs.toList.map (fun (k, v) => (k, stampInBounds env eligible fnBody v)))
     | _ => json
 
+/-- Mark `_any_dict_return` on `returns` of a `-> dict[K, Any]` (or `Optional`) function:
+`true` when `sigRet` is the declared type, i.e. every return fits it (`anyDictReturnFits`). -/
+def markAnyDictReturn (sigRet : PyType) (fn : Json) : Json :=
+  match getField fn "returns" with
+  | some r =>
+      let ann := if r.isNull then PyType.unknown else ofAnnotation r (anyDynamic := true)
+      if (anyDictReturn? ann).isSome then
+        fn.setObjVal! "returns" (r.setObjVal! "_any_dict_return" (Json.bool (sigRet == ann)))
+      else fn
+  | none => fn
+
 mutual
 
 /-- The types of a value's *branch leaves*, descending through `IfExp`/`BoolOp` (whose result is one
@@ -1638,6 +1700,8 @@ partial def stampFunction (sigs : Sigs) (outer hints : Env) (fn : Json) : Json :
             | some ann => fn.setObjVal! "_ret_ty" ann
             | none => fn
           else fn
+        -- A declared `dict[K, Any]` return is the codomain only when the signature is that type (`markAnyDictReturn`).
+        let fn := markAnyDictReturn ((sigs.get? name).getD .unknown) fn
         -- Benchmark-only: record a return that `_ret_ty` couldn't emit (a `.fn` return of unknown
         -- signature → `Callable`, a partial container) so the eval harness scores it. Codegen ignores it.
         if !annotated && (getField fn "_ret_ty").isNone && (getField fn "_box_return").isNone
