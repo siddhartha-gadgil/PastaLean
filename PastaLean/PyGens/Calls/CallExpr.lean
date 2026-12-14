@@ -286,18 +286,33 @@ def mutatingMethodDoElem (recvJson : Json)
   let recvTerm ← getCode recvJson `term
   assignBackToReceiver recvJson (← mkNewValue recvTerm)
 
+/-- `del recv[k]` where `recv` is a field, a nested subscript or a heap ref (`del self.d[k]`,
+`del g[i][j]`): rebuild `recv` through its receiver chain, as an in-place method does. `deleteSyntax`
+emits this node for every subscript target whose container is not a plain name. -/
+@[pygen "SubscriptDelete"]
+def subscriptDeleteSyntax : (kind : SyntaxNodeKind) → Json →
+    PygenM (TSyntax kind)
+  | `doElem, json => do
+    let .ok containerJson := json.getObjVal? "value" | throwError
+      s!"SubscriptDelete node is missing a 'value' field: {json}"
+    let .ok sliceJson := json.getObjVal? "slice" | throwError
+      s!"SubscriptDelete node is missing a 'slice' field: {json}"
+    let indexCode ← getCode sliceJson `term
+    let delIdent := mkIdent ``PastaLean.pyDelItem
+    mutatingMethodDoElem containerJson fun c => `($delIdent $c $indexCode)
+  | _, _ => throwError "SubscriptDelete is only a statement."
+
 /-- The runtime function that rebuilds the receiver of an in-place mutating method used AS A
 STATEMENT (`recv := fn recv args…`). Pure mutators (`append`, `clear`, …) and value+rest mutators
-(`pop`, `popleft`) are handled uniformly — in statement position both drop any return value and just
-rebuild the receiver.
+(`pop`, `popleft`, `popitem`) are handled uniformly — in statement position both drop any return
+value and just rebuild the receiver.
 
 WHICH names mutate is `Libraries.builtinMutator?`, the single table the whole pipeline reads; this
 is only the other half, the runtime function, which must live where checked `Name` literals are
 legal. `PALC/PyGens/MutatorTable.lean` guards the two against each other.
 
 Exceptions, i.e. mutators deliberately absent here: `sort` takes keyword arguments (`key=`,
-`reverse=`) and is lowered by the sort path instead. `popitem` has no rebuild runtime yet, so it
-still fails loudly at elaboration rather than silently dropping the write. -/
+`reverse=`) and is lowered by the sort path instead. -/
 def statementMutatorRebuild? (attr : String) : Option Lean.Name :=
   match attr with
   | "append"     => some ``pyAppend
@@ -313,6 +328,7 @@ def statementMutatorRebuild? (attr : String) : Option Lean.Name :=
   | "remove"     => some ``pyRemove
   | "pop"        => some ``pyPopRest
   | "popleft"    => some ``pyPopLeftRest
+  | "popitem"    => some ``pyPopItemRest
   | "setdefault" => some ``pyDictSetdefaultRest
   | "intersection_update"         => some ``pySetIntersection
   | "difference_update"           => some ``pySetDifference
@@ -322,7 +338,7 @@ def statementMutatorRebuild? (attr : String) : Option Lean.Name :=
 /-- The builtin mutator names `statementMutatorRebuild?` deliberately does NOT rebuild — see its
 doc comment. Read by the drift guard, so adding a name to `Libraries.builtinMutator?` without a
 rebuild is a build failure unless it is listed here. -/
-def statementMutatorExceptions : List String := ["sort", "popitem"]
+def statementMutatorExceptions : List String := ["sort"]
 
 /-- A `SortedList` instance method (`sl.add`, `sl.bisect_left`, `sl.remove`, …) resolved to its
 runtime function when the receiver `recvJson` is a variable flagged as holding a SortedList. `none`
@@ -483,6 +499,17 @@ def writesIntoBoxedContainer (json : Json) : PygenM Bool := do
   | .ok name => isPyAnyElemVar (← applyRename name.toName)
   | _ => return false
 
+/-- A value `dict.fromkeys` may store under every key: a constant (`None` included), a negated constant,
+or a tuple of those. CPython shares ONE object across the keys, so only an immutable value can be copied. -/
+partial def isSharedConstantJson (json : Json) : Bool :=
+  match jsonNodeType? json with
+  | some "Constant" => true
+  | some "UnaryOp" =>
+      json.getObjValAs? String "op" == .ok "neg"
+        && ((json.getObjVal? "operand").toOption.any fun o => jsonNodeType? o == some "Constant")
+  | some "Tuple" => ((json.getObjValAs? (Array Json) "elts").toOption.getD #[]).all isSharedConstantJson
+  | _ => false
+
 def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
     let .ok funcJson := json.getObjValAs? Json "func" | throwError
       s!"Call node does not have a 'func' field or it is not a JSON value: {json}"
@@ -594,6 +621,25 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
           else
             return ← build allCodes
 
+        -- `dict.fromkeys(keys)` / `dict.fromkeys(keys, value)`: each distinct key once, in first-seen
+        -- order, mapped to one value (`None`, rendered `()`, when omitted). CPython stores ONE shared
+        -- object under every key, so only a constant value is accepted; a list or dict would diverge
+        -- as soon as it is changed in place.
+        if attr == "fromkeys" && jsonNodeType? valueJson == some "Name"
+            && valueJson.getObjValAs? String "id" == .ok "dict" then
+          unless keyWordsMap.isEmpty do
+            throwError "dict.fromkeys() keyword arguments are not supported."
+          let fromKeysIdent := mkIdent ``PastaLean.pyDictFromKeys
+          match argsArray.size with
+          | 1 => return ← `($fromKeysIdent $(argsCodes[0]!) ())
+          | 2 =>
+              unless isSharedConstantJson argsArray[1]! do
+                throwError "dict.fromkeys(keys, value) needs a constant value (a number, string, bool, \
+                  None, or a tuple of those): CPython stores one shared value object under every key."
+              let valueCode ← if isNoneConstantJson argsArray[1]! then `(()) else pure argsCodes[1]!
+              return ← `($fromKeysIdent $(argsCodes[0]!) $valueCode)
+          | _ => throwError "dict.fromkeys() expects one or two positional arguments."
+
         if attr == "get" then
           unless keyWordsMap.isEmpty do
             throwError "get() calls with keyword arguments are not supported yet."
@@ -630,6 +676,9 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
         -- lowering, where `x = container.pop(...)` is handled as a statement (value bind +
         -- container update). `pop` in any other expression position stays a clear error.
         if attr == "pop" then
+          if jsonNodeType? valueJson == some "Call" then
+            throwError "pop() on the result of a call is not supported under value semantics: the removal \
+              cannot be stored back into the object the call returned."
           throwError "pop() returns a value *and* mutates its receiver; it is only supported as \
             a direct assignment `x = container.pop(...)`, not as a sub-expression."
 
@@ -1136,7 +1185,14 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
         if let some (rebuildFn, arities) :=
             (statementMutatorRebuild? attr).bind fun fn =>
               (Libraries.builtinMutator? attr).map fun m => (fn, m.arities) then
-          if keyWordsMap.isEmpty && arities.contains argsArray.size then
+          -- A two-argument `pop` is a dict's `pop(key, default)`. It qualifies for a known dict or a
+          -- receiver no user class claims; a user method named `pop` that takes two arguments is not
+          -- claimed here, so it reaches the user-method path below.
+          let dictPopTwo ←
+            if attr == "pop" && argsArray.size == 2 then
+              pure ((← jsonIsDictExpr valueJson) || (← resolveReceiverClass? valueJson attr).isNone)
+            else pure false
+          if keyWordsMap.isEmpty && (arities.contains argsArray.size || dictPopTwo) then
             let argCodes ←
               withBoxReturnContext ((← getBoxReturnContext) || (← writesIntoBoxedContainer json)) <|
                 argsArray.mapM inlineEffectfulTerm
@@ -1144,22 +1200,29 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
             -- maintain sort order (they otherwise default to set semantics — dedup, no ordering). The
             -- runtime name comes from the Libraries layer; codegen only supplies the receiver gate.
             -- An `array_ok`-stamped receiver (runnable twin) uses the O(1) `Array` variant.
-            let rebuildFn ←
+            let (rebuildFn, rebuildArgs) ←
               if let some fn ← sortedVarMethod? attr valueJson then
-                pure fn
+                pure (fn, argCodes)
               -- A library-owned object receiver (`m.update(chunk)` where `m = hashlib.md5()`) owns
               -- the name too — `update` otherwise rebuilds through the dict/set `pyUpdate`.
               else if let some fn ← libObjVarMethod? attr valueJson then
-                pure fn
-              -- `d.pop(key)` on a dict removes the key (shares the name with 1-arg `list.pop(i)`);
-              -- route it to the polymorphic dict rebuild when the receiver is known to be a dict.
-              else if attr == "pop" && argsArray.size == 1 && (← jsonIsDictExpr valueJson) then
-                pure ``PastaLean.pyDictKeyPopRest
+                pure (fn, argCodes)
+              -- `d.pop(key, default)` as a statement only removes `key`: the value is dropped, so the
+              -- default is not needed.
+              else if dictPopTwo then
+                if syntaxHasLift argCodes[1]! then
+                  throwError "d.pop(key, default) as a statement with a default that has side effects \
+                    is not supported."
+                pure (``PastaLean.pyDictPopRest, argCodes.extract 0 1)
               else if (json.getObjValAs? String "_seq" == .ok "array") && (← getNumericMode) == .approx then
-                pure (Twin.runPrim rebuildFn)
-              else pure rebuildFn
+                pure (Twin.runPrim rebuildFn, argCodes)
+              -- `xs.pop(i)` and `d.pop(k)` share the name; the receiver's type picks which one, so a
+              -- dict held in a parameter, a field or a subscript needs no dict test here.
+              else if attr == "pop" && argsArray.size == 1 && json.getObjValAs? String "_seq" != .ok "array" then
+                pure (``PastaLean.pyPopOneRest, argCodes)
+              else pure (rebuildFn, argCodes)
             let fnIdent := mkIdent rebuildFn
-            return ← mutatingMethodDoElem valueJson fun recv => `($fnIdent $recv $argCodes*)
+            return ← mutatingMethodDoElem valueJson fun recv => `($fnIdent $recv $rebuildArgs*)
 
         if attr == "get" then
           unless keyWordsMap.isEmpty do

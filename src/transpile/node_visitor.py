@@ -6,7 +6,10 @@ from io import StringIO
 from pathlib import Path
 import tokenize
 
-from .toplevel_state import _MUTATING_METHODS, _MUTATING_LIBRARY_MEMBER_NAMES
+try:
+    from .toplevel_state import _MUTATING_METHODS, _MUTATING_LIBRARY_MEMBER_NAMES
+except ImportError:  # run as a script (`python node_visitor.py file.py`), outside the package
+    from toplevel_state import _MUTATING_METHODS, _MUTATING_LIBRARY_MEMBER_NAMES
 
 BINOP_MAP = {
     ast.Add: "add",
@@ -996,6 +999,18 @@ class ASTToJsonLeanVisitorBase:
             node = node.value
         return self._self_attr_name(node) is not None
 
+    def _calls_mutate_self_attr(self, node):
+        """True if `node`, outside nested functions, lambdas and classes, calls an in-place method on a
+        self attribute (`self.items.append(x)`, `self.g[i].add(x)`) or a library mutator on one
+        (`heapq.heappush(self.h, x)`, `heappop(self.h)`), anywhere in it (`v = self.d.pop(k)`). Each
+        call is checked by `_mutates_self_via_call`. Codegen rebuilds the field for these, so the
+        method must reassign its receiver."""
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            return False
+        if self._mutates_self_via_call(node):
+            return True
+        return any(self._calls_mutate_self_attr(c) for c in ast.iter_child_nodes(node))
+
     def _add_class_field(self, fields, seen, name, annotation, default, init=None, declared=False):
         """Record a class field, merging type/default info if the name is already known.
 
@@ -1109,8 +1124,9 @@ class ASTToJsonLeanVisitorBase:
 
     def _method_mutates_self_raw(self, funcdef):
         """True iff the method mutates a self attribute: by assignment (`self.X = v`), through a
-        subscript chain (`self.X[i] = v`), by an in-place method call (`self.X.append(v)`), or by
-        `del self.X[i]` — regardless of whether it also returns a value."""
+        subscript chain (`self.X[i] = v`), by an in-place call anywhere in a statement
+        (`self.X.append(v)`, `heappush(self.X, v)`, `v = self.X.pop(k)`), or by `del self.X[i]`,
+        regardless of whether it also returns a value."""
         def walk(body):
             for stmt in body:
                 if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -1127,7 +1143,7 @@ class ASTToJsonLeanVisitorBase:
                     self._mutates_self_attr(t) for t in stmt.targets
                 ):
                     return True
-                if isinstance(stmt, ast.Expr) and self._mutates_self_via_call(stmt.value):
+                if self._calls_mutate_self_attr(stmt):
                     return True
                 for block_attr in ("body", "orelse", "finalbody"):
                     block = getattr(stmt, block_attr, None)

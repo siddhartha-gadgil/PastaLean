@@ -920,18 +920,20 @@ def returnSyntax : (kind : SyntaxNodeKind) → Json →
             if (← getValueMutatorContext) then `(doElem| return (default, $(mkIdent `self)))
             else `(doElem| return default)
         | _ =>
-            let lowerValue (value : Json) : PygenM (TSyntax `term) := do
+            -- A call that both yields a value and mutates its receiver (`return heappop(self.h)`): bind
+            -- the value, run the update, then return. The update is observable after the `return` when
+            -- the receiver is a field of `self` (a value+mutate method returns `(v, self)`) or a parameter.
+            let mutPair? ← mutatingCallRhsLowering? value
+            let retv := mkIdent (← freshName `__py_retv)
+            let lowerValue (v : Json) : PygenM (TSyntax `term) := do
               -- `return a or b` returns the deciding *value* (`x or '0'` → the string), not a `Bool`.
-              if jsonNodeType? value == some "BoolOp" then boolOpValueTerm value
-              -- A call that both yields a value and mutates its receiver (`return heappop(h)`):
-              -- the mutation is unobservable after a `return`, so return the value component.
-              else if let some (valueTerm, _) ← mutatingCallRhsLowering? value then
-                pure valueTerm
-              else if jsonUsesIOEffect value || jsonNestedMonadicEffect value then
-                inlineEffectfulTerm value
+              if jsonNodeType? v == some "BoolOp" then boolOpValueTerm v
+              else if mutPair?.isSome && v == value then pure retv
+              else if jsonUsesIOEffect v || jsonNestedMonadicEffect v then
+                inlineEffectfulTerm v
               else
-                let s ← getCode value `term
-                if jsonUsesMonadicEffect value then `((← $s:term)) else pure s
+                let s ← getCode v `term
+                if jsonUsesMonadicEffect v then `((← $s:term)) else pure s
             let retTy := ((← getReturnAnnotation).map (TypeInfer.ofAnnotation · (anyDynamic := true))).getD .unknown
             let valueStx ← lowerAgainstType lowerValue value retTy
             -- In a boxed-return function, ascribe each value to `PyAny` so `try/catch` branches
@@ -950,6 +952,10 @@ def returnSyntax : (kind : SyntaxNodeKind) → Json →
             -- can reassign it — `return v` becomes `return (v, self)`.
             let valueStx ← if (← getValueMutatorContext)
               then `(($valueStx, $(mkIdent `self))) else pure valueStx
+            -- The value read and the receiver update, in that order, ahead of the return.
+            let mut pre : Array Syntax := #[]
+            if let some (valueTerm, update) := mutPair? then
+              pre := #[(← `(doElem| let $retv:ident := $valueTerm)).raw, update.raw]
             -- A simple atom (`return x` / `return 42`) is always narrow, so return it directly.
             -- A wide expression placed directly after `return`, however, can be split onto the
             -- next line by the pretty-printer, which re-parses as `return` (Unit) followed by a
@@ -957,12 +963,13 @@ def returnSyntax : (kind : SyntaxNodeKind) → Json →
             -- to a temporary first and `return <ident>`, which always stays on one line.
             match jsonNodeType? value with
             | some "Name" | some "Constant" =>
-                `(doElem| return $valueStx)
+                if pre.isEmpty then `(doElem| return $valueStx)
+                else pure ⟨mkNullNode (pre.push (← `(doElem| return $valueStx)).raw)⟩
             | _ =>
                 let retIdent := mkIdent (← freshName `__py_ret)
                 let bind ← `(doElem| let $retIdent:ident := $valueStx)
                 let ret ← `(doElem| return $retIdent)
-                pure ⟨mkNullNode #[bind.raw, ret.raw]⟩
+                pure ⟨mkNullNode (pre ++ #[bind.raw, ret.raw])⟩
     | _, _ => throwError s!"Unsupported syntax category for Return node"
 
 /-- Store `newVal` back into the receiver an in-place method mutated. `xs` ⇒ `xs := newVal`;
@@ -993,9 +1000,19 @@ partial def assignBackToReceiver (recvJson : Json) (newVal : TSyntax `term) :
         let .ok recv := recvJson.getObjVal? "value" | throwError s!"Attribute receiver missing 'value': {recvJson}"
         let .ok attr := recvJson.getObjValAs? String "attr" | throwError s!"Attribute receiver missing 'attr': {recvJson}"
         attrRecordUpdateDoElem recv attr newVal (recvJson.getObjValAs? Bool "_unwrap_opt" == .ok true)
+  | some "Call" =>
+      throwError "A mutating method on the result of a call (`f().append(v)`, `d.setdefault(k, x).append(v)`) \
+        is not supported under value semantics: the change cannot be stored back into the object the \
+        call returned."
   | _ =>
       throwError "A mutating method needs a variable, subscript, or attribute receiver (`xs.append(v)`, \
         `g[i].append(v)`, `self.h.append(v)`) under value semantics."
+
+/-- Whether a `del` target is a subscript or an attribute: a change that has to be stored back. -/
+def deleteTargetNeedsStore (target : Json) : Bool :=
+  match target.getObjValAs? String "node_type" with
+  | .ok "Subscript" | .ok "Attribute" => true
+  | _ => false
 
 /- map to noop-/
 @[pygen "Delete"]
@@ -1004,10 +1021,16 @@ def deleteSyntax : (kind : SyntaxNodeKind) → Json →
   | `term, json => do
     let .ok targetsJson := json.getObjValAs? Json "targets" | throwError
       s!"Delete node does not have a 'targets' field or it is not a JSON value: {json}"
+    -- A subscript or attribute target must be stored back, which a term cannot do; a function body
+    -- then falls over to the monadic lowering, as for `pop`.
+    if let .arr arr := targetsJson then
+      if arr.any deleteTargetNeedsStore then
+        throwError "A module-level `del` of a subscript or attribute is not supported; put it \
+          inside a function."
     let _ ← match targetsJson with
       | .arr arr => arr.mapM (fun targetJson => getCode targetJson `term)
       | _ => throwError s!"Delete node 'targets' field is not an array: {targetsJson}"
-    -- We currently do not support deletion semantics, so we simply return `()`.
+    -- `del x` on a plain name is a binding removal with no runtime effect here, so return `()`.
     `(())
   | `doElem, json => do
     let .ok targetsJson := json.getObjValAs? Json "targets" | throwError
@@ -1028,13 +1051,19 @@ def deleteSyntax : (kind : SyntaxNodeKind) → Json →
         let .ok sliceJson := target.getObjValAs? Json "slice" | throwError
           s!"del target Subscript is missing a 'slice' field: {target}"
         if sliceJson.getObjValAs? String "node_type" != .ok "Slice" then
-          let containerTerm ← getCode containerJson `term
-          let indexCode ← getCode sliceJson `term
-          let delIdent := mkIdent ``PastaLean.pyDelItem
-          -- The container may itself be an lvalue (`del self.q[0]`, `del g[k][0]`), so store the
-          -- shortened container back the same way an in-place method does.
-          elems := elems.push
-            (← assignBackToReceiver containerJson (← `($delIdent $containerTerm $indexCode)))
+          if containerJson.getObjValAs? String "node_type" == .ok "Name" then
+            let containerTerm ← getCode containerJson `term
+            let indexCode ← getCode sliceJson `term
+            let delIdent := mkIdent ``PastaLean.pyDelItem
+            elems := elems.push
+              (← assignBackToReceiver containerJson (← `($delIdent $containerTerm $indexCode)))
+          else
+            -- The container is itself an lvalue (`del self.q[0]`, `del g[k][0]`, a heap ref): the
+            -- `SubscriptDelete` generator (in the Calls layer, which this file cannot import)
+            -- stores the shortened container back the same way an in-place method does.
+            let node := Json.mkObj [("node_type", Json.str "SubscriptDelete"),
+              ("value", containerJson), ("slice", sliceJson)]
+            elems := elems.push (← getCode node `doElem)
         else if containerJson.getObjValAs? String "node_type" == .ok "Name" then
           -- `del xs[a:b:c]`: a `null` bound is an absent one (`xs[a:]`, `xs[::2]`).
           let containerIdent ← getCode containerJson `ident
@@ -1057,10 +1086,16 @@ def deleteSyntax : (kind : SyntaxNodeKind) → Json →
   | `command, json => do
     let .ok targetsJson := json.getObjValAs? Json "targets" | throwError
       s!"Delete node does not have a 'targets' field or it is not a JSON value: {json}"
+    -- A subscript or attribute target would change a module-level value that has no top-level form to
+    -- store the change back into.
+    if let .arr arr := targetsJson then
+      if arr.any deleteTargetNeedsStore then
+        throwError "A module-level `del` of a subscript or attribute is not supported; put it \
+          inside a function."
     let _ ← match targetsJson with
       | .arr arr => arr.mapM (fun targetJson => getCode targetJson `term)
       | _ => throwError s!"Delete node 'targets' field is not an array: {targetsJson}"
-    -- We currently do not support deletion semantics, so we simply return `()`.
+    -- `del x` on a plain name is a binding removal with no runtime effect here, so emit `def del := ()`.
     `(command| def del := ())
   | _, _ => throwError s!"Unsupported syntax category for Delete node"
 

@@ -124,19 +124,29 @@ def typedBinaryLambdaCode (funcJson : Json) (fallback : TSyntax `term)
     | none => `(_)
   `(fun ($arg0 : $paramTy) ↦ fun ($arg1 : $paramTy) ↦ $bodyStx)
 
-/-- A value-and-mutate method resolved for its actual argument count: the `(value, rest)` runtime
-pair plus how many of the args `rest` consumes (`value` always takes them all). `pop` is
-index-based on a list/set (0-1 args) but key-based on a dict (`pop(key, default)`, 2 args); a
-2-arg pop is unambiguously the dict form, whose `rest` drops the default and keeps only the key. -/
-def valueAndMutateMethod? (attr : String) (argc : Nat) : Option (Lean.Name × Lean.Name × Nat) :=
+/-- A value-and-mutate method resolved for its actual arguments: the `(value, rest)` runtime pair plus
+how many leading args each side consumes (`valueArgc`, `restArgc`). `pop` is index-based on a
+list/set (0-1 args) but key-based on a dict (`pop(key, default)`, 2 args); a 2-arg pop is
+unambiguously the dict form, whose `rest` drops the default and keeps only the key. A `None` default
+reads `d.get(key)`, an `Option`, so the value side takes the key only too. -/
+def valueAndMutateMethod? (attr : String) (args : Array Json) :
+    Option (Lean.Name × Lean.Name × Nat × Nat) :=
+  let argc := args.size
   match attr with
   | "pop"     =>
-      if argc == 2 then some (``PastaLean.pyDictPopValue, ``PastaLean.pyDictPopRest, 1)
-      else if argc ≤ 1 then some (``PastaLean.pyPopValue, ``PastaLean.pyPopRest, argc)
+      if argc == 2 then
+        if isNoneConstantJson args[1]! then
+          some (``PastaLean.pyGetOpt?, ``PastaLean.pyDictPopRest, 1, 1)
+        else some (``PastaLean.pyDictPopValue, ``PastaLean.pyDictPopRest, 2, 1)
+      else if argc ≤ 1 then some (``PastaLean.pyPopValue, ``PastaLean.pyPopRest, argc, argc)
       else none
-  | "popleft" => if argc == 0 then some (``PastaLean.pyPopLeftValue, ``PastaLean.pyPopLeftRest, 0) else none
+  | "popleft" =>
+      if argc == 0 then some (``PastaLean.pyPopLeftValue, ``PastaLean.pyPopLeftRest, 0, 0) else none
+  | "popitem" =>
+      if argc == 0 then some (``PastaLean.pyPopItemValue, ``PastaLean.pyPopItemRest, 0, 0) else none
   -- `d.setdefault(key, default)`: value is `d[key]`-or-default (`pyGetD`), rest inserts when absent.
-  | "setdefault" => if argc == 2 then some (``PastaLean.pyGetD, ``PastaLean.pyDictSetdefaultRest, 2) else none
+  | "setdefault" =>
+      if argc == 2 then some (``PastaLean.pyGetD, ``PastaLean.pyDictSetdefaultRest, 2, 2) else none
   | _         => none
 
 /-- Swap the `(value, rest)` pop pair to its O(1) `Array` variant when the receiver is `array_ok`
@@ -144,9 +154,24 @@ def valueAndMutateMethod? (attr : String) (argc : Nat) : Option (Lean.Name × Le
 def arrayPopFns (valueFn restFn : Lean.Name) : Lean.Name × Lean.Name :=
   (Twin.runPrim valueFn, Twin.runPrim restFn)
 
+/-- The runtime pair for `recv.<attr>(args)` and how many leading args each side takes:
+`(value fn, rest fn, value argc, rest argc)`. An `array_ok` receiver in approx mode keeps the `Array`
+twin pair. Any other one-argument `pop` goes through `PyPopOne*`, which reads the receiver's type to
+tell a list index from a dict key (`xs.pop(i)` and `d.pop(k)` share the name). -/
+def popFnsFor? (attr : String) (args : Array Json) (seqIsArray : Bool) :
+    PygenM (Option (Lean.Name × Lean.Name × Nat × Nat)) := do
+  let some (valueFn, restFn, valueArgc, restArgc) := valueAndMutateMethod? attr args | return none
+  if seqIsArray && (← getNumericMode) == .approx then
+    let (vf, rf) := arrayPopFns valueFn restFn
+    return some (vf, rf, valueArgc, restArgc)
+  if attr == "pop" && args.size == 1 && !seqIsArray then
+    return some (``PastaLean.pyPopOneValue, ``PastaLean.pyPopOneRest, 1, 1)
+  return some (valueFn, restFn, valueArgc, restArgc)
+
 /-- Recognize `container.<m>(args…)` for a value-and-mutate method `m` on an already-declared
 mutable variable. Returns the runtime pair, the receiver, the value-form args, and the rest-form
-args (a prefix). A freshly-seen receiver is not a mutation site, so it returns `none`. -/
+args (each a prefix of the call's args). A freshly-seen receiver is not a mutation site, so it
+returns `none`. -/
 def popCallParts? (value : Json) :
     PygenM (Option ((Lean.Name × Lean.Name) × TSyntax `ident × Array (TSyntax `term) × Array (TSyntax `term))) := do
   unless jsonNodeType? value == some "Call" do return none
@@ -154,22 +179,14 @@ def popCallParts? (value : Json) :
   unless jsonNodeType? funcJson == some "Attribute" do return none
   let .ok attr := funcJson.getObjValAs? String "attr" | return none
   let args := (value.getObjValAs? (Array Json) "args").toOption.getD #[]
-  let some (valueFn, restFn, restArgc) := valueAndMutateMethod? attr args.size | return none
+  let some (valueFn, restFn, valueArgc, restArgc) ←
+    popFnsFor? attr args (value.getObjValAs? String "_seq" == .ok "array") | return none
   let .ok receiverJson := funcJson.getObjVal? "value" | return none
   unless jsonNodeType? receiverJson == some "Name" do return none
   let receiverIdent ← getCode receiverJson `ident
   unless (← hasVar receiverIdent.getId) do return none
-  -- `d.pop(key)` (1 arg) on a known dict is the DICT pop, not the 1-arg list pop `valueAndMutateMethod?`
-  -- defaults to (that shares the name).
-  let (valueFn, restFn, restArgc) ←
-    if attr == "pop" && args.size == 1 && (← jsonIsDictExpr receiverJson) then
-      pure (``PastaLean.pyDictKeyPopValue, ``PastaLean.pyDictKeyPopRest, 1)
-    else if (value.getObjValAs? String "_seq" == .ok "array") && (← getNumericMode) == .approx then
-      let (vf, rf) := arrayPopFns valueFn restFn
-      pure (vf, rf, restArgc)
-    else pure (valueFn, restFn, restArgc)
   let argCodes ← args.mapM (getCode · `term)
-  return some ((valueFn, restFn), receiverIdent, argCodes, argCodes.extract 0 restArgc)
+  return some ((valueFn, restFn), receiverIdent, argCodes.extract 0 valueArgc, argCodes.extract 0 restArgc)
 
 /-- Like `popCallParts?` but for a receiver that is a single-level subscript on a mutable Name
 (`d[c].popleft()`, `g[f].pop()`): returns the runtime pair, the base container ident, the index
@@ -182,7 +199,7 @@ def popCallSubscriptParts? (value : Json) :
   unless jsonNodeType? funcJson == some "Attribute" do return none
   let .ok attr := funcJson.getObjValAs? String "attr" | return none
   let args := (value.getObjValAs? (Array Json) "args").toOption.getD #[]
-  let some (valueFn, restFn, restArgc) := valueAndMutateMethod? attr args.size | return none
+  let some (valueFn, restFn, valueArgc, restArgc) ← popFnsFor? attr args false | return none
   let .ok receiverJson := funcJson.getObjVal? "value" | return none
   unless jsonNodeType? receiverJson == some "Subscript" do return none
   let .ok baseJson := receiverJson.getObjVal? "value" | return none
@@ -194,7 +211,34 @@ def popCallSubscriptParts? (value : Json) :
   unless (← hasVar baseIdent.getId) do return none
   let idxTerm ← getCode sliceJson `term
   let argCodes ← args.mapM (getCode · `term)
-  return some ((valueFn, restFn), baseIdent, idxTerm, argCodes, argCodes.extract 0 restArgc)
+  return some ((valueFn, restFn), baseIdent, idxTerm, argCodes.extract 0 valueArgc, argCodes.extract 0 restArgc)
+
+/-- Like `popCallParts?` but for a receiver that is a field of a mutable Name (`self.items.pop()`,
+`obj.d.pop(k)`): returns the runtime pair, the object ident, the field's identifier, the field read, and
+the value/rest args. The update rebuilds the object with the field replaced, as an attribute store
+does. Under `--heap`, or for a field read through an `Optional`, it returns `none`. -/
+def popCallFieldParts? (value : Json) :
+    PygenM (Option ((Lean.Name × Lean.Name) × TSyntax `ident × TSyntax `ident × TSyntax `term
+      × Array (TSyntax `term) × Array (TSyntax `term))) := do
+  unless jsonNodeType? value == some "Call" do return none
+  let .ok funcJson := value.getObjVal? "func" | return none
+  unless jsonNodeType? funcJson == some "Attribute" do return none
+  let .ok attr := funcJson.getObjValAs? String "attr" | return none
+  let args := (value.getObjValAs? (Array Json) "args").toOption.getD #[]
+  let some (valueFn, restFn, valueArgc, restArgc) ← popFnsFor? attr args false | return none
+  let .ok receiverJson := funcJson.getObjVal? "value" | return none
+  unless jsonNodeType? receiverJson == some "Attribute" do return none
+  if receiverJson.getObjValAs? Bool "_unwrap_opt" == .ok true then return none
+  if ← getHeapMode then return none
+  let .ok baseJson := receiverJson.getObjVal? "value" | return none
+  let .ok field := receiverJson.getObjValAs? String "attr" | return none
+  unless jsonNodeType? baseJson == some "Name" do return none
+  let baseIdent ← getCode baseJson `ident
+  unless (← hasVar baseIdent.getId) do return none
+  let fieldTerm ← getCode receiverJson `term
+  let argCodes ← args.mapM (getCode · `term)
+  return some ((valueFn, restFn), baseIdent, mkIdent field.toName, fieldTerm,
+    argCodes.extract 0 valueArgc, argCodes.extract 0 restArgc)
 
 /-- A user value+mutate method (`x = uf.union(a,b)`): the method returns `(value, self)`, so the
 value is `(C.union uf a b).1` and the mutation reassigns `uf := (C.union uf a b).2`. Both read the
@@ -232,6 +276,14 @@ def mutatingCallRhsLowering? (value : Json) :
     let recvTerm ← `($getIdent $baseIdent $idxTerm)
     let valueTerm ← `($(mkIdent valueFn) $recvTerm $valueArgs*)
     let update ← `(doElem| $baseIdent:ident := $setIdent $baseIdent $idxTerm ($(mkIdent restFn) $recvTerm $restArgs*))
+    return some (valueTerm, update)
+  if let some ((valueFn, restFn), baseIdent, fieldIdent, fieldTerm, valueArgs, restArgs) ←
+      popCallFieldParts? value then
+    -- `x = self.items.pop(k)`: read the field's value, and rebuild the object with the field popped.
+    let valueTerm ← `($(mkIdent valueFn) $fieldTerm $valueArgs*)
+    let restApplied ← `($(mkIdent restFn) $fieldTerm $restArgs*)
+    let fields := #[← `(Lean.Parser.Term.structInstField| $fieldIdent:ident := $restApplied)]
+    let update ← `(doElem| $baseIdent:ident := { $baseIdent:term with $fields:structInstField,* })
     return some (valueTerm, update)
   match ← popCallParts? value with
   | none =>

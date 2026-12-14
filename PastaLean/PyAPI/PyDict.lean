@@ -80,6 +80,10 @@ order) or from an iterable of key/value pairs (e.g. `dict(zip(keys, values))`). 
 def pyDictOf {γ : Type} [PyDictSource γ κ ν] (src : γ) : PyDict κ ν :=
   PyDict.ofList (PyDictSource.toPairs src)
 
+/-- `dict.fromkeys(keys, value)`: each key once, in first-seen order, all mapped to `value`. -/
+def pyDictFromKeys {γ : Type} [PyIterable γ κ] (keys : γ) (value : ν) : PyDict κ ν :=
+  (pyIter keys).foldl (fun d k => d.insert k value) PyDict.empty
+
 /-! ### Protocol instances: order-observing ones read `order`; lookups use only `map`. -/
 
 /-- `d[k]` reads the value; a missing key panics with a `KeyError`, matching Python's strict `d[k]`. -/
@@ -119,6 +123,11 @@ instance : PyDictUpdate (PyDict κ ν) κ ν where
 the pairs are stored in order, so a new key goes at the end and an existing key keeps its position. -/
 instance {γ : Type} [PyDictSource γ κ ν] : PyUpdate (PyDict κ ν) γ where
   pyUpdate d src := PyDictUpdate.update d (PyDictSource.toPairs src)
+
+/-- `a | b` and `a |= b` (Python 3.9): `a`'s pairs, then `b`'s; a key in both keeps `a`'s position and
+takes `b`'s value. -/
+instance : PyBitOr (PyDict κ ν) (PyDict κ ν) (PyDict κ ν) where
+  bitOr a b := b.toPairs.foldl (fun acc (k, v) => acc.insert k v) a
 
 instance : PyContains (PyDict κ ν) κ where
   contains d k := d.map.contains k
@@ -164,6 +173,28 @@ instance [Inhabited ν] : PyDictKeyPop (PyDict κ ν) κ ν where
   keyPopValue d key := (d.map.get? key).getD default
   keyGetOr d key dflt := (d.map.get? key).getD dflt
   keyPopRest d key := d.erase key
+
+instance : PyPopOneRest (PyDict κ ν) κ where popOneRest d k := d.erase k
+
+/-- `d.pop(k)` with `k` absent raises `KeyError`, as `d[k]` does. -/
+instance [Inhabited ν] : PyPopOneVal (PyDict κ ν) κ ν where
+  popOneValue d k :=
+    match d.map.get? k with
+    | some v => v
+    | none => PastaLean.pyPanic "KeyError"
+
+/-- `d.popitem()` removes the last key in insertion order; an empty dict raises `KeyError`. -/
+instance : PyPopItemRest (PyDict κ ν) where
+  popItemRest d :=
+    match d.order.back? with
+    | some k => ⟨d.order.pop, d.map.erase k⟩
+    | none => PastaLean.pyPanic "KeyError: 'popitem(): dictionary is empty'"
+
+instance [Inhabited κ] [Inhabited ν] : PyPopItemVal (PyDict κ ν) κ ν where
+  popItemValue d :=
+    match d.order.back?.bind (fun k => (d.map.get? k).map (fun v => (k, v))) with
+    | some pair => pair
+    | none => PastaLean.pyPanic "KeyError: 'popitem(): dictionary is empty'"
 
 /-- `sorted(d)` sorts a dict's keys. -/
 instance [Ord κ] : PySort (PyDict κ ν) κ where
