@@ -940,7 +940,9 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
       if let some (rv, newArgs) ← bisectRangeKeyed? member argsArray allArgs then
         funcIdent := mkIdent rv
         allArgs := newArgs
-      else if let some keyed := (Libraries.bareBehaviour? member).bind (·.keyedVariant) then
+      -- Only a stamped import gets its keyed variant; a program's own function keeps its `key=`.
+      else if let some keyed := ((funcJson.getObjValAs? String "library_member").toOption.bind
+          Libraries.bareBehaviour?).bind (·.keyedVariant) then
         funcIdent := mkIdent keyed
     let buildApplied : Array (TSyntax `term) → PygenM (TSyntax `term) := fun resolvedArgs => do
       -- Named args go in the SAME application as the positionals (`f a b (k := v)`), NOT applied to
@@ -1390,7 +1392,9 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
       if let some (rv, newArgs) ← bisectRangeKeyed? member argsArray allArgs then
         funcIdent := mkIdent rv
         allArgs := newArgs
-      else if let some keyed := (Libraries.bareBehaviour? member).bind (·.keyedVariant) then
+      -- Only a stamped import gets its keyed variant; a program's own function keeps its `key=`.
+      else if let some keyed := ((funcJson.getObjValAs? String "library_member").toOption.bind
+          Libraries.bareBehaviour?).bind (·.keyedVariant) then
         funcIdent := mkIdent keyed
     let buildApplied : Array (TSyntax `term) → PygenM (TSyntax `term) := fun resolvedArgs => do
       -- Named args go in the SAME application as the positionals (`f a b (k := v)`), NOT applied to

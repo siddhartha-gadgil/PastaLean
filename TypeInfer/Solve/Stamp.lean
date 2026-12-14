@@ -1679,17 +1679,24 @@ partial def stampLambdaParam (lam : Json) (ann : Json) : Json :=
   | _ => lam
 
 /-- The keyed collection of a `key=`-callback call (`sorted/min/max(coll, key=f)`, `xs.sort(key=f)`,
-`bisect_left/right(a, x, key=f)`): the value whose ELEMENT type the callback's parameter takes. -/
+`bisect_left/right(a, x, key=f)`, heapq's `nlargest/nsmallest(n, coll, key=f)`): the value whose
+ELEMENT type the callback's parameter takes. -/
 partial def keyCallbackColl? (json : Json) : Option Json :=
   match getField json "func" with
   | some func =>
       let args := (json.getObjValAs? (Array Json) "args").toOption.getD #[]
+      -- heapq's `nlargest`/`nsmallest` take the count first, so the iterable is args[1].
+      let member := (func.getObjValAs? String "library_member").toOption.getD ""
+      let heapqCountFirst := (func.getObjValAs? String "library_module").toOption == some "heapq"
+        && (member == "nlargest" || member == "nsmallest")
       match nodeTypeOf func, (func.getObjValAs? String "id").toOption,
             (func.getObjValAs? String "attr").toOption with
       | some "Name", some fn, _ =>
-          if ["sorted", "min", "max", "bisect_left", "bisect_right", "bisect",
+          if heapqCountFirst then args[1]?
+          else if ["sorted", "min", "max", "bisect_left", "bisect_right", "bisect",
               "nlargest", "nsmallest"].contains fn then args[0]? else none
       | some "Attribute", _, some "sort" => getField func "value"
+      | some "Attribute", _, _ => if heapqCountFirst then args[1]? else none
       | _, _, _ => none
   | none => none
 

@@ -195,8 +195,9 @@ open Libraries
 
 /-- Type-only view of `heapq` members — the mutation/keyed-variant codegen names stay in
 `heapq/Mapping.lean` (`heapqBehaviour?`); this is what inference reads. `heapify` teaches nothing.
-`merge`/`nsmallest`/`nlargest` are deliberately absent: `heapqBehaviour?` dispatches no such member,
-so a type here would promise a translation that does not exist (`TODO.md`). -/
+`nsmallest`/`nlargest` return a list of the iterable's elements (`heapq/HeapqDef.lean`). `merge` is
+deliberately absent: `heapqBehaviour?` dispatches no such member, so a type here would promise a
+translation that does not exist (`TODO.md`). -/
 def heapqTypeBehaviours : List (String × Behaviour) :=
   open Behaviour in
   [ ("heappush",         push 0 1),
@@ -204,7 +205,9 @@ def heapqTypeBehaviours : List (String × Behaviour) :=
     ("heapreplace",      elementOf 0),
     ("heappushpop",      { elementOf 0 with teaches? := (push 0 1).teaches? }),
     ("_heappop_max",     elementOf 0),
-    ("_heapreplace_max", elementOf 0)
+    ("_heapreplace_max", elementOf 0),
+    ("nlargest",         listOf 1),
+    ("nsmallest",        listOf 1)
   ]
 
 /-- Lookup over `heapqTypeBehaviours`, the enumerable source of truth. -/

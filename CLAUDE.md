@@ -251,6 +251,25 @@ await into the pure position rather than letting a raw `IO _` leak — see `inli
   pytest: `test_libraries.py` (CPython vs Lean over `example_scripts/libraries/`), `test_refute.py`,
   `test_refute_daemon.py`, `test_stdin_shapes.py`, `test_contract_qa.py`. `test.py` is a translation
   fixture, not a test.
+- **`tests/test_fidelity.py`** - differential fidelity: a case is a program with CPython's stdout recorded beside it,
+  and `pastalean run` must print the same. Cases are found by layout, not listed:
+  `example_scripts/fidelity/**/<name>.py` + `<name>.expected`; `example_scripts/heap/**/<name>.py` +
+  `<name>.expected` (run as `pastalean run --heap`; a heap program without an expectation is not a case);
+  `tests/fidelity_modules/<name>/` with `main.py`, its sibling modules, and `expected.txt` (CPython runs it there);
+  `tests/fidelity_reject/<name>.py` + `<name>.error` (`translate --strict` must fail and print that file's one line
+  on stderr); `tests/fidelity_abort/<name>.py` + `<name>.error` (a program that CPython finishes, which the harness
+  checks, but the runtime must refuse: `pastalean run` must exit with a positive status and print that file's one
+  line on stderr). A half-written or misplaced case fails the run, with or without `--filter`.
+  PALC compile-checks the first two kinds
+  too, so a `<name>.py` must not be a file name in its `skipNames` or `expectUnsupported`. Under
+  `example_scripts/fidelity` no directory on the path may be named `terms`, `imports`, or `heap` (PALC skips those).
+  In either tree, a directory named like an entry of `writeInPlaceDirs` makes PALC write the `.lean` output beside the
+  `.py`, heap cases included. PALC matches directory names at any depth. A case prints deterministic output only (no
+  stdin, clock, randomness, or files). Under CPython `from contracts import *` resolves to a temporary copy of
+  `src/transpile/contract_passta.py` (its markers assert, and `Result()` is `None`). Run
+  `uv run python tests/test_fidelity.py [--filter TEXT] [--jobs N] [--timeout SECONDS] [--pastalean CMD] [--list]`.
+- **`tests/test_fidelity_harness.py`** - self-checks of that harness: planted cases in a scratch root, run against a
+  stand-in for pastalean, no Lean needed. Run `uv run python tests/test_fidelity_harness.py [--harness PATH]`.
 
 ## Build / run quick reference
 
