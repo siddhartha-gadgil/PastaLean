@@ -490,6 +490,9 @@ partial def jsonMutatesName (json : Json) (name : String) : Bool :=
                          (json.getObjValAs? (Array Json) "body").toOption with
                     | some it, some tgt, some body =>
                         forElemWriteback? it tgt body == some name
+                          || forDictWriteback? it tgt body == some name
+                          || (forPairWriteback? it tgt body).any
+                               (fun writes => writes.any fun (_, c) => c == name)
                     | _, _, _ => false)
             | .ok "Assign" | .ok "AugAssign" | .ok "AnnAssign" =>
                 (json.getObjVal? "target").toOption.any (fun t => assignTargetMutatesName t name)
