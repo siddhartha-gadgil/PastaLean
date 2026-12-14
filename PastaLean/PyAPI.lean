@@ -4,7 +4,9 @@ import PastaLean.PyAPI.Input
 import PastaLean.PyAPI.PyPrint
 import PastaLean.PyAPI.Operators
 import PastaLean.PyAPI.Builtins
+import PastaLean.PyAPI.UnicodeProps
 import PastaLean.PyAPI.Strings
+import PastaLean.PyAPI.Bytes
 import PastaLean.PyAPI.Lists
 import PastaLean.PyAPI.Arrays
 import PastaLean.PyAPI.Dicts
