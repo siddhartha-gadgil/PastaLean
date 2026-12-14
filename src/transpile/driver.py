@@ -4022,7 +4022,7 @@ def _alias_key(node, versions):
 
 def _alias_keys_differ(a, b, heads=None):
     """Whether two keys are provably different slots: constants that cannot address one slot, attributes
-    with different names, or one unchanged name at two different offsets. An earlier-pass key
+    with different names, or one unchanged name at two different non-negative offsets. An earlier-pass key
     `("e", (name, offset, loop))` of a `range` loop's variable differs from the key of the same name and
     offset at the version that loop's head binds now (`heads`, see `_AliasScope.retire_passes`): no two
     passes of such a loop get one number, and none is negative."""
@@ -4045,7 +4045,11 @@ def _alias_keys_differ(a, b, heads=None):
         # a negative index counts from the end, so it may meet a non-negative one
         return x != y and (kind_a != "int" or (x < 0) == (y < 0))
     if a[0] == "v":
-        return a[1][0] == b[1][0] and a[1][2] == b[1][2] and a[1][1] != b[1][1]
+        # a negative offset counts from the end (`rows[i - 1]` is `rows[-1]` at `i = 0`), so it may meet any slot
+        return (
+            a[1][0] == b[1][0] and a[1][2] == b[1][2] and a[1][1] != b[1][1]
+            and a[1][1] >= 0 and b[1][1] >= 0
+        )
     return False
 
 
@@ -4223,6 +4227,125 @@ def _alias_slot_uses(node, name, chains):
         for key, value in node.items()
         if node_type is None or not key.startswith("_")
     )
+
+
+def _alias_inert(node):
+    """Whether an expression builds only constants and containers of them, so no name, call or subscript
+    can put an object that exists elsewhere inside it."""
+    if not isinstance(node, dict):
+        return False
+    node_type = node.get("node_type")
+    if node_type == "Constant":
+        return True
+    if node_type == "UnaryOp":
+        return _alias_inert(node.get("operand"))
+    if node_type in ("List", "Tuple", "Set"):
+        return all(_alias_inert(e) for e in node.get("elts") or [])
+    if node_type == "Dict":
+        return all(
+            isinstance(e, dict) and _alias_inert(e.get("key")) and _alias_inert(e.get("value"))
+            for e in node.get("entries") or []
+        )
+    return False
+
+
+def _alias_distinct_display(node):
+    """Whether an expression is a list display whose elements are all displays of constants: new objects, no
+    two of them one object, and none holding an object that exists elsewhere. Its slots then name pairwise
+    distinct objects. A name, subscript, attribute or call as an element, and a comprehension, which can
+    produce or hold shared objects, make the answer no."""
+    if not (isinstance(node, dict) and node.get("node_type") == "List"):
+        return False
+    return all(
+        isinstance(e, dict) and e.get("node_type") in ("List", "Tuple", "Set", "Dict") and _alias_inert(e)
+        for e in node.get("elts") or []
+    )
+
+
+_ALIAS_READ_ONLY_METHODS = frozenset({"count", "index", "copy"})
+
+
+def _alias_escapes(node, name, len_ok=True):
+    """Whether the bare name `name` is used anywhere under `node` other than as the root of a subscript chain
+    (`name[k]`, which names a slot, not the container), a direct operand of a comparison or of `not`, the
+    test of a conditional expression, the receiver of `count`, `index` or `copy`, or the one argument of
+    the builtin `len` (`len_ok`). Any other use can hand the container itself to code that stores it."""
+    if isinstance(node, list):
+        return any(_alias_escapes(item, name, len_ok) for item in node)
+    if not isinstance(node, dict):
+        return False
+    node_type = node.get("node_type")
+    if node_type == "Name":
+        return node.get("id") == name
+    if node_type == "Subscript":
+        root = node
+        while isinstance(root, dict) and root.get("node_type") == "Subscript":
+            if _alias_escapes(root.get("slice"), name, len_ok):
+                return True
+            root = root.get("value")
+        return False if _alias_is_name(root, name) else _alias_escapes(root, name, len_ok)
+    parts = [(key, value) for key, value in node.items() if node_type is None or not key.startswith("_")]
+    quiet = None
+    if node_type == "Compare":
+        quiet = ("left", "right")
+    elif node_type == "UnaryOp" and node.get("op") == "not":
+        quiet = ("operand",)
+    elif node_type == "IfExp":
+        quiet = ("test",)
+    elif node_type == "comprehension":
+        quiet = ("iter",)
+    elif node_type == "Call":
+        func, args = node.get("func"), node.get("args") or []
+        if (
+            len_ok and isinstance(func, dict) and func.get("node_type") == "Name" and func.get("id") == "len"
+            and len(args) == 1 and _alias_is_name(args[0], name) and not node.get("keywords")
+        ):
+            return False
+        if (
+            isinstance(func, dict) and func.get("node_type") == "Attribute"
+            and func.get("attr") in _ALIAS_READ_ONLY_METHODS and _alias_is_name(func.get("value"), name)
+        ):
+            parts = [(key, value) for key, value in parts if key != "func"]
+    return any(
+        _alias_escapes(value, name, len_ok)
+        for key, value in parts
+        if not (quiet is not None and key in quiet and _alias_is_name(value, name))
+    )
+
+
+def _alias_store_roots(stmt):
+    """The root names of the subscript and attribute chains a statement's own expressions store into or delete:
+    the targets of assignments, `del`, `for` and `with` statements, and of the comprehensions and
+    walruses in them."""
+    roots = set()
+
+    def targets(node):
+        if isinstance(node, list):
+            for item in node:
+                targets(item)
+        elif isinstance(node, dict):
+            node_type = node.get("node_type")
+            if node_type in ("Tuple", "List"):
+                targets(node.get("elts"))
+            elif node_type == "Starred":
+                targets(node.get("value"))
+            elif node_type in ("Subscript", "Attribute"):
+                root = _target_root_name(node)
+                if root is not None:
+                    roots.add(root)
+
+    def visit(node):
+        for sub in _walk_json_nodes(node):
+            for key in ("target", "targets", "optional_vars"):
+                targets(sub.get(key))
+
+    for key, value in stmt.items():
+        if key in _ALIAS_BLOCK_KEYS or key.startswith("_") or not isinstance(value, (dict, list)):
+            continue
+        if key in ("target", "targets", "optional_vars"):
+            targets(value)
+        visit(value)
+    return roots
 
 
 def _alias_exprs(stmt):
@@ -4545,6 +4668,7 @@ class _AliasScope:
         self.passes = []    # per enclosing loop: the number of the pass being walked
         self.iterated = {}  # id of a `for` statement -> (location it iterates, whether it writes back)
         self.heads = {}     # id of a `range` loop being walked -> (its variable, the versions its head bound)
+        self.distinct = set()  # bases of lists whose slots are known to hold pairwise distinct new objects
 
     # ---- locations
 
@@ -4628,7 +4752,10 @@ class _AliasScope:
         # a name bound from an attribute is not followed: a store into the attribute, also one made inside
         # a method, puts another object there while the name still holds the old one
         if node_type in ("List", "ListComp"):
-            return self.fresh("list")
+            loc = self.fresh("list")
+            if _alias_distinct_display(node):
+                self.distinct.add(loc[0])
+            return loc
         if node_type in ("Dict", "DictComp"):
             return self.fresh("dict")
         if node_type in ("Set", "SetComp"):
@@ -4662,6 +4789,8 @@ class _AliasScope:
         if not isinstance(name, str):
             return
         self.versions[name] = self.versions.get(name, 0) + 1
+        if loc is not None and (name in self.captured or name in self.declared):
+            self.distinct.discard(loc[0])  # code outside the walk can reach the container through the name
         if name in self.declared:
             return
         self.state.stale.pop(name, None)
@@ -4682,6 +4811,57 @@ class _AliasScope:
         if len(loc[1]) <= len(old[1]) or self.passes[-1] <= _ALIAS_DEEPER_PASSES:
             return loc
         return None
+
+    def lose_distinct(self, root):
+        """A store, `del` or in-place change through the name `root` can put one object into two slots of the
+        container the name reaches, so that container's slots are no longer known to be distinct."""
+        loc = self.state.env.get(root) if isinstance(root, str) else None
+        if loc is not None:
+            self.distinct.discard(loc[0])
+
+    def lose_distinct_escaping(self, stmt):
+        """The containers whose slots stop being known distinct because the statement's own expressions hand
+        the container itself to other code, bind another name to it, put it inside another value, return it
+        or yield it (`_alias_escapes`)."""
+        if not self.distinct:
+            return
+        node_type = stmt.get("node_type")
+        quiet_keys = {"For": "iter", "If": "test", "While": "test", "Assert": "test", "Expr": "value"}
+        exprs = [
+            (key, value)
+            for key, value in stmt.items()
+            if key not in _ALIAS_BLOCK_KEYS and not key.startswith("_") and isinstance(value, (dict, list))
+        ]
+        len_ok = "len" not in self.bound and "len" not in self.module_names and "len" not in self.declared
+        for name, loc in list(self.state.env.items()):
+            if loc[1] or loc[0] not in self.distinct:
+                continue
+            for key, value in exprs:
+                if quiet_keys.get(node_type) == key and _alias_is_name(value, name):
+                    continue
+                if _alias_escapes(value, name, len_ok):
+                    self.distinct.discard(loc[0])
+                    break
+
+    def lose_distinct_by_call(self, chain, others):
+        """A call changes the object `chain` names in place. When that object is the container itself, or
+        another argument could be an object that exists elsewhere, the call may store one object in two
+        slots."""
+        held = self.state.env.get(chain[0])
+        if (held is not None and not held[1] and not chain[1]) or not self.inert_args(others):
+            self.lose_distinct(chain[0])
+
+    def inert_args(self, args):
+        """Whether every argument is a value that cannot be, or hold, an object that exists elsewhere: a
+        constant, a display of constants, or a name known to hold a scalar."""
+        for arg in args:
+            if _alias_inert(arg):
+                continue
+            held = self.state.env.get(arg.get("id")) if isinstance(arg, dict) and arg.get("node_type") == "Name" else None
+            if held is not None and not held[1] and self.flavor.get(held[0]) == "scalar":
+                continue
+            return False
+        return True
 
     def unbind_targets(self, target):
         names = set()
@@ -4834,11 +5014,21 @@ class _AliasScope:
 
     def reads_apart(self, stmt, name):
         """Whether the statement uses the out-of-date `name` only to read slots that no write reached: every
-        use is `name[k1]...[kn]` without a slice, and each such path is neither inside a region the writes fell
-        in nor holds one. The name's copy is then right wherever the statement looks."""
+        use is `name[k1]...[kn]` without a slice, and the first slot `k1` differs from the first slot of each
+        region the writes fell in. The name's copy is then right wherever the statement looks.
+
+        That holds only while the name holds the whole container (`name` itself, not an element of one) and
+        the container's slots are known to hold distinct new objects (`self.distinct`): two slots that hold
+        one object are one region. A statement that stores into the name, or through it, is never a read: the
+        stored value may be an object another slot holds."""
         _, base, regions = self.state.stale[name]["src"]
         held = self.state.env.get(name)
-        if base is None or held is None or held[0] != base:
+        if (
+            base is None or not regions or held is None or held[0] != base or held[1]
+            or base not in self.distinct
+        ):
+            return False
+        if name in _alias_store_roots(stmt):
             return False
         chains = []
         for key, value in stmt.items():
@@ -4846,12 +5036,16 @@ class _AliasScope:
                 continue
             if not _alias_slot_uses(value, name, chains):
                 return False
+        counted = {head[0] for head in self.heads.values()}
         for indexes in chains:
-            read = held[1] + tuple(_alias_key(k, self.versions) for k in indexes)
+            read = tuple(_alias_key(k, self.versions) for k in indexes)
             if any(
-                _alias_prefix(read, region, self.heads) or _alias_prefix(region, read, self.heads)
-                for region in regions
+                not region or not _alias_keys_differ(read[0], region[0], self.heads) for region in regions
             ):
+                return False
+            # an index that is a variable is told apart from another by its offset only when the variable
+            # is the one a `range` loop being walked counts up from zero: any other variable may be negative
+            if any(key[0] == "v" and key[1][0] not in counted for key in read):
                 return False
         return bool(chains)
 
@@ -4901,6 +5095,7 @@ class _AliasScope:
                 mutates = attr in _MUTATING_METHODS
             chain = _alias_chain(func.get("value"), self.versions) if mutates else None
             if chain:
+                self.lose_distinct_by_call(chain, args)
                 self.write(chain[0], chain[1], f"{_alias_text(func.get('value'))}.{attr}(...)", line)
         elif func.get("node_type") == "Name":
             callee = func.get("id")
@@ -4919,6 +5114,8 @@ class _AliasScope:
             for pos in positions:
                 chain = _alias_chain(args[pos], self.versions)
                 if chain:
+                    others = [a for i, a in enumerate(args) if i not in positions]
+                    self.lose_distinct_by_call(chain, others)
                     self.write(chain[0], chain[1], f"{callee}(...)", line)
 
     def identity(self, a, b):
@@ -5042,6 +5239,7 @@ class _AliasScope:
             self.loop(s, line, self.while_head)
             return
         self.repair(s)
+        self.lose_distinct_escaping(s)
         self.check_reads(s, line)
         self.scan(_alias_exprs(s), line)
         if node_type == "Assign":
@@ -5122,6 +5320,7 @@ class _AliasScope:
             if chain is None:
                 return
             root, keys = chain
+            self.lose_distinct(root)  # the stored value may be an object that another slot holds
             self.write(root, keys[:-1], f"{_alias_text(target)} = ...", line)
         elif node_type in ("Tuple", "List") and not any(
             isinstance(e, dict) and e.get("node_type") == "Starred" for e in target.get("elts") or []
@@ -5149,6 +5348,8 @@ class _AliasScope:
             flavor = self.flavor.get(held[0]) if held is not None and not held[1] else None
             if flavor in ("list", "set", "dict") or adds_list:
                 # `xs += ys` extends `xs` in place
+                if not self.inert_args([value]):
+                    self.lose_distinct(name)
                 self.write(name, (), f"{name} += ...", line)
             else:
                 self.bind(name, None)
@@ -5156,6 +5357,7 @@ class _AliasScope:
             chain = _alias_chain(target, self.versions)
             if chain is not None:
                 # `row[k] += [x]` extends the element in place; `row[k] += 1` only replaces the slot
+                self.lose_distinct(chain[0])
                 keys = chain[1] if adds_list else chain[1][:-1]
                 self.write(chain[0], keys, f"{_alias_text(target)} += ...", line)
 
@@ -5168,6 +5370,7 @@ class _AliasScope:
             else:
                 chain = _alias_chain(target, self.versions)
                 if chain is not None:
+                    self.lose_distinct(chain[0])
                     self.write(chain[0], chain[1][:-1], f"del {_alias_text(target)}", line)
 
     def do_if(self, s):
@@ -5252,7 +5455,7 @@ class _AliasScope:
         facts = tuple(
             (
                 self.flavor.get(b), self.esc.get(b), b in self.born, b in self.part_of,
-                classes.setdefault(self.cls[b], len(classes)),
+                classes.setdefault(self.cls[b], len(classes)), b in self.distinct,
             )
             for b in list(bases)
         )
@@ -5332,6 +5535,7 @@ class _AliasScope:
         target, iterable = s.get("target"), s.get("iter")
         name = target.get("id") if isinstance(target, dict) and target.get("node_type") == "Name" else None
         if first:
+            self.lose_distinct_escaping(s)
             self.check_reads(s, line)
             self.scan(_alias_exprs(s), line)
             loc = self.eval_loc(iterable)
@@ -5362,23 +5566,32 @@ class _AliasScope:
     def counted_var(self, s):
         """The variable of the `for` statement `s` when it is `for i in range(...)` over the builtin and no two
         passes get one number, none below zero: `range(stop)`, or a start that is a non-negative integer literal
-        with no step or a positive literal one. None for any other loop, and when something outside the loop's
-        own statements can rebind the variable."""
-        target, call = s.get("target"), s.get("iter")
-        func = call.get("func") if isinstance(call, dict) and call.get("node_type") == "Call" else None
+        with no step or a positive literal one. The front end writes the builtin as a node of type `Range`
+        (a call of a name the program binds stays a `Call`, which is never counted), and the loop generator
+        reads the same node. None for any other loop, for a `Range` with a starred argument or a keyword, and
+        when something can rebind the variable: a capture, a `global` or `nonlocal` declaration, or a walrus
+        assignment to it in the loop."""
+        target, node = s.get("target"), s.get("iter")
         if not (
             isinstance(target, dict) and target.get("node_type") == "Name" and isinstance(target.get("id"), str)
-            and isinstance(func, dict) and func.get("node_type") == "Name" and func.get("id") == "range"
+            and isinstance(node, dict) and node.get("node_type") == "Range" and not node.get("keywords")
         ):
             return None
-        name, args = target["id"], call.get("args") or []
+        name, args = target["id"], node.get("args") or []
         if (
             "range" in self.bound or "range" in self.module_names or "range" in self.declared
             or name in self.captured or name in self.declared or not 1 <= len(args) <= 3
+            or any(_node_type(a) == "Starred" for a in args)
+        ):
+            return None
+        if any(
+            isinstance(n, dict) and n.get("node_type") == "NamedExpr"
+            and isinstance(n.get("target"), dict) and n["target"].get("id") == name
+            for n in _walk_json_nodes(s)
         ):
             return None
         if len(args) == 1:
-            return None if _node_type(args[0]) == "Starred" else name
+            return name
         start = _alias_int(args[0])
         step = _alias_int(args[2]) if len(args) == 3 else 1
         return name if start is not None and start >= 0 and step is not None and step >= 1 else None
@@ -5422,6 +5635,7 @@ class _AliasScope:
             _alias_rekey(state, forget)
 
     def while_head(self, s, line, first):
+        self.lose_distinct_escaping(s)
         self.check_reads(s, line)
         self.scan(_alias_exprs(s), line)
 
