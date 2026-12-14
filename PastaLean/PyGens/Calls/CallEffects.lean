@@ -192,7 +192,7 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
           -- below would emit the raw class/function name (`Box (…)` instead of `(← Box.new …)`).
           let mut heapAwait := false
           if funcJson.getObjValAs? String "node_type" == .ok "Attribute" then
-            match ← jsonLibraryMappedName? funcJson with
+            match ← jsonLibraryMappedName? funcJson (nargs := some argsArray.size) with
             | some leanName =>
               -- A qualified library member resolved to a runtime name; the raw `x.attr` fallback below
               -- would otherwise emit an unbound qualified identifier. Whether it needs an `←` is
