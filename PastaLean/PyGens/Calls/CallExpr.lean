@@ -518,6 +518,8 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
     let argsArray ← match argsJson with
       | .arr arr => pure arr
       | _ => throwError s!"Call node 'args' field is not an array: {argsJson}"
+    -- mutable: the `startswith`/`endswith` arm below replaces a one-element affix tuple by its element
+    let mut argsArray := argsArray
     if let some nonFinite ← nonFiniteFloatTerm? funcJson argsArray then
       -- Ascribe the polymorphic sentinel to its inferred `_ty` when TypeInfer pinned one (e.g. a
       -- `float('inf')` element of a list appended to a `list[int]` slot → `(pyNonFinite "inf" : ℤ)`),
@@ -690,6 +692,11 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
               <|> pythonMethodMap attr with
         | some funcName =>
             funcIdent := mkIdent funcName
+            -- `s.startswith((p,))` / `s.endswith((p,))`: test the one affix (`oneAffixElement?`). The
+            -- argument JSON becomes the affix as well, so an affix that reads input is bound as itself below.
+            if let some elt := oneAffixElement? funcName argsArray then
+              argsArray := argsArray.set! 0 elt
+              argsCodes := argsCodes.set! 0 (← codeOf elt)
             -- Under `--heap`, a runtime method that CONSUMES a container arg (`sep.join(xs)` →
             -- `pyStringJoin sep xs`) needs that arg dereferenced when it's held by reference — the
             -- deref only fires on a heap container arg, leaving scalars/strings untouched.
@@ -1046,15 +1053,18 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
     let argsArray ← match argsJson with
       | .arr arr => pure arr
       | _ => throwError s!"Call node 'args' field is not an array: {argsJson}"
+    -- mutable: the `startswith`/`endswith` arm below replaces a one-element affix tuple by its element
+    let mut argsArray := argsArray
     let .ok keyWordsJson := json.getObjVal? "keywords" | throwError
       s!"Call node does not have a 'keywords' field or it is not json pairs: {json}"
     let .ok keyWordsMap := keyWordsJson.getObj? | throwError
       s!"Call node 'keywords' field is not a JSON object: {keyWordsJson}"
 
-    let mut argsCodes ← argsArray.mapM fun j =>
+    let codeOf (j : Json) : PygenM (TSyntax `term) :=
       if basicJsonUsesMonadicEffect j && !basicJsonUsesIOEffect j && !basicJsonUsesIOEffect json then
         inlineEffectfulTerm j
       else getCode j `term
+    let mut argsCodes ← argsArray.mapM codeOf
 
     let mut allArgs : Array (TSyntax `term) := #[]
     let mut allArgJsons : Array Json := #[]
@@ -1272,6 +1282,10 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
         match (← sortedVarMethod? attr valueJson) <|> pythonMethodMap attr with
         | some funcName =>
             funcIdent := mkIdent funcName
+            -- `s.endswith((p,))` as a statement: the one affix, as in `callSyntaxTerm`.
+            if let some elt := oneAffixElement? funcName argsArray then
+              argsArray := argsArray.set! 0 elt
+              argsCodes := argsCodes.set! 0 (← codeOf elt)
         | none =>
             -- User method in statement position. A mutator on a bare variable receiver reassigns
             -- it (`obj := C.m obj args`, value semantics); a getter falls through to `C.m recv …`.

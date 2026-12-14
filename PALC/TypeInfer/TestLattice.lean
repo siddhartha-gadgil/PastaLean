@@ -103,6 +103,11 @@ private def subscript (v s : Json) : Json :=
 private def tuple (elts : List Json) : Json :=
   Json.mkObj [("node_type", .str "Tuple"), ("elts", Json.arr elts.toArray)]
 
+/-- `...`, as the IR carries it: a null with its kind named. -/
+private def ellipsisConst : Json :=
+  Json.mkObj [("node_type", .str "Constant"), ("value", Json.null),
+    ("python_literal_kind", .str "ellipsis")]
+
 #guard ofAnnotation (name "int") == PyType.int
 #guard ofAnnotation (name "TreeNode") == .cls "TreeNode"
 -- `Any` is the gradual dynamic type ("no info"), not a conflict — so it reads as `unknown`.
@@ -118,6 +123,24 @@ private def tuple (elts : List Json) : Json :=
 #guard ofAnnotation (subscript (name "dict") (tuple [name "str", name "int"])) == .dict .str .int
 #guard ofAnnotation (subscript (name "tuple") (tuple [name "int", name "int"]))
      == .tuple [.int, .int]
+-- `tuple[str]` and `tuple[str, ...]` hold any number of one type, so they read as lists.
+#guard ofAnnotation (subscript (name "tuple") (name "str")) == .list .str
+#guard ofAnnotation (subscript (name "tuple") (tuple [name "str", ellipsisConst])) == .list .str
+#guard ofAnnotation (subscript (name "Tuple") (tuple [name "int", ellipsisConst])) == .list .int
+#guard ofAnnotation (subscript (name "tuple")
+       (tuple [subscript (name "tuple") (tuple [name "str", name "str"]), ellipsisConst]))
+     == .list (.tuple [.str, .str])
+-- An `Any` member is not an ellipsis: the product keeps its shape.
+#guard ofAnnotation (subscript (name "tuple") (tuple [name "str", name "Any"]))
+     == .tuple [.str, .unknown]
+-- Which annotations name a tuple, and which hold a variadic `tuple[T, ...]` at any depth.
+#guard isTupleAnnotation (subscript (name "Tuple") (name "str"))
+#guard isTupleAnnotation (subscript (name "tuple") (tuple [name "str", name "int"]))
+#guard !isTupleAnnotation (subscript (name "list") (name "str"))
+#guard isVariadicTupleAnnotation (subscript (name "tuple") (tuple [name "str", ellipsisConst]))
+#guard !isVariadicTupleAnnotation (subscript (name "tuple") (tuple [name "str", name "str"]))
+#guard mentionsVariadicTuple (subscript (name "list") (subscript (name "Tuple") (tuple [name "int", ellipsisConst])))
+#guard !mentionsVariadicTuple (subscript (name "list") (subscript (name "tuple") (tuple [name "int", name "int"])))
 
 -- `Optional[TreeNode]` reaches us as `TreeNode | None`.
 #guard ofAnnotation (Json.mkObj
@@ -147,6 +170,9 @@ private def listOf (elts : List Json) : Json :=
 #guard ofValue (const (.str "hi")) == PyType.str
 #guard ofValue (const Json.null) == PyType.none
 #guard ofValue (listOf [const (.num 0), const (.num 1)]) == .list .int
+-- A one-element tuple display is a one-item list; two or more items stay a product.
+#guard ofValue (tuple [const (.num 0)]) == .list .int
+#guard ofValue (tuple [const (.num 0), const (.num 1)]) == .tuple [.int, .int]
 
 -- `[0] * n` and `n * [0]` both build a list of ints.
 private def mulBy (left right : Json) : Json :=

@@ -870,6 +870,11 @@ def getCode (json: Json) (kind: SyntaxNodeKind) : PygenM <| TSyntax kind := do
       -- see TypeInfer's `markNarrowed`): its payload; the default is never observed
       if kind == `term && json.getObjValAs? Bool "_or_default" == .ok true then
         return ⟨(← `(term| (($(⟨code.raw⟩) : Option _).getD default))).raw⟩
+      -- a product given for a `tuple[T, ...]` parameter, which lowers to `List T` (`_tuple_to_list`, see
+      -- TypeInfer's `markTupleArgs`): the list of its members, in order
+      if kind == `term && json.getObjValAs? Bool "_tuple_to_list" == .ok true then
+        let arg : TSyntax `term := ⟨code.raw⟩
+        return ⟨(← `(term| $(mkIdent ``PastaLean.pyIter) $arg)).raw⟩
       return code
   | none => throwError s!"pygen: no function found for key '{key}' and syntax category '{kind}'"
 

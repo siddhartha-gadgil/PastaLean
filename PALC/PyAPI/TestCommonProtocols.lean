@@ -150,3 +150,51 @@ private def sortStrings (xs : List String) : List String :=
   let sorted := pySort ([5, 1, 3] : List Int)
   let size := pyLen sorted
   pure (s!"size={size}", sorted)
+
+/-! ## Tuples -/
+
+#guard pyContains (("LOW", "MEDIUM") : String × String) "MEDIUM"
+#guard !(pyContains (("LOW", "MEDIUM") : String × String) "MED")
+#guard !(pyContains (("LOW", "MEDIUM") : String × String) "")
+#guard pyContains (("a", "bc", "def") : String × String × String) "bc"
+#guard !(pyContains (("a", "bc", "def") : String × String × String) "de")
+#guard pyContains ((1, 2) : Int × Int) (2 : Int)
+#guard !(pyContains ((1, 2) : Int × Int) (3 : Int))
+
+#guard pyIter (("ab", "cd") : String × String) == ["ab", "cd"]
+#guard pyIter (("a", "bc", "def") : String × String × String) == ["a", "bc", "def"]
+#guard pyIter ((1, 2, 3) : Int × Int × Int) == ([1, 2, 3] : List Int)
+#guard pyGetItem (("ab", "cd") : String × String) (-1 : Int) == "cd"
+#guard pyIter (pyReversed (("a", "bc") : String × String)) == ["bc", "a"]
+
+-- No coercion turns a tuple into a list, so comparing one with a list does not elaborate (Python's
+-- `(1, 2) == [1, 2]` is False). A tuple given for a `Tuple[T, ...]` parameter is converted at the call.
+#guard_msgs (drop info) in
+#check_failure (((1 : Int), (2 : Int)) == [(1 : Int), (2 : Int)])
+#guard_msgs (drop info) in
+#check_failure ([(1 : Int), (2 : Int)] == ((1 : Int), (2 : Int)))
+#guard_msgs (drop info) in
+#check_failure (((1 : Int), (2 : Int)) != [(1 : Int), (2 : Int)])
+#guard_msgs (drop info) in
+#check_failure (decide (((1 : Int), (2 : Int)) < [(1 : Int), (2 : Int)]))
+-- The conversion keeps each member of a tuple of pairs whole.
+#guard pyIter ((("ab", "c"), ("de", "f")) : (String × String) × (String × String)) == [("ab", "c"), ("de", "f")]
+
+-- A one-element unpack target `(a,) = xs` binds the single item.
+#guard pyUnpack1 (["only"] : List String) == "only"
+#guard pyUnpack1 ([7] : List Int) == (7 : Int)
+
+-- Python: (2, 0) >= (1, 7) is True, since the first members already differ.
+#guard decide ((((2 : Int), (0 : Int)) : Int × Int) ≥ ((1 : Int), (7 : Int)))
+#guard decide ((((1 : Int), (7 : Int)) : Int × Int) ≤ ((2 : Int), (0 : Int)))
+#guard decide ((("apple", "zebra") : String × String) ≤ ("banana", "mango"))
+#guard decide ((((1 : Int), ((5 : Int), (0 : Int))) : Int × Int × Int) ≤ ((2 : Int), ((0 : Int), (0 : Int))))
+#guard !decide ((((0 : Int), (9 : Int)) : Int × Int) ≥ ((1 : Int), (7 : Int)))
+#guard decide ((((1 : Int), (6 : Int)) : Int × Int) ≤ ((1 : Int), (7 : Int)))
+#guard decide ((((1 : Int), (6 : Int)) : Int × Int) < ((1 : Int), (7 : Int)))
+#guard !decide ((((1 : Int), (7 : Int)) : Int × Int) < ((1 : Int), (7 : Int)))
+#guard decide ((((2 : Int), (0 : Int)) : Int × Int) > ((1 : Int), (7 : Int)))
+#guard !decide ((((1 : Int), (7 : Int)) : Int × Int) > ((1 : Int), (7 : Int)))
+#guard decide ((("apple", "zebra") : String × String) < ("banana", "mango"))
+#guard decide ((((1 : Int), ((7 : Int), (0 : Int))) : Int × Int × Int) < ((1 : Int), ((7 : Int), (1 : Int))))
+#guard decide ((((1 : Int), "a") : Int × String) < ((1 : Int), "b"))

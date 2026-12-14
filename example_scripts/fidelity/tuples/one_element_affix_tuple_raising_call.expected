@@ -1,0 +1,14 @@
+a.py True False
+True
+a.pyc False False
+False
+py False False
+False
+.py True True
+True
+b.PY False False
+False
+a.py a True
+a.pyc b False
+py p True
+.py . True

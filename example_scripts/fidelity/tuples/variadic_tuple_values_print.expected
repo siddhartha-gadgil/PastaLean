@@ -1,0 +1,12 @@
+('a', 'b')
+a|b
+('base', 'ab')
+5
+('left', 'right')
+left|right
+('base', 'leftright')
+9
+('', 'xyz')
+|xyz
+('base', 'xyz')
+7

@@ -1,0 +1,8 @@
+1 ['a'] 1 True
+1 ['ab'] 1 True
+1 [''] 1 True
+1 ['xyz'] 1 True
+False True False False
+1
+--offline-scan
+[--x] [] [ab]

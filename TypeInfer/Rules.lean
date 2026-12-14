@@ -123,7 +123,7 @@ partial def typeOfExpr (sigs : Sigs) (env : Env) (e : Json) : PyType :=
   | some "Constant" => ofValue e
   | some "List" => .list (PyType.joinAll ((eltsOf e).map (typeOfExpr sigs env)))
   | some "Set" => .set (PyType.joinAll ((eltsOf e).map (typeOfExpr sigs env)))
-  | some "Tuple" => .tuple ((eltsOf e).map (typeOfExpr sigs env))
+  | some "Tuple" => PyType.ofTupleElts ((eltsOf e).map (typeOfExpr sigs env))
   | some "Dict" =>
       let entries := ((e.getObjValAs? (Array Json) "entries").toOption.getD #[]).toList
       -- Each entry is a `k: v` pair, or a `**d` spread (contributing `d`'s own key/value types), so

@@ -702,6 +702,29 @@ def stampModuleWith (module : Json) (sigs : Sigs) (params : ParamSigs) : Json :=
           ++ ((cd.getObjValAs? (Array String) "value_mutators").toOption.getD #[])
         muts.foldl (fun sg m => sg.insert s!"!mutator:{cls}.{m}" .none) sg
     | none => sg) sigs
+  -- `tuple[T, ...]` parameters of top-level functions, with their `T`, for `markTupleArgs`.
+  let sigs := (topFunctions module).foldl (fun sg fn =>
+    match (fn.getObjValAs? String "name").toOption with
+    | some f =>
+        let group (key : String) : Array Json :=
+          ((getField fn "args").bind (·.getObjValAs? (Array Json) key |>.toOption)).getD #[]
+        let elemOf (a : Json) : Option PyType :=
+          match getField a "annotation" with
+          | some ann =>
+              match isVariadicTupleAnnotation ann, ofAnnotation ann with
+              | true, .list t => some t
+              | _, _ => none
+          | none => none
+        let pos := group "posonlyargs" ++ group "args"
+        let sg := (Array.range pos.size).foldl (fun sg i =>
+          match elemOf pos[i]! with
+          | some t => (sg.insert s!"!tuple_param:{f}" .none).insert s!"!tuple_param:{f}#{i}" t
+          | none => sg) sg
+        (group "args" ++ group "kwonlyargs").foldl (fun sg a =>
+          match elemOf a, (a.getObjValAs? String "arg").toOption with
+          | some t, some p => (sg.insert s!"!tuple_param:{f}" .none).insert s!"!tuple_param:{f}#{p}" t
+          | _, _ => sg) sg
+    | none => sg) sigs
   let decoNames := collectDecoratorNames module
   let mark (s : Json) : Json :=
     stampDecoratorParams decoNames ((stampNodeWith sigs params globals s).setObjVal! "_inferred" (Json.bool true))

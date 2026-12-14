@@ -1,0 +1,9 @@
+a.py True
+a.pyc False
+py False
+.py True
+b.PY False
+--strict -- True
+-s -- False
+-- -- True
+abc a True

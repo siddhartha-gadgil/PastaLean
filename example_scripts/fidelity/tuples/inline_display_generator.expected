@@ -1,0 +1,16 @@
+['alpha', 'beta', 'gamma']
+[a.py] True True
+[a.json] True True
+[a.toml] False True
+[a.on] False False
+[a.s] False False
+[a.cfg] False False
+[py] False False
+[] False False
+[--no-x] True
+[--skip-y] True
+[--s] False
+[--] False
+[-] False
+[x] False
+[] False

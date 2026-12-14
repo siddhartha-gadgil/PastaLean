@@ -150,3 +150,29 @@ private def delStmt (targets : List Json) : Json :=
 -- Deleting from another list, or reading `xs[i]`, leaves `xs` portable.
 #guard listUsePorted "xs" true (delStmt [subscript (name "ys") (const (.num 0))])
 #guard listUsePorted "xs" true (subscript (name "xs") (const (.num 0)))
+
+/-! ### `markTupleArgs`: which tuples a `tuple[T, ...]` parameter converts to a list -/
+
+private def tupleOf (elts : List Json) : Json :=
+  Json.mkObj [("node_type", .str "Tuple"), ("elts", Json.arr elts.toArray)]
+-- The markers `stampModuleWith` writes for `def f(xs: Tuple[T, ...])`: position 0 holds `T`.
+private def tupleParamSigs (t : PyType) : Sigs :=
+  let sigs : Sigs := (Std.HashMap.emptyWithCapacity).insert "!tuple_param:f" .none
+  sigs.insert "!tuple_param:f#0" t
+-- Is `arg` in `f(arg)` marked for conversion to the list of its members?
+private def convertsArg (t : PyType) (env : Env) (arg : Json) : Bool :=
+  let marked := markTupleArgs (tupleParamSigs t) env (call (name "f") [arg])
+  match (marked.getObjValAs? (Array Json) "args").toOption with
+  | some #[a] => (a.getObjValAs? Bool "_tuple_to_list").toOption == some true
+  | _ => false
+
+-- Members of one known type that fits `T` are converted, also for `Tuple[Any, ...]`.
+#guard convertsArg .int (envOf []) (tupleOf [const (.num 1), const (.num 2)])
+#guard convertsArg .str (envOf [("p", .str)]) (tupleOf [const (.str "a"), name "p"])
+#guard convertsArg .any (envOf []) (tupleOf [const (.str "a"), const (.str "b")])
+-- `(1, (2, 3))` has the Lean type of `(1, 2, 3)`, so converting it would give three members where
+-- Python has two. It is not converted, for `Tuple[Any, ...]` or for `Tuple[int, ...]`.
+#guard !convertsArg .any (envOf []) (tupleOf [const (.num 1), tupleOf [const (.num 2), const (.num 3)]])
+#guard !convertsArg .int (envOf []) (tupleOf [const (.num 1), tupleOf [const (.num 2), const (.num 3)]])
+-- A member whose type is not known is not converted.
+#guard !convertsArg .str (envOf []) (tupleOf [const (.str "a"), name "p"])

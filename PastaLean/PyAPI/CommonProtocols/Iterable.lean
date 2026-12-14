@@ -21,6 +21,8 @@ def pyIter {α β : Type} [inst : PyIterable α β] (value : α) : List β :=
 for each class base). -/
 instance (priority := low) {α β : Type} [Coe α β] : CoeTail (List α) (List β) := ⟨List.map (fun a => ↑a)⟩
 
+-- No product-to-`List` coercion: `(1, 2) == [1, 2]` would hold. `markTupleArgs` converts at calls.
+
 /-- `next(iter(xs))`: the first element, `StopIteration` when there is none. -/
 def pyFirst {α β : Type} [PyIterable α β] [Inhabited β] (value : α) : β :=
   match pyIter value with
@@ -30,6 +32,16 @@ def pyFirst {α β : Type} [PyIterable α β] [Inhabited β] (value : α) : β :
 /-- `next(iter(xs), default)`. -/
 def pyFirstOr {α β : Type} [PyIterable α β] (value : α) (default : β) : β :=
   (pyIter value).headD default
+
+/--
+Unpack exactly one element from a Python-style iterable: the target `(a,) = value` / `[a] = value`.
+Raises a runtime-style error when the length is not exactly one.
+-/
+def pyUnpack1 {α β : Type} [inst : PyIterable α β] [Inhabited β] (value : α) : β :=
+  match pyIter value with
+  | [only] => only
+  | [] => PastaLean.pyPanic "ValueError: not enough values to unpack (expected 1, got 0)"
+  | _ => PastaLean.pyPanic "ValueError: too many values to unpack (expected 1)"
 
 /--
 Unpack exactly two elements from a Python-style iterable.
@@ -71,12 +83,13 @@ instance : PyIterable (α × α) α where
   toPyList p := [p.1, p.2]
 
 /-- A homogeneous n-tuple `(a, b, c, …)` is the nested product `α × (α × …)`; iterate it by prepending
-the head to the iterated tail. With the 2-tuple base above this flattens any all-`α` tuple to a
-`List α`, so `for x in (1, 2, 3)`, `pairwise((-1, 0, 1, 0, -1))`, etc. work without turning the tuple
-into a list. A heterogeneous tuple (`(int, str)`) has no `PyIterable` for its tail, so it is left
-un-iterable — matching that Python only iterates a tuple element-by-element when the caller expects
-one type. -/
-instance [inst : PyIterable β α] : PyIterable (α × β) α where
+the head to the iterated tail. The recursion descends only through products, with the 2-tuple above as
+its base, so a `str` tail is a member of the tuple and never the characters of its own. This flattens
+any all-`α` tuple to a `List α`, so `for x in (1, 2, 3)`, `pairwise((-1, 0, 1, 0, -1))`, etc. work
+without turning the tuple into a list. A heterogeneous tuple (`(int, str)`) has no `PyIterable`, so it
+is left un-iterable, matching that Python only iterates a tuple element-by-element when the caller
+expects one type. -/
+instance [inst : PyIterable (β × γ) α] : PyIterable (α × β × γ) α where
   toPyList p := p.1 :: inst.toPyList p.2
 
 end PastaLean

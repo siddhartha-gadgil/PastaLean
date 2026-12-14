@@ -348,6 +348,12 @@ def isNumeric : PyType → Bool
   | .int | .bool | .float => true
   | _ => false
 
+/-- The type of a tuple whose elements have these types. A one-element tuple is a one-item list, as
+its display and its annotation lower; the product shape starts at two elements. -/
+def ofTupleElts : List PyType → PyType
+  | [e] => .list e
+  | es => .tuple es
+
 /-- The element type an iterable yields, or `unknown`. Strings iterate as one-character strings. -/
 def elemType : PyType → PyType
   | .list e | .set e => e

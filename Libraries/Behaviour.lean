@@ -177,6 +177,8 @@ def methodBehaviour? (method : String) : Option Behaviour :=
   else if ["count", "find", "rfind", "index"].contains method then some (const .int)
   else if ["startswith", "endswith", "isdigit", "isalpha"].contains method then some (const .bool)
   else match method with
+  -- `s.partition(sep)` is the 3-tuple `(head, sep, tail)`: typed, so `parts[k]` static-projects.
+  | "partition"         => some (const (.tuple [.str, .str, .str]))
   -- receiver-dependent returns
   | "keys"              => some dictKeys
   | "values"            => some dictValues

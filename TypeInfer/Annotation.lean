@@ -54,10 +54,47 @@ private def containerOf (name : String) (args : List PyType) : Option PyType :=
   -- A `defaultdict`/`Counter` behaves as a dict for inference; only its EMITTED Lean type
   -- differs (`PyDefaultDict`, not `PyDict`), which the codegen annotation reader handles.
   | "defaultdict", [k, v] => some (.dict k v)
-  | "tuple", es => some (.tuple es)
+  | "tuple", es => some (PyType.ofTupleElts es)
   | "Optional", [e] => some (.opt e)
   | "Union", es => some (PyType.joinAll es)
   | _, _ => none
+
+/-- The `T` of a variadic tuple slice `T, ...`: a two-element tuple whose second element is `...`. -/
+private def variadicElem? (slice : Json) : Option Json :=
+  if nodeType? slice == some "Tuple" then
+    match (slice.getObjValAs? (Array Json) "elts").toOption.getD #[] with
+    | #[elem, ellipsis] =>
+        if nodeType? ellipsis == some "Constant"
+            && (ellipsis.getObjValAs? String "python_literal_kind").toOption == some "ellipsis"
+        then some elem else none
+    | _ => none
+  else none
+
+/-- A `tuple[...]` or `Tuple[...]` annotation written with brackets, of any arity (`tuple[T, ...]`
+included). -/
+def isTupleAnnotation (json : Json) : Bool :=
+  if nodeType? json != some "Subscript" then false else
+  match (json.getObjVal? "value").toOption with
+  | some v =>
+      let head := match nodeType? v with
+        | some "Name" => (v.getObjValAs? String "id").toOption
+        | some "Attribute" => (v.getObjValAs? String "attr").toOption
+        | _ => none
+      head.map canonical == some "tuple"
+  | none => false
+
+/-- `tuple[T, ...]`: a tuple of any length, which `ofAnnotation` reads as `list[T]`. -/
+def isVariadicTupleAnnotation (json : Json) : Bool :=
+  isTupleAnnotation json && ((json.getObjVal? "slice").toOption.bind variadicElem?).isSome
+
+/-- Does `json` hold a variadic `tuple[T, ...]` at any depth, as in `list[tuple[T, ...]]`? Such an
+annotation fixes no shape for a local or a return: the value decides, as if unannotated. -/
+partial def mentionsVariadicTuple (json : Json) : Bool :=
+  if isVariadicTupleAnnotation json then true else
+  match json with
+  | .obj fs => fs.toList.any (fun (_, v) => mentionsVariadicTuple v)
+  | .arr xs => xs.any mentionsVariadicTuple
+  | _ => false
 
 /-- Read a Python type annotation. Unrecognised shapes are `unknown`, never an error. `anyDynamic`
 reads an explicit `Any`/`object` as the dynamic `.any` (a declared return or variable whose values
@@ -121,9 +158,14 @@ partial def ofAnnotation (json : Json) (anyDynamic : Bool := false) : PyType :=
                 ((slice.getObjValAs? (Array Json) "elts").toOption.getD #[]).toList.map (ofAnnotation · anyDynamic)
               else [ofAnnotation slice anyDynamic]
           | _ => []
-        match name with
-        | some n => (containerOf (canonical n) args).getD .unknown
-        | none => .unknown
+        -- `tuple[T, ...]` is a tuple of any length: a sequence of `T`, read like `list[T]`.
+        let variadic := match name, (json.getObjVal? "slice").toOption.bind variadicElem? with
+          | some n, some elem => if canonical n == "tuple" then some elem else none
+          | _, _ => none
+        match name, variadic with
+        | _, some elem => (containerOf "list" [ofAnnotation elem anyDynamic]).getD .unknown
+        | some n, none => (containerOf (canonical n) args).getD .unknown
+        | none, none => .unknown
   | _ => .unknown
 
 private def nameAnn (id : String) : Json :=
