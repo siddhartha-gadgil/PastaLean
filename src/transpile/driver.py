@@ -3942,6 +3942,7 @@ _ALIAS_BLOCK_KEYS = frozenset({"body", "orelse", "finalbody", "handlers", "cases
 _ALIAS_ELEM_KEY = ("?", None, "...")  # any element of a container, such as the one a loop variable holds
 _ALIAS_LOOP_PASSES = 8  # the most passes a loop body is walked before the check gives up on the loop
 _ALIAS_DEEPER_PASSES = 2  # the passes on which a name a loop moves deeper into its object is followed
+_ALIAS_REGION_CAP = 4  # the most separate regions an out-of-date name keeps before they are joined into one
 # The methods through which the loop generator sees a loop variable changed in place
 # (`bodyMutatesElemInPlace` in PastaLean/PyGens/UseCases/ControlFlow.lean) are `_MUTATING_METHODS`,
 # which `set_mutating_methods` fills from the same Lean table (`Libraries.isBuiltinMutator`).
@@ -4019,10 +4020,21 @@ def _alias_key(node, versions):
     return _ALIAS_ELEM_KEY
 
 
-def _alias_keys_differ(a, b):
+def _alias_keys_differ(a, b, heads=None):
     """Whether two keys are provably different slots: constants that cannot address one slot, attributes
-    with different names, or one unchanged name at two different offsets."""
+    with different names, or one unchanged name at two different offsets. An earlier-pass key
+    `("e", (name, offset, loop))` of a `range` loop's variable differs from the key of the same name and
+    offset at the version that loop's head binds now (`heads`, see `_AliasScope.retire_passes`): no two
+    passes of such a loop get one number, and none is negative."""
     if a[0] != b[0]:
+        if {a[0], b[0]} == {"e", "v"}:
+            earlier, now = (a, b) if a[0] == "e" else (b, a)
+            name, offset, loop = earlier[1]
+            head = (heads or {}).get(loop)
+            return (
+                head is not None and bool(head[1]) and head[0] == name and now[1][0] == name
+                and now[1][1] == offset and offset >= 0 and now[1][2] == head[1][-1]
+            )
         return False
     if a[0] == "a":
         return a[1] != b[1]
@@ -4037,10 +4049,10 @@ def _alias_keys_differ(a, b):
     return False
 
 
-def _alias_prefix(shorter, longer):
+def _alias_prefix(shorter, longer, heads=None):
     """Whether a name at path `shorter` could hold `longer`, or an object that contains it."""
     return len(shorter) <= len(longer) and not any(
-        _alias_keys_differ(a, b) for a, b in zip(shorter, longer)
+        _alias_keys_differ(a, b, heads) for a, b in zip(shorter, longer)
     )
 
 
@@ -4175,6 +4187,42 @@ def _alias_header_reads(stmt):
         else:
             _alias_name_reads(value, out)
     return out
+
+
+def _alias_slot_uses(node, name, chains):
+    """Whether every use of `name` under `node` is the root of a subscript chain `name[k1]...[kn]` that takes no
+    slice, with no other use of `name` in the indexes. The index nodes of each such chain, `k1` first, are
+    added to `chains`. A walrus, and a lambda or comprehension that uses `name`, count as other uses: they can
+    rebind a name or read any slot."""
+    if isinstance(node, list):
+        return all(_alias_slot_uses(item, name, chains) for item in node)
+    if not isinstance(node, dict):
+        return True
+    node_type = node.get("node_type")
+    if node_type == "Name":
+        return node.get("id") != name
+    if node_type == "NamedExpr":
+        return False
+    if node_type == "Lambda" or node_type in _ALIAS_COMPS:
+        return not any(
+            isinstance(n, dict) and n.get("node_type") == "Name" and n.get("id") == name
+            for n in _walk_json_nodes(node)
+        )
+    if node_type == "Subscript":
+        indexes, root = [], node
+        while isinstance(root, dict) and root.get("node_type") == "Subscript":
+            indexes.append(root.get("slice"))
+            root = root.get("value")
+        if _alias_is_name(root, name):
+            if any(isinstance(k, dict) and k.get("node_type") == "Slice" for k in indexes):
+                return False
+            chains.append(indexes[::-1])
+            return all(_alias_slot_uses(k, name, chains) for k in indexes)
+    return all(
+        _alias_slot_uses(value, name, chains)
+        for key, value in node.items()
+        if node_type is None or not key.startswith("_")
+    )
 
 
 def _alias_exprs(stmt):
@@ -4392,18 +4440,32 @@ class _AliasState:
         )
 
 
+def _alias_regions_join(a, b):
+    """Two sets of regions (paths) as one. A region absorbs every region inside it, and a set that grows past
+    `_ALIAS_REGION_CAP` is cut back to the one region all its paths share, so a loop that adds a new region
+    on every pass still settles."""
+    paths = a | b
+    paths = frozenset(p for p in paths if not any(q != p and p[:len(q)] == q for q in paths))
+    if len(paths) <= _ALIAS_REGION_CAP:
+        return paths
+    common = []
+    for keys in zip(*paths):
+        if any(key != keys[0] for key in keys):
+            break
+        common.append(keys[0])
+    return frozenset({tuple(common)})
+
+
 def _alias_src_join(a, b):
-    """Two accounts of why one name is out of date, as one: every writer, and the region all the writes fall
-    in. An account is `(writers, base, path)`; a base of None means the writes may be anywhere."""
+    """Two accounts of why one name is out of date, as one: every writer, and the regions the writes fall
+    in. An account is `(writers, base, regions)`, the regions a set of paths; a base of None means the writes
+    may be anywhere."""
     if a == b:
         return a
     writers = a[0] | b[0]
     if a[1] is None or a[1] != b[1]:
-        return (writers, None, ())
-    n = 0
-    while n < min(len(a[2]), len(b[2])) and a[2][n] == b[2][n]:
-        n += 1
-    return (writers, a[1], a[2][:n])
+        return (writers, None, frozenset())
+    return (writers, a[1], _alias_regions_join(a[2], b[2]))
 
 
 def _alias_stale_union(stales):
@@ -4435,6 +4497,15 @@ def _alias_merge(states):
         if env.get(n) == w[2] and all(s.wb.get(n) == w for s in live[1:])
     }
     return _AliasState(env, stale, wb)
+
+
+def _alias_rekey(state, rekey):
+    """Give each key in the regions of `state`'s out-of-date names the form `rekey(key)` returns."""
+    for name, info in list(state.stale.items()):
+        writers, base, regions = info["src"]
+        moved = frozenset(tuple(rekey(key) for key in path) for path in regions)
+        if moved != regions:
+            state.stale[name] = dict(info, src=(writers, base, moved))
 
 
 class _AliasScope:
@@ -4473,6 +4544,7 @@ class _AliasScope:
         self.depth = 0      # how deeply loops nest here
         self.passes = []    # per enclosing loop: the number of the pass being walked
         self.iterated = {}  # id of a `for` statement -> (location it iterates, whether it writes back)
+        self.heads = {}     # id of a `range` loop being walked -> (its variable, the versions its head bound)
 
     # ---- locations
 
@@ -4681,7 +4753,7 @@ class _AliasScope:
             }, None))
         wb = self.loop_var(root)
         # why the other names go out of date: who wrote (a loop's own variable or another name) and where
-        src = (frozenset({("loop", root) if wb is not None else ("name", root)}), base, target)
+        src = (frozenset({("loop", root) if wb is not None else ("name", root)}), base, frozenset({target}))
         for name in sorted(self.state.env):
             if name == root or (wb is not None and wb[3] and name == wb[0]):
                 continue  # the loop writes the change back into the list it iterates
@@ -4757,8 +4829,31 @@ class _AliasScope:
         if not stale:
             return
         for name in sorted(_alias_header_reads(stmt)):
-            if name in stale:
+            if name in stale and not self.reads_apart(stmt, name):
                 raise _AliasError(self.message(stale[name], line))
+
+    def reads_apart(self, stmt, name):
+        """Whether the statement uses the out-of-date `name` only to read slots that no write reached: every
+        use is `name[k1]...[kn]` without a slice, and each such path is neither inside a region the writes fell
+        in nor holds one. The name's copy is then right wherever the statement looks."""
+        _, base, regions = self.state.stale[name]["src"]
+        held = self.state.env.get(name)
+        if base is None or held is None or held[0] != base:
+            return False
+        chains = []
+        for key, value in stmt.items():
+            if key in _ALIAS_BLOCK_KEYS or key.startswith("_") or not isinstance(value, (dict, list)):
+                continue
+            if not _alias_slot_uses(value, name, chains):
+                return False
+        for indexes in chains:
+            read = held[1] + tuple(_alias_key(k, self.versions) for k in indexes)
+            if any(
+                _alias_prefix(read, region, self.heads) or _alias_prefix(region, read, self.heads)
+                for region in regions
+            ):
+                return False
+        return bool(chains)
 
     def same_object(self, a, b):
         """Whether two arguments name one object as far as the walk can tell: one name twice, or two
@@ -4998,7 +5093,7 @@ class _AliasScope:
         _, base, where = info["src"]
         if (
             held[1] == slot and all(key[0] in ("c", "v", "a") for key in slot)
-            and base == held[0] and where[:len(slot)] == slot
+            and base == held[0] and all(path[:len(slot)] == slot for path in where)
         ):
             self.state.stale.pop(owner["id"], None)
 
@@ -5148,7 +5243,10 @@ class _AliasScope:
         free = tuple((n, number(self.free[n])) for n in sorted(self.free))
         wb = tuple((n, w[0], place(w[1]), place(w[2]), w[3]) for n, w in sorted(state.wb.items()))
         stale = tuple(
-            (n, tuple(sorted(info["src"][0])), number(info["src"][1]), keys(info["src"][2]))
+            (
+                n, tuple(sorted(info["src"][0])), number(info["src"][1]),
+                tuple(sorted((keys(p) for p in sorted(info["src"][2], key=repr)), key=repr)),
+            )
             for n, info in sorted(state.stale.items())
         )
         facts = tuple(
@@ -5203,6 +5301,7 @@ class _AliasScope:
         self.passes.pop()
         self.depth -= 1
         self.state = _alias_merge(after)
+        self.leave_range(s, breaks)
         self.block(s.get("orelse"))
         self.state = _alias_merge([self.state] + breaks)
 
@@ -5245,6 +5344,9 @@ class _AliasScope:
             if info is not None and not info["src"][0] <= {("loop", name)}:
                 raise _AliasError(self.message(info, line))
         loc, writes_back = self.iterated[id(s)]
+        counted = self.counted_var(s)
+        if counted is not None:
+            self.retire_passes(s, counted, first)
         if loc is not None and name is not None:
             elem = (loc[0], loc[1] + (_ALIAS_ELEM_KEY,))
             self.bind(name, elem)
@@ -5254,6 +5356,70 @@ class _AliasScope:
                 self.state.wb[name] = (iterable.get("id"), loc, elem, writes_back)
         else:
             self.unbind_targets(target)
+        if counted is not None:
+            self.heads[id(s)][1].append(self.versions[counted])
+
+    def counted_var(self, s):
+        """The variable of the `for` statement `s` when it is `for i in range(...)` over the builtin and no two
+        passes get one number, none below zero: `range(stop)`, or a start that is a non-negative integer literal
+        with no step or a positive literal one. None for any other loop, and when something outside the loop's
+        own statements can rebind the variable."""
+        target, call = s.get("target"), s.get("iter")
+        func = call.get("func") if isinstance(call, dict) and call.get("node_type") == "Call" else None
+        if not (
+            isinstance(target, dict) and target.get("node_type") == "Name" and isinstance(target.get("id"), str)
+            and isinstance(func, dict) and func.get("node_type") == "Name" and func.get("id") == "range"
+        ):
+            return None
+        name, args = target["id"], call.get("args") or []
+        if (
+            "range" in self.bound or "range" in self.module_names or "range" in self.declared
+            or name in self.captured or name in self.declared or not 1 <= len(args) <= 3
+        ):
+            return None
+        if len(args) == 1:
+            return None if _node_type(args[0]) == "Starred" else name
+        start = _alias_int(args[0])
+        step = _alias_int(args[2]) if len(args) == 3 else 1
+        return name if start is not None and start >= 0 and step is not None and step >= 1 else None
+
+    def retire_passes(self, s, name, first):
+        """At the head of a `range` loop over `name`: record that a new execution of the loop starts (`first`), or
+        that the earlier passes are over. A region keyed by `name` at a version some earlier head bound is an
+        earlier pass's slot; it becomes the key `("e", (name, offset, loop))`, which differs from the slot of
+        the same offset at the version the head binds next (`_alias_keys_differ`)."""
+        loop = id(s)
+        if first:
+            self.heads[loop] = (name, [])
+            return
+        seen = set(self.heads[loop][1])
+
+        def retire(key):
+            if key[0] == "v" and key[1][0] == name and key[1][2] in seen and key[1][1] >= 0:
+                return ("e", (name, key[1][1], loop), key[2])
+            return key
+
+        _alias_rekey(self.state, retire)
+
+    def leave_range(self, s, breaks):
+        """On leaving a `range` loop, in the state it ends in and in each state a `break` left it in: the
+        regions of its passes no longer tell its slots apart, since a later run of the loop starts at zero again,
+        so each key of one becomes any element."""
+        entry = self.heads.pop(id(s), None)
+        if entry is None:
+            return
+        name, versions = entry
+        seen = set(versions)
+
+        def forget(key):
+            if (key[0] == "e" and key[1][2] == id(s)) or (
+                key[0] == "v" and key[1][0] == name and key[1][2] in seen
+            ):
+                return _ALIAS_ELEM_KEY
+            return key
+
+        for state in [self.state] + breaks:
+            _alias_rekey(state, forget)
 
     def while_head(self, s, line, first):
         self.check_reads(s, line)
