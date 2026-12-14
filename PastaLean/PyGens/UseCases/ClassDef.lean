@@ -249,7 +249,7 @@ def classInitConstructor (className : String) (initJson : Json) (hasRealField : 
   | some pairs =>
       -- Straight-line `__init__` → a record literal. `__init__` defaults become `optParam` binders on
       -- `C.new`, so `TreeNode(x)` fills `left`/`right` instead of being a partial application.
-      withFreshVariables do
+      withFreshVariables <| withParamNames (argInfos.map (·.1.getId)) do
         let fields ← pairs.mapM fun (attr, valJson, isReal) => do
           let v ← if isReal then withRealContext true (getCode valJson `term) else getCode valJson `term
           `(Lean.Parser.Term.structInstField| $(mkIdent attr.toName):ident := $v)
@@ -293,12 +293,12 @@ def classInitConstructor (className : String) (initJson : Json) (hasRealField : 
       let codomain ← match monad? with | some m => `($m $classTy) | none => pure classTy
       -- `__init__` defaults become `optParam` binders, so `C(x)` / `C(x, y=1)` fill the rest.
       if let some binders ← functionParamBinders? initJson argInfos then
-        let valueStx ← withFreshVariables do
+        let valueStx ← withFreshVariables <| withParamNames (argInfos.map (·.1.getId)) do
           withCurrentClass className [] do
             classSelfThreadingValue argInfos classTy bodyElems (selfIsParam := false) monad? (lambdas := false)
         return ← if hasRealField then `(command| noncomputable def $mkIdentC $binders* : $codomain := $valueStx)
           else `(command| def $mkIdentC $binders* : $codomain := $valueStx)
-      let valueStx ← withFreshVariables do
+      let valueStx ← withFreshVariables <| withParamNames (argInfos.map (·.1.getId)) do
         withCurrentClass className [] do
           classSelfThreadingValue argInfos classTy bodyElems (selfIsParam := false) monad?
       let mkDef : TSyntax `term → PygenM (TSyntax `command) := fun ty =>
@@ -345,7 +345,7 @@ def classMethodDef (className : String) (info : ClassInfo) (m : Json) : PygenM (
   -- (empty argInfos), reading `self`/params from the binders.
   let binders? ← functionParamBinders? m argInfos
   let bodyArgInfos := if binders?.isSome then #[] else argInfos
-  let valueStx ← withCurrentClass className info.mutators do
+  let valueStx ← withCurrentClass className info.mutators <| withParamNames (argInfos.map (·.1.getId)) do
     if isMutator then
       classSelfThreadingValue bodyArgInfos classTy bodyElems (selfIsParam := true)
     else if isValueMutator then

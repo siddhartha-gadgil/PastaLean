@@ -201,6 +201,25 @@ def builtinMappedName? (name : String) : PygenM (Option Lean.Name) := do
   else
     return pythonBuiltinMap? name <|> registered
 
+/-- Message for a builtin's name read before the scope assigns it (Python: `UnboundLocalError`). -/
+def referencedBeforeAssignmentMsg (nm : String) : String :=
+  s!"'{nm}' is assigned later in this scope, so this use is the local variable referenced before assignment, not the builtin"
+
+/-- Classify a callee: `(name, true)` for a parameter or local, `(name, false)` for a user function
+or class, `none` otherwise. Throws on a builtin's name that the scope assigns later. -/
+def userBoundCallee? (callJson funcJson : Json) : PygenM (Option (String × Bool)) := do
+  unless funcJson.getObjValAs? String "node_type" == .ok "Name" do return none
+  let .ok nm := funcJson.getObjValAs? String "id" | return none
+  if (← getMemoizeSelf).any (·.1 == nm) then return none
+  if (callJson.getObjValAs? String "_class_ctor").toOption.isSome then return none
+  if ← isRegisteredClass nm then return none
+  if nm == "cls" && (← getCurrentClass).isSome then return none
+  if ← pyNameIsLocal nm then return some (nm, true)
+  if funcJson.getObjValAs? Bool "_user_bound" == .ok true then
+    throwError s!"{referencedBeforeAssignmentMsg nm}"
+  if (← userNamesRef.get).contains nm then return some (nm, false)
+  return none
+
 /-- The literal of a non-finite `float('inf')` / `float('-inf')` / `float('nan')` call. -/
 def nonFiniteFloatLiteral? (funcJson : Json) (argsArray : Array Json) : Option String := do
   guard (funcJson.getObjValAs? String "node_type" == .ok "Name")
@@ -257,13 +276,23 @@ def nameSyntax : (kind : SyntaxNodeKind) → Json →
           else
             return (← `((← PastaLean.readRefM $(mkIdent id.toName))))
         -- In a run-twin, a reference to a user function/class is suffixed (`bar` → `bar'rn`,
-        -- `CNN` → `CNN'rn`); locals and library names are left as-is.
-        let suffixed ← suffixIfUserName id
+        -- `CNN` → `CNN'rn`); locals and library names are left as-is. A parameter or local of the same
+        -- name shadows the function, so it is never suffixed.
+        let isLocal ← pyNameIsLocal id0
+        -- The scope assigns this builtin's name later and it is not bound yet here: Python raises.
+        if !isLocal && json.getObjValAs? Bool "_user_bound" == .ok true then
+          throwError s!"{referencedBeforeAssignmentMsg id0}"
+        let userSuffixed ← suffixIfUserName id
+        let suffixed := if isLocal then id else userSuffixed
         -- User definitions live in a dedicated `namespace PastaLean.User.<path>` (opened by the module
         -- wrapper), so a bare reference resolves to the user's own `compare`/`gcd`/`dist` by namespace
         -- precedence, not a Mathlib/Lean global of the same name. The old `_root_`-qualification is gone:
         -- it misfired for globals that live under a namespace (`Ord.compare`), since `_root_.compare`
         -- then names nothing.
+        -- `min` and `max` stay bare: `reduce(max, xs)` needs the binary form.
+        if !isLocal && json.getObjValAs? Bool "_builtin_value" == .ok true && suffixed == id && id != "min" && id != "max" && !((← userNamesRef.get).contains id) then
+          if let some mapped ← builtinMappedName? id then
+            return mkIdent mapped
         return mkIdent suffixed.toName
   | `ident, json => do
     match ← jsonLibraryMappedName? json with
@@ -273,8 +302,12 @@ def nameSyntax : (kind : SyntaxNodeKind) → Json →
           s!"Name node does not have an 'id' field or it is not a string: {json}"
         let id := (← applyRename id0.toName).toString
         -- In a run-twin, a reference to a user function/class is suffixed (`bar` → `bar'rn`,
-        -- `CNN` → `CNN'rn`); locals and library names are left as-is.
-        return mkIdent (← suffixIfUserName id).toName
+        -- `CNN` → `CNN'rn`); locals and library names are left as-is. A parameter or local of the same
+        -- name shadows the function, so it is never suffixed.
+        let isLocal ← pyNameIsLocal id0
+        let userSuffixed ← suffixIfUserName id
+        let suffixed := if isLocal then id else userSuffixed
+        return mkIdent suffixed.toName
   | _, _ => throwError s!"Unsupported syntax category for Name node"
 
 /-- Under `--heap` a fresh container literal is a heap cell: wrap it in `(← alloc …)` so it yields a

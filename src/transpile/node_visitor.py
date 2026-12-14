@@ -1,6 +1,7 @@
 import json
 import sys
 import ast
+import builtins
 import copy
 from io import StringIO
 from pathlib import Path
@@ -127,7 +128,9 @@ class ASTToJsonLeanVisitorBase:
         self.unsupported_log = []       # original source of every dropped/degraded statement
         self._next_unsup_id = 0         # for naming top-level placeholder defs
         self._hoisted_classes = []      # nested classes lifted to module level with dotted names
-        self.shadowed_builtins = set()  # builtins a top-level user `def` overrides (`def max(...)`)
+        self.shadowed_builtins = set()  # names a top-level user `def`/`class` defines; they shadow same-named builtins
+        self._local_scopes = []         # per enclosing function or lambda: the names it binds itself
+        self._builtin_value_names = None  # builtins the module never binds (set by visit_Module)
 
     def _is_foreign_module(self, module_name):
         """A module is foreign if it is neither a supported library, a type-only module, nor a
@@ -636,11 +639,88 @@ class ASTToJsonLeanVisitorBase:
             "node_type": "Name",
             "id": node.id
         }
+
+    @staticmethod
+    def _scope_bound_names(fn):
+        """The names a function or lambda binds itself: its parameters, and every assignment, loop, `with`,
+        `except`, import, `def` and `class` target in its body outside nested scopes. A name declared
+        `global` or `nonlocal` there is not bound here."""
+        a = fn.args
+        names = {x.arg for x in (*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg) if x is not None}
+        declared = set()
+        stack = list(fn.body) if isinstance(fn.body, list) else [fn.body]
+        while stack:
+            n = stack.pop()
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+                names.add(n.id)
+            elif isinstance(n, ast.ExceptHandler) and n.name:
+                names.add(n.name)
+            elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                names.update((alias.asname or alias.name).split(".")[0] for alias in n.names)
+            elif isinstance(n, (ast.Global, ast.Nonlocal)):
+                declared.update(n.names)
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(n.name)
+                continue
+            elif isinstance(n, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                # their parameters and loop variables are scoped to the expression, not to this function
+                continue
+            stack.extend(ast.iter_child_nodes(n))
+        return names - declared
+
+    def _is_user_bound(self, name):
+        """Does a top-level `def`/`class`, or an enclosing function's parameter or local, bind `name`?"""
+        return name in self.shadowed_builtins or any(name in scope for scope in self._local_scopes)
+
+    @staticmethod
+    def _module_unbound_builtins(module):
+        """The builtins whose name the module never binds: no assignment, loop, comprehension, `with`,
+        walrus, match or `del` target, no parameter, import, `global`, `def`, `class` or `except` name,
+        so every use of such a name in the module is the builtin. None when a star import can bind
+        any name."""
+        bound = set()
+        for n in ast.walk(module):
+            if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+                bound.add(n.id)
+            elif isinstance(n, ast.arg):
+                bound.add(n.arg)
+            elif isinstance(n, ast.alias):
+                if n.name == "*":
+                    return None
+                bound.add((n.asname or n.name).split(".")[0])
+            elif isinstance(n, (ast.Global, ast.Nonlocal)):
+                bound.update(n.names)
+            elif isinstance(n, ast.MatchMapping):
+                if n.rest:
+                    bound.add(n.rest)
+            elif isinstance(getattr(n, "name", None), str):
+                # a `def` or `class`, `except ... as e`, a match capture or a star capture
+                bound.add(n.name)
+        return {name for name in vars(builtins) if not name.startswith("_") and name not in bound}
+
+    def _stamp_builtin_value(self, arg, arg_json):
+        """Mark a call argument that names a builtin the module never binds (`apply(xs, len)`), so
+        code generation lowers it to the builtin's runtime function."""
+        if (
+            self._builtin_value_names is not None
+            and isinstance(arg, ast.Name)
+            and arg.id in self._builtin_value_names
+            and isinstance(arg_json, dict)
+            and arg_json.get("node_type") == "Name"
+        ):
+            arg_json["_builtin_value"] = True
+
     def visit_Call(self, node):
         """Translates ast.Call (e.g., function calls) to a JSON IR node."""
         func_json = self.visit(node.func)
         args_json = [self.visit(arg) for arg in node.args]
         keywords_json = {kw.arg: self.visit(kw.value) for kw in node.keywords}
+        # A builtin passed as an argument (`apply(xs, len)`) may lower to its runtime function.
+        for arg, arg_json in zip(node.args, args_json):
+            self._stamp_builtin_value(arg, arg_json)
+        for kw in node.keywords:
+            if kw.arg is not None:
+                self._stamp_builtin_value(kw.value, keywords_json[kw.arg])
         # LeetCode idiom: a solution method extracted as a bare top-level function still calls itself
         # (or a sibling) through `Solution().method(...)`, but there is no `Solution` class here. Unwrap
         # `Solution().method(args)` to a direct `method(args)` call.
@@ -652,7 +732,11 @@ class ASTToJsonLeanVisitorBase:
             and not recv.get("args")
         ):
             func_json = {"node_type": "Name", "id": func_json["attr"]}
-        if func_json.get("node_type") == "Name" and func_json.get("id") == "range":
+        if (
+            func_json.get("node_type") == "Name"
+            and func_json.get("id") == "range"
+            and not self._is_user_bound(func_json.get("id"))
+        ):
             return {
                 "node_type": "Range",
                 "func": func_json,
@@ -665,7 +749,7 @@ class ASTToJsonLeanVisitorBase:
         if (
             func_json.get("node_type") == "Name"
             and func_json.get("id") in {"min", "max"}
-            and func_json.get("id") not in self.shadowed_builtins
+            and not self._is_user_bound(func_json.get("id"))
             and len(args_json) >= 2
             and not keywords_json
         ):
@@ -675,6 +759,7 @@ class ASTToJsonLeanVisitorBase:
         if (
             func_json.get("node_type") == "Name"
             and func_json.get("id") == "set"
+            and not self._is_user_bound(func_json.get("id"))
             and not args_json
             and not keywords_json
         ):
@@ -684,6 +769,7 @@ class ASTToJsonLeanVisitorBase:
         if (
             func_json.get("node_type") == "Name"
             and func_json.get("id") in {"list", "tuple"}
+            and not self._is_user_bound(func_json.get("id"))
             and not args_json
             and not keywords_json
         ):
@@ -692,6 +778,7 @@ class ASTToJsonLeanVisitorBase:
         if (
             func_json.get("node_type") == "Name"
             and func_json.get("id") == "dict"
+            and not self._is_user_bound(func_json.get("id"))
             and not args_json
             and not keywords_json
         ):
@@ -850,12 +937,12 @@ class ASTToJsonLeanVisitorBase:
         if self.best_effort:
             self.foreign_names = self._compute_foreign_names(node)
         self._hoisted_classes = []
-        # A top-level `def max(...)` shadows the builtin, so `max(a, b)` must NOT be normalized to the
-        # iterable form `max([a, b])` — it is an ordinary 2-arg call to the user's function.
+        # A top-level `def`/`class` shadows its builtin: `max(a, b)` must not become `max([a, b])`.
         self.shadowed_builtins = {
             s.name for s in node.body
-            if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)) and s.name in {"min", "max"}
+            if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
         }
+        self._builtin_value_names = self._module_unbound_builtins(node)
         body = self.visit_body_statements(
             node.body,
             body_start_line=1,
@@ -964,12 +1051,16 @@ class ASTToJsonLeanVisitorBase:
                 + " is unsupported: a write back to a module global (rebind, `g[i] = v`, or "
                 "`g.append(...)`) is not threaded through call sites. Read-only `global` is fine."
             )
-        body_json = self.visit_body_statements(
-            node.body,
-            body_start_line=getattr(node, "lineno", 1) + 1,
-            body_end_line=getattr(node, "end_lineno", len(self.source_lines)),
-            allow_docstring=True,
-        )
+        self._local_scopes.append(self._scope_bound_names(node))
+        try:
+            body_json = self.visit_body_statements(
+                node.body,
+                body_start_line=getattr(node, "lineno", 1) + 1,
+                body_end_line=getattr(node, "end_lineno", len(self.source_lines)),
+                allow_docstring=True,
+            )
+        finally:
+            self._local_scopes.pop()
         return {
             "node_type": "FunctionDef",
             "name": node.name,
@@ -1329,10 +1420,16 @@ class ASTToJsonLeanVisitorBase:
 
     def visit_Lambda(self, node):
         """Translates ast.Lambda to a JSON IR node."""
+        args_json = self.visit(node.args)
+        self._local_scopes.append(self._scope_bound_names(node))
+        try:
+            body_json = self.visit(node.body)
+        finally:
+            self._local_scopes.pop()
         return {
             "node_type": "Lambda",
-            "args": self.visit(node.args),
-            "body": self.visit(node.body)
+            "args": args_json,
+            "body": body_json
         }
     
     def visit_arguments(self, node):

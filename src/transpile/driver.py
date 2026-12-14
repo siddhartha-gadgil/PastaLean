@@ -2,6 +2,7 @@ import copy
 import json
 import ast
 import atexit
+import builtins
 import re
 from pathlib import Path
 import subprocess
@@ -1458,6 +1459,20 @@ def annotate_library_imports(module_json):
 # references) to a name containing `'` (invalid in Python, so it can never collide with a user name).
 _RESERVED_LEAN_GLOBALS = frozenset({"max", "min", "insert", "id", "pred", "succ"})
 
+# Builtins that a same-named user `def`/`class` must not be lowered as. Dunders are skipped, and so are
+# exception classes, whose names raise/except matching compares as strings.
+_PY_BUILTIN_SHADOW_RENAMES = frozenset(
+    n for n in vars(builtins)
+    if not n.startswith("__")
+    and not (isinstance(getattr(builtins, n), type) and issubclass(getattr(builtins, n), BaseException))
+)
+
+# Valid Python names that are reserved Lean tokens: a local `rec` would open a recursive `let`.
+_LEAN_KEYWORD_LOCALS = frozenset({"rec"})
+
+# Builtins that code generation calls by name (`len`, `set`); a definition of one is always renamed.
+_GENERATED_BUILTIN_CALLS = frozenset({"len", "set"})
+
 
 def _scope_binds_name(funcdef, name):
     """Does this function scope bind `name` locally (a param, or an assignment/for-target anywhere in
@@ -1486,7 +1501,7 @@ def _rename_name_refs(node, old, new):
         return
     if not isinstance(node, dict):
         return
-    if node.get("node_type") in ("FunctionDef", "AsyncFunctionDef") and _scope_binds_name(node, old):
+    if node.get("node_type") in ("FunctionDef", "AsyncFunctionDef", "Lambda") and _scope_binds_name(node, old):
         return
     if node.get("node_type") == "Name" and node.get("id") == old:
         node["id"] = new
@@ -1495,16 +1510,19 @@ def _rename_name_refs(node, old, new):
 
 
 def rename_reserved_shadows(module_json):
-    """Rename top-level user functions whose name shadows a Lean/Mathlib global (`max`, `min`, …) so
-    calls to them are unambiguous. Only fires when the module actually defines such a function."""
+    """Rename top-level defs and classes named like a Lean global, `rec` or a builtin in use."""
     if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
         return
     body = module_json.get("body", [])
+    referenced = {
+        n.get("id") for n in _walk_json_nodes(body) if n.get("node_type") == "Name"
+    } | _GENERATED_BUILTIN_CALLS
     targets = {
         stmt["name"]: stmt for stmt in body
         if isinstance(stmt, dict)
-        and stmt.get("node_type") in ("FunctionDef", "AsyncFunctionDef")
-        and stmt.get("name") in _RESERVED_LEAN_GLOBALS
+        and stmt.get("node_type") in ("FunctionDef", "AsyncFunctionDef", "ClassDef")
+        and (stmt.get("name") in _RESERVED_LEAN_GLOBALS or stmt.get("name") in _LEAN_KEYWORD_LOCALS
+             or (stmt.get("name") in _PY_BUILTIN_SHADOW_RENAMES and stmt.get("name") in referenced))
     }
     for old in targets:
         new = f"{old}'usr"
@@ -1513,6 +1531,149 @@ def rename_reserved_shadows(module_json):
         # those. The def's own `name` is not a `Name` node, so rename it explicitly.
         targets[old]["name"] = new
         _rename_name_refs(body, old, new)
+
+
+def _module_imports_name(nodes, name):
+    """Does an `import` or `from ... import` in the module bind `name`?"""
+    for node in nodes:
+        if node.get("node_type") not in ("Import", "ImportFrom"):
+            continue
+        for alias in node.get("names") or []:
+            if isinstance(alias, dict):
+                bound = alias.get("asname") or str(alias.get("name") or "").split(".")[0]
+                if bound == name:
+                    return True
+    return False
+
+
+def rename_lean_keyword_locals(module_json):
+    """Rename a variable, parameter or nested function whose name is a Lean reserved token (`rec`) to
+    `<name>'kw`, at every place the name is bound or read, so the generated `let` does not open a
+    recursive let. Every spelling changes at once, so the program keeps its meaning; a `'` cannot occur
+    in a Python identifier, so the new name cannot collide with a user name. Attribute, method and field
+    names are a separate namespace and stay, and so does a name an import binds. A call that passes the
+    renamed parameter by keyword is re-keyed when its callee is a function or class of the module."""
+    if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
+        return
+    nodes = list(_walk_json_nodes(module_json))
+    method_ids = {
+        id(m) for n in nodes if n.get("node_type") == "ClassDef" for m in n.get("methods") or []
+    }
+    for old in sorted(_LEAN_KEYWORD_LOCALS):
+        new = f"{old}'kw"
+        if _module_imports_name(nodes, old):
+            continue
+        # Callees with a parameter named `old`: a keyword `old=` at a call of one of them names that
+        # parameter. A class is called through its `__init__`, a method through an attribute.
+        by_name, by_attr = set(), set()
+        for n in nodes:
+            node_type = n.get("node_type")
+            if node_type == "ClassDef":
+                for m in n.get("methods") or []:
+                    if old in _function_arg_names(m):
+                        if m.get("name") == "__init__":
+                            by_name.add(n.get("name"))
+                        else:
+                            by_attr.add(m.get("name"))
+            elif node_type in ("FunctionDef", "AsyncFunctionDef") and id(n) not in method_ids \
+                    and old in _function_arg_names(n):
+                by_name.add(n.get("name"))
+        for n in nodes:
+            node_type = n.get("node_type")
+            if node_type == "Name" and n.get("id") == old:
+                n["id"] = new
+            elif node_type == "arg" and n.get("arg") == old:
+                n["arg"] = new
+            elif node_type in ("FunctionDef", "AsyncFunctionDef", "ClassDef") \
+                    and n.get("name") == old and id(n) not in method_ids:
+                n["name"] = new
+            elif node_type == "ExceptHandler" and n.get("name") == old:
+                n["name"] = new
+            elif node_type in ("Global", "Nonlocal"):
+                n["names"] = [new if x == old else x for x in n.get("names") or []]
+            elif node_type in ("MatchAs", "MatchStar") and n.get("name") == old:
+                n["name"] = new
+            elif node_type == "MatchMapping" and n.get("rest") == old:
+                n["rest"] = new
+            elif node_type == "Call" and isinstance(n.get("keywords"), dict) and old in n["keywords"]:
+                func = n.get("func") or {}
+                if (func.get("node_type") == "Name" and func.get("id") in by_name) or (
+                        func.get("node_type") == "Attribute" and func.get("attr") in by_attr):
+                    n["keywords"] = {(new if k == old else k): v for k, v in n["keywords"].items()}
+
+
+def _own_scope_nodes(scope):
+    """The nodes of a function or lambda body, stopping at a nested function, lambda, class or
+    comprehension: each of those is a scope of its own."""
+    stack = [scope.get("body")]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            yield item
+            if item.get("node_type") in ("FunctionDef", "AsyncFunctionDef", "Lambda", "ClassDef",
+                                         "ListComp", "SetComp", "DictComp", "GeneratorExp"):
+                continue
+            stack.extend(item.values())
+
+
+def _name_targets(target):
+    """The `Name` nodes a binding target introduces: the name itself, or the names inside a tuple,
+    list or starred target."""
+    if not isinstance(target, dict):
+        return []
+    node_type = target.get("node_type")
+    if node_type == "Name":
+        return [target]
+    if node_type in ("Tuple", "List"):
+        return [name for elt in target.get("elts") or [] for name in _name_targets(elt)]
+    if node_type == "Starred":
+        return _name_targets(target.get("value"))
+    return []
+
+
+def annotate_user_bound_names(module_json):
+    """Stamp a use of a builtin's name `_user_bound` when its scope binds it by plain assignment only."""
+    if not (isinstance(module_json, dict) and module_json.get("node_type") == "Module"):
+        return
+    scopes = [n for n in _walk_json_nodes(module_json)
+              if n.get("node_type") in ("FunctionDef", "AsyncFunctionDef", "Lambda")]
+    for scope in scopes:
+        own = list(_own_scope_nodes(scope))
+        assigned, other, binders, declared = set(), set(), [], set()
+        for n in own:
+            node_type = n.get("node_type")
+            if node_type in ("Assign", "AugAssign", "AnnAssign"):
+                for target in [n.get("target")] + list(n.get("targets") or []):
+                    for name_node in _name_targets(target):
+                        assigned.add(name_node.get("id"))
+                        binders.append(name_node)
+            elif node_type in ("For", "NamedExpr"):
+                other.update(name_node.get("id") for name_node in _name_targets(n.get("target")))
+            elif node_type == "withitem":
+                other.update(name_node.get("id") for name_node in _name_targets(n.get("optional_vars")))
+            elif node_type == "Delete":
+                for target in n.get("targets") or []:
+                    other.update(name_node.get("id") for name_node in _name_targets(target))
+            elif node_type in ("Import", "ImportFrom"):
+                for alias in n.get("names") or []:
+                    if isinstance(alias, dict):
+                        other.add(alias.get("asname") or str(alias.get("name") or "").split(".")[0])
+            elif node_type in ("ExceptHandler", "MatchAs", "MatchStar", "FunctionDef", "AsyncFunctionDef",
+                               "ClassDef") and isinstance(n.get("name"), str):
+                other.add(n["name"])
+            elif node_type == "MatchMapping" and isinstance(n.get("rest"), str):
+                other.add(n["rest"])
+            elif node_type in ("Global", "Nonlocal"):
+                declared.update(n.get("names") or [])
+        candidates = (assigned - other - declared - _function_arg_names(scope)) & _PY_BUILTIN_SHADOW_RENAMES
+        if not candidates:
+            continue
+        binder_ids = {id(b) for b in binders}
+        for n in own:
+            if n.get("node_type") == "Name" and n.get("id") in candidates and id(n) not in binder_ids:
+                n["_user_bound"] = True
 
 
 def _erase_type_variables(ast_tree):
@@ -2242,6 +2403,7 @@ def translate_to_json(source_code, filepath=None, best_effort=False, infer_only=
         for src in translator.unsupported_log:
             logger.warning("  unsupported: %s", src)
     rename_reserved_shadows(data)
+    rename_lean_keyword_locals(data)
     annotate_library_imports(data)          # inference reads library_module/member
     annotate_threaded_params(data)          # a top-level mutator hands its parameter back
     if not infer_only:
@@ -3322,6 +3484,9 @@ def translate_to_lean(source_code, target="term", filepath = None, imports_add =
         ast_json = client.infer_types(ast_json)
         # Inference stamps operators that dispatch to a raising dunder; propagate those effects.
         annotate_class_exception_effects(ast_json)
+        # Read by code generation, which refuses a use of a builtin's name that precedes the scope's
+        # own assignment to it. Stamped here, after inference, beside the other annotations it reads.
+        annotate_user_bound_names(ast_json)
         if heap:
             # Heap-effect propagation runs AFTER class dispatch (keys off `_class_ctor`/`_receiver_class`)
             # AND after inference, so a param inferred (`_ty`) — not just annotated — to be a container/

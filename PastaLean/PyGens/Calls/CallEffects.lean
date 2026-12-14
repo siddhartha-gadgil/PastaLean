@@ -153,7 +153,11 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
         s!"Call node does not have a 'keywords' field or it is not json pairs: {json}"
       let .ok keyWordsMap := keyWordsJson.getObj? | throwError
         s!"Call node 'keywords' field is not a JSON object: {keyWordsJson}"
-      match funcJson.getObjValAs? String "node_type", funcJson.getObjValAs? String "id" with
+      -- A user-bound callee gets a marker node type so the `input` and `int` arms skip it.
+      let userBound? ← userBoundCallee? json funcJson
+      let calleeKind : Except String String :=
+        if userBound?.isSome then .error "user-bound" else funcJson.getObjValAs? String "node_type"
+      match calleeKind, funcJson.getObjValAs? String "id" with
       | .ok "Name", .ok "input" => do
           unless keyWordsMap.isEmpty do
             throwError "input() keyword arguments are not supported yet."
@@ -188,12 +192,16 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
             else
               match argJson.getObjValAs? String "node_type", argJson.getObjValAs? String "id" with
               | .ok "Name", .ok funcName =>
-                  match ← builtinMappedName? funcName with
+                  -- A builtin passed as a value lowers to its runtime function, unless the user bound
+                  -- the name here; every other name (a local, a user function) takes the name lowering.
+                  let isLocal ← pyNameIsLocal funcName
+                  let mapped? ← builtinMappedName? funcName
+                  let builtin? := if isLocal then none else mapped?
+                  match builtin? with
                   | some mappedName =>
                       inlineArgs := inlineArgs.push ((mkIdent mappedName : TSyntax `term))
                   | none =>
-                      let mappedName ← leanName funcName.toName
-                      inlineArgs := inlineArgs.push ((mkIdent mappedName : TSyntax `term))
+                      inlineArgs := inlineArgs.push (← getCode argJson `term)
               | _, _ =>
                   inlineArgs := inlineArgs.push (← getCode argJson `term)
           let heap ← getHeapMode
@@ -251,14 +259,23 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
                     funcTerm := mkIdent (Name.mkStr (← suffixIfUserName cls).toName "new")
                     heapAwait := heap
                 | none =>
-                    match ← builtinMappedName? funcName with
+                    -- A builtin's lowering claims the name only when the user did not bind it.
+                    let builtin? ← match userBound? with
+                      | none => builtinMappedName? funcName
+                      | some _ => pure none
+                    match builtin? with
                     | some mappedName => funcTerm := (mkIdent mappedName : TSyntax `term)
                     | none =>
                         -- A user-function call: apply the run-twin suffix (`suffixIfUserName`) exactly
                         -- as the non-inline call path does, so an effectful call awaited here still
-                        -- resolves to the current twin's definition rather than the other twin's.
-                        let mappedName ← leanName (← suffixIfUserName funcName).toName
-                        funcTerm := (mkIdent mappedName : TSyntax `term)
+                        -- resolves to the current twin's definition rather than the other twin's. A
+                        -- parameter or local of that name is the callee itself and is never suffixed.
+                        let isLocal ← pyNameIsLocal funcName
+                        if isLocal then
+                          funcTerm := (mkIdent (← applyRename funcName.toName) : TSyntax `term)
+                        else
+                          let mappedName ← leanName (← suffixIfUserName funcName).toName
+                          funcTerm := (mkIdent mappedName : TSyntax `term)
                     -- A heap-effectful user free function returns a `HeapM` action; await it inline.
                     if heap && json.getObjValAs? Bool "_heap_call" == .ok true then
                       heapAwait := true
@@ -398,7 +415,12 @@ partial def hoistIOTerm (json : Json) : PygenM (Array (TSyntax `doElem) × TSynt
         s!"Call node does not have a 'keywords' field or it is not json pairs: {json}"
       let .ok keyWordsMap := keyWordsJson.getObj? | throwError
         s!"Call node 'keywords' field is not a JSON object: {keyWordsJson}"
-      match funcJson.getObjValAs? String "node_type", funcJson.getObjValAs? String "id" with
+      -- A callee the user bound is a call of that binding, not of `input`, `int` or `print`: its node
+      -- type is replaced by a marker no arm names, so the generic arm lowers the whole call.
+      let userBound? ← userBoundCallee? json funcJson
+      let calleeKind : Except String String :=
+        if userBound?.isSome then .error "user-bound" else funcJson.getObjValAs? String "node_type"
+      match calleeKind, funcJson.getObjValAs? String "id" with
       | .ok "Name", .ok "input" => do
           unless keyWordsMap.isEmpty do
             throwError "input() keyword arguments are not supported yet."
