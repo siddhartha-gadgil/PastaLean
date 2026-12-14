@@ -1,0 +1,12 @@
+pure_if -1 0
+pure_if 0 0
+pure_if 3 0
+pure_if 12 1
+pure_value -1 True
+pure_value 0 True
+pure_value 3 False
+pure_value 12 True
+always_called 2 [-1, 0, 3, 12]
+first_operand 1 [-1, 0, 3, 12]
+nested_if_guard True
+nested_if_guard False

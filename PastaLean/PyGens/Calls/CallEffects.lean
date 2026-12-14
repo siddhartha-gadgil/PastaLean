@@ -363,6 +363,15 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
         | .arr arr => arr.mapM inlineEffectfulTerm
         | _ => throwError s!"BoolOp node 'values' field is not an array: {valuesJson}"
       if valuesArray.isEmpty then throwError s!"BoolOp node 'values' array is empty: {valuesJson}"
+      -- `do` lifts `(← …)` to the whole statement, so `a && (← f x)` would run `f x` first.
+      let laterAwaits := (valuesArray.extract 1 valuesArray.size).any (fun c => syntaxHasLift c.raw)
+      if laterAwaits && (op == "and" || op == "or") then
+        return ← valuesArray.toList.dropLast.foldrM (fun c acc =>
+          if syntaxHasLift acc.raw then
+            if op == "and" then `((← do if $c then pure $acc else pure false))
+            else `((← do if $c then pure true else pure $acc))
+          else if op == "and" then `($c && $acc)
+          else `($c || $acc)) valuesArray.back!
       match op with
       | "and" => valuesArray.foldlM (fun a b => `($a && $b)) valuesArray[0]! (start := 1)
       | "or" => valuesArray.foldlM (fun a b => `($a || $b)) valuesArray[0]! (start := 1)
@@ -408,6 +417,27 @@ partial def inlineEffectfulTerm (json : Json) : PygenM (TSyntax `term) := do
         | [] => getCode json `term
         | [c] => `([$c])
         | cs => cs.dropLast.foldrM (fun c acc => `(($c, $acc))) cs.getLast!
+  | "IfExp" => do
+      let .ok testJson := json.getObjValAs? Json "test" | throwError s!"IfExp node missing 'test': {json}"
+      let .ok bodyJson := json.getObjValAs? Json "body" | throwError s!"IfExp node missing 'body': {json}"
+      let .ok orelseJson := json.getObjValAs? Json "orelse" | throwError s!"IfExp node missing 'orelse': {json}"
+      -- `ifExpSyntax` leaves a raising call unawaited, so each branch is awaited in its own `do`.
+      let memo ← match ← getMemoizeSelf with
+        | some (memoName, _) => pure (jsonCallsName memoName bodyJson || jsonCallsName memoName orelseJson)
+        | none => pure false
+      if memo || isNoneConstantJson bodyJson || isNoneConstantJson orelseJson
+          || json.getObjValAs? Bool "_branch_opt" == .ok true then
+        let s ← getCode json `term
+        if basicJsonUsesMonadicEffect json then return ← `((← $s:term))
+        return s
+      let testCode ←
+        if basicJsonUsesMonadicEffect testJson then truthyConditionTerm testJson (← inlineEffectfulTerm testJson)
+        else truthyConditionTerm testJson (← withPropCondition true (getCode testJson `term))
+      let bodyCode ← inlineEffectfulTerm bodyJson
+      let orelseCode ← inlineEffectfulTerm orelseJson
+      if syntaxHasLift bodyCode.raw || syntaxHasLift orelseCode.raw then
+        return ← `((← if $testCode then (do return $bodyCode) else (do return $orelseCode)))
+      `(if $testCode then $bodyCode else $orelseCode)
   | _ =>
       -- No in-place lowering for this node: await it whole when it is itself an action.
       let s ← getCode json `term

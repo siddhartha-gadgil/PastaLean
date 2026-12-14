@@ -778,7 +778,7 @@ def assignSyntax : (kind : SyntaxNodeKind) → Json →
                   return ⟨mkNullNode #[bindTmp.raw, update.raw, setStx.raw]⟩
             let lowerRhs (value : Json) : PygenM (TSyntax `term) := do
               -- `x = a or b` binds the deciding *value*, not a `Bool` (`x = s or '0'` → the string).
-              if jsonNodeType? value == some "BoolOp" then boolOpValueTerm value
+              if jsonNodeType? value == some "BoolOp" then boolOpValueTerm value inlineEffectfulTerm
               else if jsonUsesIOEffect value || jsonNestedMonadicEffect value then
                 inlineEffectfulTerm value
               else
@@ -991,7 +991,7 @@ def returnSyntax : (kind : SyntaxNodeKind) → Json →
             let retv := mkIdent (← freshName `__py_retv)
             let lowerValue (v : Json) : PygenM (TSyntax `term) := do
               -- `return a or b` returns the deciding *value* (`x or '0'` → the string), not a `Bool`.
-              if jsonNodeType? v == some "BoolOp" then boolOpValueTerm v
+              if jsonNodeType? v == some "BoolOp" then boolOpValueTerm v inlineEffectfulTerm
               else if mutPair?.isSome && v == value then pure retv
               else if jsonUsesIOEffect v || jsonNestedMonadicEffect v then
                 inlineEffectfulTerm v

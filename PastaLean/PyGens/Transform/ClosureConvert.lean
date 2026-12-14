@@ -534,9 +534,7 @@ private def breakNode : Json := Json.mkObj [("node_type", Json.str "Break")]
 
 private def trueNode : Json := Json.mkObj [("node_type", Json.str "Constant"), ("value", Json.bool true)]
 
-private def whileNode (test : Json) (body : Array Json) : Json :=
-  Json.mkObj [("node_type", Json.str "While"), ("test", test), ("body", Json.arr body),
-    ("orelse", Json.arr #[])]
+private def falseNode : Json := Json.mkObj [("node_type", Json.str "Constant"), ("value", Json.bool false)]
 
 private def ifExpNode (test body orelse : Json) : Json :=
   Json.mkObj [("node_type", Json.str "IfExp"), ("test", test), ("body", body), ("orelse", orelse)]
@@ -548,8 +546,8 @@ private def boolOpNode (op : String) (values : Array Json) : Json :=
 private def subscriptNode (value slice : Json) : Json :=
   Json.mkObj [("node_type", Json.str "Subscript"), ("value", value), ("slice", slice)]
 
-/-- Builtins that fully consume a generator, so `f(x for …)` equals `f([x for …])` — building the
-list first is semantics-preserving. -/
+/-- Builtins that consume a generator, so `f(x for …)` equals `f([x for …])` and building the list
+first is semantics-preserving, except for `all` and `any`, which stop at the deciding element. -/
 private def genConsumers : List String :=
   ["sum", "max", "min", "any", "all", "prod", "list", "set", "tuple", "sorted"]
 
@@ -562,6 +560,7 @@ private structure ComprShape where
   init    : Json                       -- `items = <empty collection>`
   body    : Json → Json                -- `items.append(elt)` / `items[k] = v`, given the items name
   result  : Json → Json                -- final value from the items name
+  stopWhen : Option (Json → Json) := none  -- true once the result is decided (`all`/`any`): the loops stop
 
 /-- Recognise the comprehension a value denotes: a bare `[…]`/`{…}`/`{k:v …}`, or one wrapped in a
 generator-consuming builtin (`sum`/`list`/`sorted`/…). -/
@@ -596,8 +595,18 @@ private def comprShapeOf? (value : Json) : Option ComprShape :=
       let args := (value.getObjValAs? (Array Json) "args").toOption.getD #[]
       guard (args.size == 1 && jsonNodeType? args[0]! == some "GeneratorExp")
       let elt ← (args[0]!.getObjVal? "elt").toOption
-      some (listy elt ((args[0]!.getObjValAs? (Array Json) "generators").toOption.getD #[])
-        (fun items => callNode func #[items]))
+      let gens := (args[0]!.getObjValAs? (Array Json) "generators").toOption.getD #[]
+      if name == "all" || name == "any" then
+        -- `all` stops at the first falsy element and `any` at the first truthy one: the loop records the
+        -- answer and breaks, so a call in a later element is not run.
+        let isAll := name == "all"
+        some { elts := #[elt], gens, init := if isAll then trueNode else falseNode,
+               body := fun items => ifNode (if isAll then notNode elt else elt)
+                 #[assignNode items (if isAll then falseNode else trueNode), breakNode],
+               result := id,
+               stopWhen := some (fun items => if isAll then notNode items else items) }
+      else
+        some (listy elt gens (fun items => callNode func #[items]))
   | _ => none
 
 /-- The short-circuit op (`and`/`or`) of a single-element comprehension `A and dfs(…)` / `A or dfs(…)`
@@ -614,7 +623,7 @@ private def shortCircuitOpOf? (old : String) (shape : ComprShape) : Option Strin
 condition — an `and`/`or`-chain with `old` in its LAST operand — lowered into per-item statements that
 preserve the short-circuit: bind `cond` to the (dfs-free) prefix, run the threaded last operand only in
 the guarded branch (`if not cond`/`if cond`), then append `X if cond else Y`. `none` if it isn't this
-shape (e.g. `old` in a branch, or not a chain), leaving it on the rejecting path. -/
+shape (e.g. `old` in a branch, or not a chain), leaving it to the general lowering of guarded calls. -/
 private def ifExpCondLower? (old : String) (elt items : Json) : Option (Array Json) :=
   if jsonNodeType? elt != some "IfExp" then none else
   match elt.getObjVal? "test", elt.getObjVal? "body", elt.getObjVal? "orelse" with
@@ -635,8 +644,10 @@ private def ifExpCondLower? (old : String) (elt items : Json) : Option (Array Js
 
 /-- The per-item accumulator STATEMENTS. A short-circuit element `A and dfs(…)` becomes an `if A` that
 runs the threaded call only in its branch; a conditional `X if (… or dfs) else Y` is lowered by
-`ifExpCondLower?`; anything else uses the shape's own append body. -/
+`ifExpCondLower?`; anything else uses the shape's own append body. An `all`/`any` shape has its own
+test-and-stop statement, whose `if` takes the flag form when the element holds a guarded call. -/
 private def comprPerItem (old : String) (shape : ComprShape) (items : Json) : Array Json :=
+  if shape.stopWhen.isSome then #[shape.body items] else
   match shortCircuitOpOf? old shape with
   | some op =>
       let vals := (shape.elts[0]!.getObjValAs? (Array Json) "values").toOption.getD #[]
@@ -650,26 +661,29 @@ private def comprPerItem (old : String) (shape : ComprShape) (items : Json) : Ar
       | some stmts => stmts
       | none => #[shape.body items]
 
-/-- A comprehension whose threaded call can be lowered to an accumulator loop: the call is
-UNCONDITIONAL (no `and`/`or`/`if-else`), a supported short-circuit, or a supported `IfExp`-condition;
-and no generator filter calls `old` (a filter would change *when* the mutation runs). -/
+/-- A comprehension whose threaded call can be lowered to an accumulator loop: the call sits in the
+element or in a generator filter, and the loop runs it as often as the comprehension does. -/
 private def comprThreadable (old : String) (shape : ComprShape) : Bool :=
   shape.elts.any (containsCallTo old)
-    && ((shortCircuitOpOf? old shape).isSome
-        || (shape.elts.size == 1 && (ifExpCondLower? old shape.elts[0]! (nameNode "__x")).isSome)
-        || !shape.elts.any (jsonContainsNodeType · ["BoolOp", "IfExp"]))
-    && !shape.gens.any (fun g =>
+    || shape.gens.any (fun g =>
         ((g.getObjValAs? (Array Json) "ifs").toOption.getD #[]).any (containsCallTo old))
 
 /-- Seed + per-item loop for a comprehension's accumulator (the shared spine of both the top-level
 expand and the nested hoist); the caller finishes with the result/rebuild step. -/
 private def comprLoopStmts (old : String) (shape : ComprShape) (items : Json) : Array Json :=
-  let loop := shape.gens.foldr (fun g inner =>
+  -- A `break` leaves only the innermost loop: each outer loop re-checks the result and stops too.
+  let stop : Array Json := match shape.stopWhen with
+    | some decided => #[ifNode (decided items) #[breakNode]]
+    | none => #[]
+  -- The state is the loops built so far and whether they are the innermost generator's.
+  let step (g : Json) (state : Array Json × Bool) : Array Json × Bool :=
+    let (inner, innermost) := state
     let target := (g.getObjVal? "target").toOption.getD (nameNode "_")
     let iter := (g.getObjVal? "iter").toOption.getD emptyListNode
     let ifs := (g.getObjValAs? (Array Json) "ifs").toOption.getD #[]
     let guarded := ifs.foldr (fun cond acc => #[ifNode cond acc]) inner
-    #[forNode target iter guarded]) (comprPerItem old shape items)
+    (#[forNode target iter (if innermost then guarded else guarded ++ stop)], false)
+  let (loop, _) := shape.gens.foldr step (comprPerItem old shape items, true)
   #[assignNode items shape.init] ++ loop
 
 /-- `<return/assign> <comprehension>` whose per-item expression calls the threaded helper `old` →
@@ -722,6 +736,186 @@ private partial def hoistThreadedComprs (old : String) (counter : IO.Ref Nat) (e
         pre := pre ++ p; rewritten := rewritten ++ [(k, v')]
       return (Json.mkObj rewritten, pre)
   | _ => return (expr, #[])
+
+/-- Does a call to `old` sit where Python may skip it (an `and`/`or` operand after the first, or a
+branch of `a if c else b`)? Whole operands and branches are searched, nested scopes included. -/
+private partial def hasGuardedCallTo (old : String) (json : Json) : Bool :=
+  match jsonNodeType? json with
+  | some "FunctionDef" | some "Lambda" | some "ListComp" | some "SetComp" | some "DictComp" | some "GeneratorExp" =>
+      false
+  | some "BoolOp" =>
+      let vals := (json.getObjValAs? (Array Json) "values").toOption.getD #[]
+      (vals.extract 1 vals.size).any (containsCallTo old) || vals.any (hasGuardedCallTo old)
+  | some "IfExp" =>
+      let part (k : String) : Json := (json.getObjVal? k).toOption.getD Json.null
+      containsCallTo old (part "body") || containsCallTo old (part "orelse")
+        || hasGuardedCallTo old (part "test")
+  | _ =>
+      match json with
+      | .arr xs => xs.any (hasGuardedCallTo old)
+      | .obj fs => fs.toList.any (fun (_, v) => hasGuardedCallTo old v)
+      | _ => false
+
+/-- Statements that run `onTrue` when `test` is truthy and `onFalse` otherwise, evaluating `test`
+as Python does. `or` repeats `onTrue` and `and` repeats `onFalse`, so both should stay small. -/
+private partial def condStmts (test : Json) (onTrue onFalse : Array Json) : Array Json :=
+  let leaf :=
+    if !onTrue.isEmpty then #[ifElseNode test onTrue onFalse]
+    else if !onFalse.isEmpty then #[ifNode (notNode test) onFalse]
+    else #[exprStmt test]
+  match jsonNodeType? test with
+  | some "UnaryOp" =>
+      match test.getObjValAs? String "op", test.getObjVal? "operand" with
+      | .ok "not", .ok operand => condStmts operand onFalse onTrue
+      | _, _ => leaf
+  | some "BoolOp" =>
+      match (test.getObjValAs? String "op").toOption,
+          (test.getObjValAs? (Array Json) "values").toOption with
+      | some op, some vals =>
+          if vals.size == 1 then condStmts vals[0]! onTrue onFalse
+          else if vals.size < 2 then leaf
+          else
+            let rest := boolOpNode op (vals.extract 1 vals.size)
+            if op == "and" then condStmts vals[0]! (condStmts rest onTrue onFalse) onFalse
+            else if op == "or" then condStmts vals[0]! onTrue (condStmts rest onTrue onFalse)
+            else leaf
+      | _, _ => leaf
+  | some "IfExp" =>
+      match test.getObjVal? "test", test.getObjVal? "body", test.getObjVal? "orelse" with
+      | .ok c, .ok x, .ok y => condStmts c (condStmts x onTrue onFalse) (condStmts y onTrue onFalse)
+      | _, _, _ => leaf
+  | _ => leaf
+
+/-- Can a temporary hold `e` while the rest of its statement runs? It holds a copy of a list where
+Python holds the list itself, so a later call that changes that list would leave it stale. -/
+private partial def safeToHold (old : String) (e : Json) : Bool :=
+  match jsonNodeType? e with
+  | some "Constant" | some "Compare" => true
+  | some "UnaryOp" =>
+      e.getObjValAs? String "op" == .ok "not" || (e.getObjVal? "operand").toOption.any (safeToHold old)
+  | some "BoolOp" => ((e.getObjValAs? (Array Json) "values").toOption.getD #[]).all (safeToHold old)
+  | some "IfExp" =>
+      (e.getObjVal? "body").toOption.any (safeToHold old)
+        && (e.getObjVal? "orelse").toOption.any (safeToHold old)
+  | _ => isCallTo old e
+
+/-- A value `and`/`or`/conditional with a guarded call to `old`, as a temporary plus the statements
+that bind it, not yet threaded. Calls stay in the original nodes, keeping `_threaded_*` stamps. -/
+private def guardedValueStmts? (old : String) (counter : IO.Ref Nat) (expr : Json) :
+    PygenM (Option (Json × Array Json)) := do
+  match jsonNodeType? expr with
+  | some "BoolOp" =>
+      let some op := (expr.getObjValAs? String "op").toOption | return none
+      -- `x or y` with an `Optional` `x` is lowered with `pyOrElse` (TypeInfer's `_or_else`), which a temporary
+      -- holding `x` would lose: keep the old lowering.
+      if expr.getObjValAs? Bool "_or_else" == .ok true then return none
+      let vals := (expr.getObjValAs? (Array Json) "values").toOption.getD #[]
+      -- The first operand after the first that calls `old`; the operands before it are evaluated together.
+      let some j := (List.range vals.size).find? (fun i => i ≥ 1 && containsCallTo old vals[i]!)
+        | return none
+      let n ← counter.modifyGet (fun n => (n, n + 1))
+      let tmp := nameNode s!"p'_scv{n + 1}"
+      -- A prefix of several operands is the original node with only those operands.
+      let first := if j == 1 then vals[0]! else expr.setObjVal! "values" (Json.arr (vals.extract 0 j))
+      let gate := if op == "or" then notNode tmp else tmp
+      let later := (vals.extract j vals.size).map fun v => ifNode gate #[assignNode tmp v]
+      return some (tmp, #[assignNode tmp first] ++ later)
+  | some "IfExp" =>
+      let part (k : String) : Json := (expr.getObjVal? k).toOption.getD Json.null
+      let (c, x, y) := (part "test", part "body", part "orelse")
+      let (xc, yc) := (containsCallTo old x, containsCallTo old y)
+      unless xc || yc do return none
+      -- A `None` branch makes the value an `Option`, built by lifting the other branch with `some`; a temporary
+      -- started from `None` has no type to infer: keep the old lowering.
+      if isNoneConstantJson x || isNoneConstantJson y then return none
+      -- A start value is evaluated before the test and held as a copy, so it is a constant.
+      let simple (e : Json) : Bool :=
+        jsonNodeType? e == some "Constant"
+          || (jsonNodeType? e == some "UnaryOp"
+              && (e.getObjVal? "operand").toOption.any (jsonNodeType? · == some "Constant"))
+      let n ← counter.modifyGet (fun n => (n, n + 1))
+      let tmp := nameNode s!"p'_scv{n + 1}"
+      if !xc && simple x then return some (tmp, #[assignNode tmp x, ifNode (notNode c) #[assignNode tmp y]])
+      if !yc && simple y then return some (tmp, #[assignNode tmp y, ifNode c #[assignNode tmp x]])
+      throwError s!"call to '{old}' in a branch of a conditional expression inside a larger expression \
+        cannot be threaded unless the other branch is a constant; use an if statement."
+  | _ => return none
+
+/-- The `BoolOp`/`IfExp` under any `not`s at the root of a test, if there is one. -/
+private partial def shortCircuitRoot? (test : Json) : Option Json :=
+  match jsonNodeType? test with
+  | some "BoolOp" | some "IfExp" => some test
+  | some "UnaryOp" =>
+      match test.getObjValAs? String "op", test.getObjVal? "operand" with
+      | .ok "not", .ok operand => shortCircuitRoot? operand
+      | _, _ => none
+  | _ => none
+
+/-- An expression statement for `e`, none when `e` is a constant or a name (no effect). -/
+private def effectStmts (e : Json) : Array Json :=
+  if ["Constant", "Name"].contains ((jsonNodeType? e).getD "") then #[] else #[exprStmt e]
+
+/-- `stmt` rewritten so a call to `old` that Python may skip sits in the branch where Python runs
+it, or `none` when no call sits in such a position. -/
+private def lowerGuardedStmt? (old : String) (counter : IO.Ref Nat) (stmt : Json) :
+    PygenM (Option (Array Json)) := do
+  let part (j : Json) (k : String) : Json := (j.getObjVal? k).toOption.getD Json.null
+  match jsonNodeType? stmt with
+  | some "If" | some "Assert" =>
+      if jsonNodeType? stmt == some "Assert" && containsCallTo old (part stmt "msg") then
+        throwError s!"call to '{old}' in an assert message is not supported: Python evaluates the \
+          message only when the assertion fails."
+      let test := part stmt "test"
+      unless (shortCircuitRoot? test).isSome && hasGuardedCallTo old test do return none
+      let n ← counter.modifyGet (fun n => (n, n + 1))
+      let flag := nameNode s!"p'_sct{n + 1}"
+      return some (#[assignNode flag falseNode] ++ condStmts test #[assignNode flag trueNode] #[]
+        ++ #[stmt.setObjVal! "test" flag])
+  | some "Expr" =>
+      let value := part stmt "value"
+      unless hasGuardedCallTo old value do return none
+      match jsonNodeType? value with
+      | some "BoolOp" =>
+          let op := (value.getObjValAs? String "op").toOption.getD ""
+          let vals := (value.getObjValAs? (Array Json) "values").toOption.getD #[]
+          unless vals.size ≥ 2 && (op == "and" || op == "or") do return none
+          let guardExpr := boolOpNode op vals.pop
+          let effect := effectStmts vals.back!
+          return some (if op == "and" then condStmts guardExpr effect #[] else condStmts guardExpr #[] effect)
+      | some "IfExp" =>
+          return some (condStmts (part value "test") (effectStmts (part value "body"))
+            (effectStmts (part value "orelse")))
+      | _ => return none
+  | some "Return" | some "Assign" =>
+      let value := part stmt "value"
+      unless hasGuardedCallTo old value do return none
+      let target := part stmt "target"
+      let branchCalls := jsonNodeType? value == some "IfExp"
+        && (containsCallTo old (part value "body") || containsCallTo old (part value "orelse"))
+      let splits := jsonNodeType? stmt == some "Return"
+        || ["Name", "Subscript", "Attribute"].contains ((jsonNodeType? target).getD "")
+      if branchCalls && splits then
+        let ifStmt := ifElseNode (part value "test") #[stmt.setObjVal! "value" (part value "body")]
+          #[stmt.setObjVal! "value" (part value "orelse")]
+        -- `name = x if c else y` now binds `name` in both branches: declare it ahead of the `if` the way the
+        -- front end does for a user's `if`, which `hoistEscapingDecls` reads and skips for a bound name.
+        let ifStmt := match jsonNodeType? target, (target.getObjValAs? String "id").toOption with
+          | some "Name", some name =>
+              let d := ifStmt.setObjVal! "if_assigned_names" (Json.arr #[Json.str name])
+              match (target.getObjVal? "_ty").toOption with
+              | some ty => d.setObjVal! "if_assigned_types" (Json.mkObj [(name, ty)])
+              | none => d
+          | _, _ => ifStmt
+        return some #[ifStmt]
+      -- A target that is not a name is evaluated after the value, and a call in it can change a list the value
+      -- refers to: keep the old lowering unless a temporary can hold the value.
+      if jsonNodeType? stmt == some "Assign" && jsonNodeType? target != some "Name"
+          && !(safeToHold old value) then
+        return none
+      match ← guardedValueStmts? old counter value with
+      | some (tmp, stmts) => return some (stmts ++ #[stmt.setObjVal! "value" tmp])
+      | none => return none
+  | _ => return none
 
 /-- What a lifted, state-threading helper looks like to its CALLERS: a call to `name` becomes a call
 to `helperName` with `ordered` extra capture args, rebinding `threaded` (a `hasValue` helper also
@@ -784,6 +978,11 @@ mutual
 that must run first. A helper with no return value cannot appear in a value position. -/
 partial def hoistThreadedCalls (old new : String) (captures threaded origParams : Array String)
     (hasValue : Bool) (counter : IO.Ref Nat) (expr : Json) : PygenM (Json × Array Json) := do
+  -- A temporary is bound before the rest of the statement runs, so `expr` must be `safeToHold`.
+  if safeToHold old expr then
+    if let some (tmp, stmts) ← guardedValueStmts? old counter expr then
+      let threadedStmts ← rewriteThreadedStmts old new captures threaded origParams hasValue counter stmts
+      return (tmp, threadedStmts)
   if isCallTo old expr then
     let args := (expr.getObjValAs? (Array Json) "args").toOption.getD #[]
     let mut rewrittenArgs := #[]
@@ -833,6 +1032,11 @@ partial def rewriteThreadedStmts (old new : String) (captures threaded origParam
     unless containsCallTo old stmt do
       out := out.push stmt
       continue
+    -- A call Python may skip (an `and`/`or` operand after the first, a branch of `a if c else b`): rewrite
+    -- the statement so the call sits in the branch where Python runs it, then thread the result.
+    if let some lowered ← lowerGuardedStmt? old counter stmt then
+      out := out ++ (← rewriteThreadedStmts old new captures threaded origParams hasValue counter lowered)
+      continue
     -- A state-threading call inside a comprehension (`return sum(dfs(…) for …)`, `xs = [f(i) for i]`,
     -- …): expand the comprehension to its accumulator loop so the call lands in statement position,
     -- then thread the expansion.
@@ -851,7 +1055,8 @@ partial def rewriteThreadedStmts (old new : String) (captures threaded origParam
           continue
     -- An `if any(dfs(v) for v):` test: hoist the comprehension to a temp BEFORE the `if` (its
     -- accumulator loop threads the state once), then the simplified `if <temp>:` recurses normally.
-    -- A `while` test can't (it re-evaluates each iteration) — that stays rejected below.
+    -- A `while` test can't be hoisted once (it re-evaluates each iteration): the `While` case below moves it
+    -- into the loop instead.
     if jsonNodeType? stmt == some "If" then
       if let .ok test := stmt.getObjVal? "test" then
         let (test', prelude) ← hoistThreadedComprs old counter test
@@ -861,16 +1066,30 @@ partial def rewriteThreadedStmts (old new : String) (captures threaded origParam
             (prelude ++ #[stmt]))
           continue
     -- `while find(a) != find(b):` — the test threads state and re-runs each iteration, so it can't be
-    -- hoisted ONCE. Rewrite to `while True: <hoist test>; if not test': break; <body>`, so the threaded
-    -- calls run (and rebind) at the top of every iteration.
+    -- hoisted ONCE. It moves into the loop: hoisting it first threads a top-level callee twice.
     if jsonNodeType? stmt == some "While" then
       if let .ok test := stmt.getObjVal? "test" then
         if containsCallTo old test then
-          let (test', prelude) ← hoistThreadedCalls old new captures threaded origParams hasValue counter test
           let body := (stmt.getObjValAs? (Array Json) "body").toOption.getD #[]
-          let newBody := prelude ++ #[ifNode (notNode test') #[breakNode]] ++ body
-          let newBody ← rewriteThreadedStmts old new captures threaded origParams hasValue counter newBody
-          out := out.push (whileNode trueNode newBody)
+          let orelse := (stmt.getObjValAs? (Array Json) "orelse").toOption.getD #[]
+          let exitFlag? : Option Json ← if orelse.isEmpty then pure none else do
+            let n ← counter.modifyGet (fun n => (n, n + 1))
+            pure (some (nameNode s!"p'_swe{n + 1}"))
+          let exitStmts := (match exitFlag? with | some f => #[assignNode f trueNode] | none => #[])
+            ++ #[breakNode]
+          let testStmts := if hasGuardedCallTo old test then condStmts test #[] exitStmts
+            else #[ifNode (notNode test) exitStmts]
+          let newBody ← rewriteThreadedStmts old new captures threaded origParams hasValue counter
+            (testStmts ++ body)
+          -- The original node keeps `while_assigned_names`/`while_assigned_types`.
+          let loop := ((stmt.setObjVal! "test" trueNode).setObjVal! "body" (Json.arr newBody)).setObjVal!
+            "orelse" (Json.arr #[])
+          match exitFlag? with
+          | none => out := out.push loop
+          | some f =>
+              out := (out.push (assignNode f falseNode)).push loop
+              out := out ++ (← rewriteThreadedStmts old new captures threaded origParams hasValue counter
+                #[ifNode f orelse])
           continue
     if callInsideContexts old ["Lambda", "ListComp", "SetComp", "DictComp", "GeneratorExp"] stmt then
       throwError s!"call to '{old}' inside a comprehension or lambda cannot rebind the threaded state."
