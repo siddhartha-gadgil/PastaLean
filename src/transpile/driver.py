@@ -3504,6 +3504,10 @@ def _copy_target_ok(target, value, param, shadowed, augmented):
             value, param, shadowed
         )
     if node_type in ("Subscript", "Attribute"):
+        # a store into an object whose expression names the copy (`param[0][0] = v`, `param[0].f = v`,
+        # `max(param)[0] = v`) may change an element, which the shallow copy shares with the caller's object
+        if _mentions_name(target.get("value"), param):
+            return False
         return _copy_reads_only(target, param, shadowed) and scalar
     return not _mentions_name(target, param) and not _mentions_name(value, param)
 
@@ -5294,10 +5298,26 @@ class _AliasScope:
             # A position whose parameter the callee only copies before changing it leaves the caller's object
             # as it was (`_threaded_shared_positions`, stamped by `annotate_threaded_params`).
             shared = node.get("_threaded_shared_positions")
-            positions = [
-                p for p in node.get("_threaded_positions") or []
-                if isinstance(p, int) and p < len(args) and (not isinstance(shared, list) or p in shared)
-            ]
+            names = node.get("_threaded_params") or []
+            positions = []
+            for k, p in enumerate(node.get("_threaded_positions") or []):
+                if not isinstance(p, int) or p >= len(args):
+                    continue
+                if not isinstance(shared, list) or p in shared:
+                    positions.append(p)
+                elif not self.heap and _node_type(args[p]) in ("Subscript", "Attribute"):
+                    # Not so for a subscript or attribute argument: closure conversion stores the callee's changed
+                    # copy back into it (`threadedTargetsFor` in ClosureConvert.lean), a store Python never makes.
+                    # Counting that as a write would not refuse it, since the loop generator writes the store back
+                    # into the list too (`_threaded_call_effect`).
+                    param = names[k] if k < len(names) else "?"
+                    text = _alias_text(args[p])
+                    raise _AliasError(
+                        f"{_alias_head(line)}'{callee}' changes only a copy of its parameter '{param}', so in "
+                        f"Python the call leaves '{text}' as it was, but the default translation stores the "
+                        f"changed copy back into '{text}'. Make the copy under a new name instead of rebinding "
+                        "the parameter."
+                    )
             # A library mutator rebuilds its first argument (`heappush(xs, v)` after a `from` import).
             if is_library_mutator_call(func) and args and 0 not in positions:
                 positions.append(0)
