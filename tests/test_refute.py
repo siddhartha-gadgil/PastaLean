@@ -38,6 +38,10 @@ CASES = {
     "assert_precondition.py": {"headline": ("REFUTED", False)},
     # Tuple membership is equality: "MED" is a substring of "MEDIUM" but not a member.
     "string_tuple_postcondition.py": {"risk_level": ("REFUTED", True)},
+    # repr escapes BEL as CPython does (six characters): the raw-character claims fail in all three worlds, the
+    # escaped ones are proved.
+    "repr_control_char.py": {"bel_len_raw_form": ("REFUTED", False), "bel_text_raw_form": ("REFUTED", False),
+                             "bel_len": ("PROVED", False), "bel_text": ("PROVED", False)},
 }
 
 # Run with `smt=True` (an SMT model, re-checked in Lean); skipped when no z3/cvc5 is installed.

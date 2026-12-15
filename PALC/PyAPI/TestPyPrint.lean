@@ -133,3 +133,32 @@ info: 9
 #guard pyFormatSpec (-5 : Int) "05d" == "-0005"
 #guard pyFormatSpec (-2.5 : Float) "07.2f" == "-002.50"
 #guard pyFormatSpec (2.5 : Float) "07.2f" == "0002.50"
+
+/-! `repr` of a string escapes what CPython escapes: the other control characters and the non-printing code points,
+as backslash, `x` and two lowercase hex digits below 0x100, and as backslash, `u` and four lowercase hex digits in
+the BMP. Tab, newline, carriage return, the active quote and the backslash keep their short escapes. -/
+
+-- Escaped by CPython.
+#guard pyReprString (String.singleton (Char.ofNat 0x07)) == "'\\x07'"
+#guard pyReprString (String.singleton (Char.ofNat 0x7F)) == "'\\x7f'"
+#guard pyReprString (String.singleton (Char.ofNat 0x80)) == "'\\x80'"
+#guard pyReprString (String.singleton (Char.ofNat 0xA0)) == "'\\xa0'"
+#guard pyReprString (String.singleton (Char.ofNat 0xAD)) == "'\\xad'"
+#guard pyReprString (String.singleton (Char.ofNat 0x2028)) == "'\\" ++ "u2028'"
+#guard pyReprString (String.singleton (Char.ofNat 0xFEFF)) == "'\\" ++ "ufeff'"
+#guard pyReprString (String.singleton (Char.ofNat 0xFFFF)) == "'\\" ++ "uffff'"
+
+-- Short escapes and quote choice stay as they were.
+#guard pyReprString "\t" == "'\\t'"
+#guard pyReprString "\n" == "'\\n'"
+#guard pyReprString "\r" == "'\\r'"
+#guard pyReprString "'" == "\"'\""
+#guard pyReprString "\"" == "'\"'"
+#guard pyReprString "'\"" == "'\\'\"'"
+#guard pyReprString "\\" == "'\\\\'"
+
+-- Above the BMP, a printable non-ASCII character kept raw, and the quote choice with BEL inside.
+#guard pyReprString (String.singleton (Char.ofNat 0xE0001)) == "'\\" ++ "U000e0001'"
+#guard pyReprString (String.singleton (Char.ofNat 0xE9)) == "'" ++ String.singleton (Char.ofNat 0xE9) ++ "'"
+#guard pyReprString ("'" ++ String.singleton (Char.ofNat 0x07)) == "\"'\\x07\""
+#guard pyReprString ("\"" ++ String.singleton (Char.ofNat 0x07)) == "'\"\\x07'"
