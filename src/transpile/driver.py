@@ -4347,8 +4347,26 @@ def _alias_closed_lists(body, excluded, len_free):
     comprehension, a comparison, an index other than (c), a store target, a method call, an f-string, a read
     after the loop, a nested function) is not closed. The only way to reach an object in a slot of a closed
     list is then a name bound by (c), which the walk follows, so no holder, call result, comprehension,
-    keyword, comparison method or mutating call can reach or change a slot that the walk does not see."""
+    keyword, comparison method or mutating call can reach or change a slot that the walk does not see.
+
+    Two more conditions keep a change that the walk does not record from ever being read:
+
+    (d) the scope has exactly one counted loop over the name, so one `len(rows)` head and no second loop;
+    (e) that loop is not inside another `for`, `while` or comprehension of the scope.
+
+    The loop then runs once, and after it nothing reads `rows` (any other occurrence opens the name). Within
+    the loop, slot `j`'s object is reachable only through the (c) name of pass `j`, so a change made through
+    that name in a way the walk misses (`log += [7] * 2`, a mutating call in a comprehension, a callee given
+    the name by keyword) can never be seen through `rows`. A (c) statement counts only in the loop whose
+    head names the same list. A map with no `node_type`, such as a call's keywords, is scanned through all
+    its values, whatever the key."""
     firsts = {}
+
+    def typed(node):
+        """The node's type, or None for a plain map. A call's keywords map is keyed by argument name, so a
+        keyword named `node_type` holds a node, not a string."""
+        node_type = node.get("node_type")
+        return node_type if isinstance(node_type, str) else None
 
     def find(node):
         if isinstance(node, list):
@@ -4357,7 +4375,7 @@ def _alias_closed_lists(body, excluded, len_free):
             return
         if not isinstance(node, dict):
             return
-        node_type = node.get("node_type")
+        node_type = typed(node)
         if node_type in _ALIAS_SCOPE_NODES or node_type in _ALIAS_COMPS:
             return
         if node_type == "Assign" and "targets" not in node:
@@ -4368,22 +4386,23 @@ def _alias_closed_lists(body, excluded, len_free):
             ):
                 firsts.setdefault(target["id"], []).append(target)
         for key, value in node.items():
-            if isinstance(value, (dict, list)) and not key.startswith("_"):
+            if isinstance(value, (dict, list)) and (node_type is None or not key.startswith("_")):
                 find(value)
 
     find(body)
     cands = {name for name, targets in firsts.items() if len(targets) == 1 and name not in excluded}
     ok = {id(firsts[name][0]) for name in cands}
     bad = set()
+    loops = {}
 
-    def scan(node, nested):
+    def scan(node, nested, depth):
         if isinstance(node, list):
             for item in node:
-                scan(item, nested)
+                scan(item, nested, depth)
             return
         if not isinstance(node, dict):
             return
-        node_type = node.get("node_type")
+        node_type = typed(node)
         if node_type == "Name":
             if node.get("id") in cands and id(node) not in ok:
                 bad.add(node["id"])
@@ -4400,22 +4419,28 @@ def _alias_closed_lists(body, excluded, len_free):
                 isinstance(head, dict) and head.get("node_type") == "Range" and not head.get("keywords")
                 and isinstance(target, dict) and target.get("node_type") == "Name"
             ):
+                counted = set()
                 if len_free:
                     for arg in head.get("args") or []:
                         found = _alias_range_len_name(arg)
                         if found is not None:
                             ok.add(id(found))
+                            counted.add(found.get("id"))
+                            loops[found.get("id")] = loops.get(found.get("id"), 0) + 1
+                            if depth:
+                                bad.add(found.get("id"))
                 for stmt in node.get("body") or []:
                     found = _alias_slot_binding(stmt, target.get("id"))
-                    if found is not None:
+                    if found is not None and found.get("id") in counted:
                         ok.add(id(found))
         inner = nested or node_type in _ALIAS_SCOPE_NODES or node_type in _ALIAS_COMPS
+        deeper = depth + (1 if node_type in ("For", "AsyncFor", "While") or node_type in _ALIAS_COMPS else 0)
         for key, value in node.items():
-            if isinstance(value, (dict, list)) and not key.startswith("_"):
-                scan(value, inner)
+            if isinstance(value, (dict, list)) and (node_type is None or not key.startswith("_")):
+                scan(value, inner, deeper)
 
-    scan(body, False)
-    return frozenset(cands - bad)
+    scan(body, False, 0)
+    return frozenset(name for name in cands - bad if loops.get(name) == 1)
 
 
 _ALIAS_READ_ONLY_METHODS = frozenset({"count", "index", "copy"})
@@ -5180,7 +5205,13 @@ class _AliasScope:
         That holds only while the name holds the whole container (`name` itself, not an element of one) and
         the container's slots are known to hold distinct new objects (`self.distinct`): two slots that hold
         one object are one region. A statement that stores into the name, or through it, is never a read: the
-        stored value may be an object another slot holds."""
+        stored value may be an object another slot holds.
+
+        Only a closed list (`_alias_closed_lists`) keeps its base in `self.distinct`, and a closed list has
+        no use outside its one counted loop. So the store guard, the slice, walrus, lambda and comprehension
+        refusals of `_alias_slot_uses`, and the non-negative-offset test below are defense in depth that
+        closedness makes unreachable today. They stay so that a later change to the closed-list scan does not
+        silently lean on them being absent."""
         _, base, regions = self.state.stale[name]["src"]
         held = self.state.env.get(name)
         if (
