@@ -165,6 +165,10 @@ d[k] = v              #  ->  d  := pySetItem d k v
 
 The runtime helper returns a _new_ container, and codegen stores it back into the `let mut` variable. Library functions that mutate their argument (`heapq.heappush(h, x)`) declare this in `Libraries/`, and the core lowers them the same way (`h := pyHeappush h x`) — no library names live in the codegen.
 
+Because of this, two names that hold one list in Python hold two separate values in Lean, and a change made through one name is not seen through the other. Without `--heap`, PastaLean refuses such a program instead of translating it: when a name is read after a change made through another name for the same object, the error names both and says that in Python they would name the same object. A counted loop that changes a different element on each pass, such as `for i in range(len(rows)): log = rows[i]` followed by a change through `log`, is accepted when `rows` is a list of lists of constants that the function uses only in that loop.
+
+Three shapes are not refused yet, and they translate to code that prints a different result from CPython's: `+=` with a list expression on the right (`log += [7] * 2`) through a name that holds an element; a name bound only inside a loop body or one arm of an `if` and changed after it; and a change made through the result of a call of the program's own function that returns its argument.
+
 </details>
 
 <details><summary>Function Scoping vs Block Scoping</summary>
