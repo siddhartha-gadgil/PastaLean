@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import re
 import shlex
 import sys
 from pathlib import Path
@@ -111,9 +110,9 @@ def _fail(result: TranslationResult) -> int:
     return 1
 
 
-def _report_compile(label: str, lean_code: str, timeout: float) -> int:
+def _report_compile(label: str, lean_code: str, timeout: float, *, skip_taste: bool = False) -> int:
     """Compile `lean_code` and report on stderr, so the Lean itself stays pipeable on stdout."""
-    check = lean_tools.compile_check(lean_code, timeout=timeout)
+    check = lean_tools.compile_check(lean_code, timeout=timeout, skip_taste=skip_taste)
     if check.ok:
         print(f"ok: {label} compiles", file=sys.stderr)
         return 0
@@ -337,17 +336,18 @@ def cmd_translate(args) -> int:
     # the editor's Lean server can run the search when the file is opened. Compile-checking the code
     # verbatim would re-run that search here — i.e. prove the very obligations left for the editor —
     # which is what makes the process appear to "hang" for up to `--timeout` seconds after the code
-    # has already printed. Instead compile-check a `sorry`-substituted copy: `sorry` is a warning (not
-    # an error), so genuine elaboration errors in the *rest* of the program are still caught, while
-    # the proof search is skipped and the check stays fast. (--prove-asserts pre-solves `taste?` and
-    # splices a concrete tactic, so its check runs the real proofs.)
+    # has already printed. Instead compile-check with `pastalean.taste.skip` set: each `taste?` then
+    # admits its goal as a `sorry` (no error), so genuine elaboration errors in the *rest* of the
+    # program are still caught, while the proof search is skipped and the check stays fast. The option
+    # reaches every `taste?`, including the `try taste?` that follows `mvcgen` in a contract spec, which
+    # a textual `by taste?` -> `by sorry` rewrite misses; and the file is checked as emitted, so the
+    # diagnostics' line numbers are the output's. (--prove-asserts pre-solves `taste?` and splices a
+    # concrete tactic, so its check runs the real proofs.)
     if not getattr(args, "prove_asserts", False) and "taste?" in (result.lean_code or ""):
-        # `\s+`: the printer wraps a long statement so that `:= by` ends one line and `taste?` starts the next
-        check_code = re.sub(r"\bby(\s+)taste\?", r"by\1sorry", result.lean_code or "")
         print("note: proofs left as `:= by taste?` for interactive solving in your editor; "
               "compile-checked with `sorry` in their place (fast). Pass --prove-asserts to search "
               "and splice concrete proofs now.", file=sys.stderr)
-        return _report_compile(args.file, check_code, args.timeout)
+        return _report_compile(args.file, result.lean_code, args.timeout, skip_taste=True)
     return _report_compile(args.file, result.lean_code, args.timeout)
 
 

@@ -263,8 +263,9 @@ def build_server():
             "lean_code": code,
         }
         if check:
-            fast = re.sub(r"\bby\s+taste\?", "by sorry", code)
-            out["compile"] = _diagnostics(lean_tools.compile_check(fast))
+            # Everything but the proofs: each `taste?` admits its goal instead of searching, wherever
+            # it sits (a `by taste?` rewrite misses the `try taste?` after `mvcgen` in a spec).
+            out["compile"] = _diagnostics(lean_tools.compile_check(code, skip_taste=True))
         return out
 
     @server.tool()

@@ -105,20 +105,32 @@ def _materialise(lean_code: str | None, lean_path: str | Path | None, stack):
     return Path(handle.name)
 
 
+# `taste?` admits its goal without searching when `pastalean.taste.skip` is set (`evalTaste` in
+# PastaLean/PyVerify/AssertTactic.lean; the option is declared in PastaLean/PyVerify/Refute/Tactic.lean).
+# Lean reads a `-D` option declared by an imported module once the imports are loaded; the `weak.`
+# prefix makes the flag a no-op instead of an error for a file that does not import that module.
+SKIP_TASTE_ARG = "-Dweak.pastalean.taste.skip=true"
+
+
 def compile_check(
     lean_code: str | None = None,
     *,
     lean_path: str | Path | None = None,
     repo_root: Path = REPO_ROOT,
     timeout: float | None = 600.0,
+    skip_taste: bool = False,
 ) -> CheckResult:
-    """Elaborate a Lean file with `lake env lean`, reporting any diagnostics."""
+    """Elaborate a Lean file with `lake env lean`, reporting any diagnostics.
+
+    `skip_taste`: every `taste?` admits its goal instead of searching for a proof, wherever it sits in
+    a proof (`by taste?`, `try taste?` after `mvcgen`, `mvcgen ... with taste?`). The file itself is
+    elaborated as given, so diagnostics keep its line numbers."""
     temps: list[Path] = []
     try:
         path = _materialise(lean_code, lean_path, temps)
         try:
             proc = subprocess.run(
-                [lake_executable(), "env", "lean", str(path)],
+                [lake_executable(), "env", "lean", *([SKIP_TASTE_ARG] if skip_taste else []), str(path)],
                 cwd=repo_root,
                 text=True,
                 capture_output=True,
