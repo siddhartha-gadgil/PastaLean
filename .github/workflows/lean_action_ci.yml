@@ -50,19 +50,67 @@ jobs:
           echo "pinned CPython $want, running CPython $got"
           test "$got" = "$want"
 
-      # The tests/ scripts run as plain scripts, not under pytest. Only the two that need no Lean
+      # The tests/ scripts run as plain scripts, not under pytest. Only the ones that need no Lean
       # backend run here; they take a few seconds each and fail fast, before the Mathlib build.
       # Skipped, because each boots py2lean and would add tens of minutes:
       #   tests/test_libraries.py       `pastalean run` on every example_scripts/libraries/ program
       #   tests/test_refute.py          one Lean backend, full refute search per acceptance program
       #   tests/test_refute_daemon.py   starts and times the warm refute daemon
+      # tests/test_fidelity.py runs in the `fidelity` job below.
       - name: Python tests (no Lean backend)
         run: |
           uv run python tests/test_stdin_shapes.py
           uv run python tests/test_contract_qa.py
+          uv run python tests/test_fidelity_harness.py
 
       - name: Build and Test Lean project
         uses: leanprover/lean-action@v1
         with:
           test: true
           use-mathlib-cache: true
+
+  # The differential fidelity suite (tests/test_fidelity.py) over the Lean build the `build` job
+  # cached for this commit. --warm runs the example_scripts/fidelity programs in one `palc eval`
+  # process that boots Mathlib once; heap, module, abort and refusal cases keep their own commands.
+  # --planted adds a case with a wrong expectation, which must fail for the job to pass. The whole
+  # suite fits one job; --shard I/N splits it if that stops being true.
+  fidelity:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # An address-space cap (RLIMIT_AS), not RAM: Lean reserves far more address space than it
+      # touches, and runs under the 64 GB default have failed to create threads.
+      PASTALEAN_MEM_GB: "256"
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Cache Python virtualenv
+        uses: actions/cache@v4
+        with:
+          path: .venv
+          key: ${{ runner.os }}-venv-${{ hashFiles('uv.lock', 'pyproject.toml', '.python-version') }}
+
+      - name: Install Python dependencies
+        run: uv sync --frozen
+
+      - name: Restore the Lean build
+        uses: leanprover/lean-action@v1
+        with:
+          build: false
+          test: false
+          use-mathlib-cache: true
+
+      # A no-op when the cache restored this commit's build; `lake build` alone would leave out
+      # Libraries and palc.
+      - name: Build what the suite runs
+        run: lake build PastaLean Libraries py2lean palc
+
+      - name: Fidelity suite
+        run: uv run python tests/test_fidelity.py --warm --planted --jobs 2 --warm-jobs 1 --timeout 900
