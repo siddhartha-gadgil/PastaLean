@@ -30,6 +30,7 @@ PIDFILE = "FIDELITY_SELF_CHECK_PIDFILE"
 EVENTS = "FIDELITY_SELF_CHECK_EVENTS"  # a file the stand-ins add a line to each time batch or palc starts
 BATCH = "FIDELITY_SELF_CHECK_BATCH"    # "fails": the stand-in batch exits before it translates anything
 PALC_BOOT = "FIDELITY_SELF_CHECK_PALC_BOOT"  # "fails" or "hangs": what the stand-in palc does instead of booting
+SIGNAL = "FIDELITY_SELF_CHECK_SIGNAL"  # a file `translate` makes for `# stand-in: signal`; `palc waits` waits for it
 
 # The stand-in for pastalean: `translate` echoes the program on stdout, a program whose first line is
 # `# stand-in: refuse` is refused on stderr, and `run` otherwise runs the program under CPython. `batch` writes the
@@ -70,6 +71,8 @@ if verb == "batch":
 program = next(arg for arg in rest if not arg.startswith("--"))
 with open(program, encoding="utf-8") as f:
     source = f.read()
+if verb == "translate" and "# stand-in: signal" in source:
+    open(os.environ[{SIGNAL!r}], "w").close()
 if verb == "translate":
     sys.stdout.write(source)
 if source.startswith("# stand-in: refuse"):
@@ -117,6 +120,10 @@ for line in sys.stdin.buffer:
         sys.exit(0)
     if "# stand-in: aborts" in source:
         sys.exit(1)
+    for _ in range(600 if "# stand-in: palc waits" in source else 0):
+        if os.path.exists(os.environ[{SIGNAL!r}]):
+            break
+        time.sleep(0.1)
     r = subprocess.run([sys.executable, "-s", "-B", "-X", "utf8", path], capture_output=True)
     stdout = r.stdout + (b"an extra line\\n" if "# stand-in: palc adds" in source else b"")
     status, detail = (b"ok", b"") if r.returncode == 0 else (b"exception", b"exit %d" % r.returncode)
@@ -192,6 +199,12 @@ STALLS = {
     "example_scripts/fidelity/stall_2_dies.expected": "never answered\n",
     "example_scripts/fidelity/stall_3_after.py": 'print("answered after two restarts")\n',
     "example_scripts/fidelity/stall_3_after.expected": "answered after two restarts\n",
+}
+BESIDE = {
+    "example_scripts/fidelity/waits_for_a_cold_case.py": '# stand-in: palc waits\nprint("waited")\n',
+    "example_scripts/fidelity/waits_for_a_cold_case.expected": "waited\n",
+    "tests/fidelity_reject/signals.py": '# stand-in: refuse\n# stand-in: signal\nprint("anything")\n',
+    "tests/fidelity_reject/signals.error": f"{REFUSAL}\n",
 }
 COLD_NOTE = ("     note: palc eval ended with status {} while running the program; this verdict is from a cold "
              "`pastalean run`")
@@ -290,8 +303,8 @@ def run_harness(files: dict[str, str], env: dict[str, str] | None = None, extra:
         root = make_root(Path(tmp), files)
         log = Path(tmp) / "events"
         r = subprocess.run(harness_cmd(Path(tmp), root, extra, timeout), cwd=tmp,
-                           env={**(env or clean_env()), EVENTS: str(log)}, stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, timeout=300)
+                           env={**(env or clean_env()), EVENTS: str(log), SIGNAL: str(Path(tmp) / "signal")},
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
         if events is not None and log.exists():
             events.extend(log.read_text(encoding="utf-8").splitlines())
     return r.returncode, r.stdout.splitlines()
@@ -490,6 +503,15 @@ def test_a_program_that_ends_palc_is_checked_cold():
                  COLD_NOTE.format(0),
                  "RESULT: 1 passed, 1 failed, 2 total"])
     check(code == 1, f"exit status {code}")
+
+
+def test_cold_cases_run_beside_the_warm_ones():
+    # The warm case waits for the cold one, so with one worker for both it would time out.
+    code, out = run_harness(BESIDE, extra=("--warm", "--jobs", "1"), timeout=10)
+    expect(report(out), ["ok   example_scripts/fidelity/waits_for_a_cold_case",
+                         "ok   tests/fidelity_reject/signals",
+                         "RESULT: 2 passed, 0 failed, 2 total"])
+    check(code == 0, f"exit status {code}")
 
 
 def palc_boot_fails_once(mode: str, extra: tuple[str, ...], first: str) -> None:

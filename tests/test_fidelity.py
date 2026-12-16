@@ -874,7 +874,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Differential fidelity checks of pastalean against CPython.")
     parser.add_argument("--filter", default="", metavar="TEXT",
                         help="only cases whose name contains TEXT (a half-written case is always reported)")
-    parser.add_argument("--jobs", type=int, default=4, metavar="N", help="cases run at once (default 4)")
+    parser.add_argument("--jobs", type=int, default=4, metavar="N",
+                        help="cases run at once (default 4); with --warm, the cases that do not run warm, which run "
+                             "beside the warm ones")
     parser.add_argument("--timeout", type=float, default=900.0, metavar="SECONDS",
                         help="limit for each command, in seconds (default 900)")
     parser.add_argument("--list", action="store_true", help="print the case names and exit")
@@ -889,7 +891,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--palc", default="lake exe palc", metavar="CMD",
                         help="with --warm, the command that starts palc (default 'lake exe palc')")
     parser.add_argument("--warm-jobs", type=int, default=1, metavar="N",
-                        help="with --warm, palc processes at once, each holding its own Mathlib (default 1)")
+                        help="with --warm, palc processes at once, each holding its own Mathlib, and so warm cases "
+                             "run at once (default 1)")
     parser.add_argument("--boot-timeout", type=float, default=300.0, metavar="SECONDS",
                         help="with --warm, limit for booting a palc process, in seconds; after a boot fails or runs "
                              "out of time, no palc process is started again (default 300)")
@@ -929,13 +932,18 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
-def run_cases(cases: list[Case], opts: Options, jobs: int) -> int:
-    """Run the cases `jobs` at a time, report them in order, and return the exit status: zero when every real case
-    passes and every planted case fails as planted."""
+def run_cases(cases: list[Case], opts: Options, jobs: int, warm_jobs: int = 1) -> int:
+    """Run the cases, report them in order, and return the exit status: zero when every real case passes and every
+    planted case fails as planted. With a warm evaluator, its cases run `warm_jobs` at a time and the others `jobs` at
+    a time beside them, so a cold case does not wait behind the warm ones; otherwise all run `jobs` at a time."""
     passed = failed = planted = planted_ok = 0
-    pool = ThreadPoolExecutor(max_workers=jobs)
+    cold = ThreadPoolExecutor(max_workers=jobs)
+    warm = ThreadPoolExecutor(max_workers=warm_jobs) if opts.warm is not None else cold
+    pools = [cold] if warm is cold else [cold, warm]
     try:
-        for case, (good, lines) in zip(cases, pool.map(lambda c: verdict(c, opts), cases)):
+        futures = [(warm if case.kind in WARM_KINDS else cold).submit(verdict, case, opts) for case in cases]
+        for case, future in zip(cases, futures):
+            good, lines = future.result()
             if case.kind == "planted":
                 planted += 1
                 planted_ok += good
@@ -954,12 +962,14 @@ def run_cases(cases: list[Case], opts: Options, jobs: int) -> int:
             sys.stdout.flush()
     except BaseException as stop:  # a closed output pipe must stop the commands too
         _stopping.set()
-        pool.shutdown(wait=False, cancel_futures=True)
+        for pool in pools:
+            pool.shutdown(wait=False, cancel_futures=True)
         kill_live()
         if isinstance(stop, KeyboardInterrupt):
             return 130
         raise
-    pool.shutdown()
+    for pool in pools:
+        pool.shutdown()
     summary = f"RESULT: {passed} passed, {failed} failed, {passed + failed} total"
     if planted:
         summary += f"; planted: {planted_ok} of {planted} failed as planted"
@@ -1004,7 +1014,8 @@ def main(argv: list[str] | None = None) -> int:
                     _stopping.set()
                     kill_live()
                     return 130
-                return run_cases(cases, Options(args.pastalean, args.timeout, Path(shim_dir), warm), args.jobs)
+                return run_cases(cases, Options(args.pastalean, args.timeout, Path(shim_dir), warm), args.jobs,
+                                 args.warm_jobs)
             finally:
                 warm.close()
 
