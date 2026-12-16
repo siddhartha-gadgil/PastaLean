@@ -163,13 +163,58 @@ unsafe def evalHarness (env : Environment) (code : String) : IO String := do
   | .error e => return s!"ERROR eval {e}"
   | .ok act => return (← IO.FS.withIsolatedStreams act).1
 
-/-- Boot once, then loop: read a harness path per stdin line, print its run output delimited. -/
-unsafe def runEvalLoop : IO UInt32 := do
+/-! ### Framed evaluation (`lake exe palc eval --framed`) for `tests/test_fidelity.py`
+
+The same loop, but a reply keeps the program's stdout and stderr apart, as raw bytes, together with its
+elaboration messages and whether it ran, so a caller can compare outputs byte for byte:
+
+`===PACEVAL-BEGIN=== <status> <n> <n> <n> <n>\n` then that many bytes of stdout, stderr, messages and detail, then
+`===PACEVAL-END===\n`. `<status>` is `ok` (`main` returned), `exception` (`main` threw; detail is the error),
+`elab` (the program did not elaborate; the messages say why) or `eval` (no runnable `main`; detail says why).
+The ready line carries the process id, `===PACEVAL-READY=== <pid>`. -/
+
+/-- Run `act` with stdin empty and its stdout and stderr captured, each in a buffer of its own. -/
+def runCaptured (act : IO Unit) : IO (ByteArray × ByteArray × Except IO.Error Unit) := do
+  let bIn ← IO.mkRef ({} : IO.FS.Stream.Buffer)
+  let bOut ← IO.mkRef ({} : IO.FS.Stream.Buffer)
+  let bErr ← IO.mkRef ({} : IO.FS.Stream.Buffer)
+  let r ← IO.withStdin (IO.FS.Stream.ofBuffer bIn) <| IO.withStdout (IO.FS.Stream.ofBuffer bOut) <|
+    IO.withStderr (IO.FS.Stream.ofBuffer bErr) <| (act.toBaseIO : IO (Except IO.Error Unit))
+  return ((← bOut.get).data, (← bErr.get).data, r)
+
+def frame (status : String) (out err : ByteArray) (msgs detail : String) : ByteArray :=
+  let m := msgs.toUTF8
+  let d := detail.toUTF8
+  s!"===PACEVAL-BEGIN=== {status} {out.size} {err.size} {m.size} {d.size}\n".toUTF8 ++ out ++ err ++ m ++ d ++
+    "===PACEVAL-END===\n".toUTF8
+
+/-- Elaborate a generated program in `env` and run its `main`, as one framed reply. -/
+unsafe def evalFramed (env : Environment) (code : String) : IO ByteArray := do
+  let inputCtx := Parser.mkInputContext (stripImports code) "<program>"
+  let frontendState ← Lean.Elab.IO.processCommands inputCtx {} (Command.mkState env {} {})
+  let msgs := frontendState.commandState.messages
+  let mut text := ""
+  for msg in msgs.toList do
+    text := text ++ (← msg.toString)
+  if msgs.hasErrors then return frame "elab" .empty .empty text ""
+  match frontendState.commandState.env.evalConst (IO Unit) {} `main with
+  | .error e => return frame "eval" .empty .empty text e
+  | .ok act =>
+    let (out, err, r) ← runCaptured act
+    match r with
+    | .ok () => return frame "ok" out err text ""
+    | .error e => return frame "exception" out err text (toString e)
+
+/-- Boot once, then loop: read a harness path per stdin line, print its run output delimited. With `framed`, each
+reply is a frame of `evalFramed` instead. -/
+unsafe def runEvalLoop (framed : Bool := false) : IO UInt32 := do
   IO.println "Booting Mathlib environment for warm evaluation…"
   let env ← bootEnv
   let stdin ← IO.getStdin
   let stdout ← IO.getStdout
-  stdout.putStr "===PACEVAL-READY===\n"; stdout.flush
+  if framed then stdout.putStr s!"===PACEVAL-READY=== {← IO.Process.getPID}\n"
+  else stdout.putStr "===PACEVAL-READY===\n"
+  stdout.flush
   let mut done := false
   while !done do
     let line ← stdin.getLine
@@ -177,9 +222,15 @@ unsafe def runEvalLoop : IO UInt32 := do
     else
       let path := line.trimAscii.toString
       unless path.isEmpty do
-        let out ← try evalHarness env (← IO.FS.readFile path)
-                  catch e => pure s!"ERROR {toString e}"
-        stdout.putStr s!"===PACEVAL-BEGIN===\n{out}\n===PACEVAL-END===\n"; stdout.flush
+        if framed then
+          let reply ← try evalFramed env (← IO.FS.readFile path)
+                      catch e => pure (frame "eval" .empty .empty "" (toString e))
+          stdout.write reply
+        else
+          let out ← try evalHarness env (← IO.FS.readFile path)
+                    catch e => pure s!"ERROR {toString e}"
+          stdout.putStr s!"===PACEVAL-BEGIN===\n{out}\n===PACEVAL-END===\n"
+        stdout.flush
   return 0
 
 /-- Twin coverage: one line per verdict category, and every pair's verdict in
@@ -210,7 +261,7 @@ def byFile (recs : Array Json) : Array Json :=
 
 unsafe def main (args : List String) : IO UInt32 := do
   -- `palc eval`: warm evaluation backend for cp_harness (stdin-driven). Otherwise: example checks.
-  if args.head? == some "eval" then return (← runEvalLoop)
+  if args.head? == some "eval" then return (← runEvalLoop (framed := args.contains "--framed"))
   if args.contains "--no-twin" then twinCheckEnabled.set false
   let args := args.filter (!·.startsWith "--")
   let base : System.FilePath := "example_scripts"
