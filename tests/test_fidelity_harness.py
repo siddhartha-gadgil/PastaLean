@@ -821,22 +821,23 @@ def test_a_stalled_translation_costs_only_its_program():
 
 def test_a_batch_that_finishes_its_programs_ends_a_run_of_stalls():
     # The batch between the two crashes finished every program it was given, so the second crash is not the second
-    # failure in a row.
+    # failure in a row (a fifth batch would take lost_5 alone). The two programs whose Lean went with that batch's
+    # lost summary run cold.
     events: list[str] = []
     code, out = run_harness(SUMMARY_LOST, extra=("--warm", "--translate-chunk", "2"), timeout=8, events=events)
     expect(report(out), ["FAIL example_scripts/fidelity/lost_1_crashes",
-                         "FAIL example_scripts/fidelity/lost_2",
-                         "FAIL example_scripts/fidelity/lost_3_stalls",
+                         "ok   example_scripts/fidelity/lost_2",
+                         "ok   example_scripts/fidelity/lost_3_stalls",
                          "FAIL example_scripts/fidelity/lost_4_crashes",
                          "ok   example_scripts/fidelity/lost_5",
                          "ok   example_scripts/fidelity/lost_6",
-                         "RESULT: 2 passed, 4 failed, 6 total"])
+                         "RESULT: 4 passed, 2 failed, 6 total"])
     crashed = "     pastalean batch exited with status 3 before it finished this program"
-    no_summary = "     pastalean batch timed out after 8s and wrote no summary"
+    lost = ("     note: not translated warm: its translation was lost, as pastalean batch timed out after 8s without "
+            "writing its summary; this verdict is from a cold `pastalean run`")
     check(out.count(crashed) == 2, f"{out.count(crashed)} lines {crashed!r}, expected 2")
-    check(out.count(no_summary) == 2, f"{out.count(no_summary)} lines {no_summary!r}, expected 2")
-    check(not any("not translated" in line or "note:" in line for line in out),
-          "a program after the second crash was not translated warm")
+    check(out.count(lost) == 2, f"{out.count(lost)} lines {lost!r}, expected 2")
+    check(not any("in a row" in line for line in out), "a program after the second crash was not translated warm")
     check(events.count("batch") == 4, f"{events.count('batch')} batch runs, expected 4")
     check(code == 1, f"exit status {code}")
 
