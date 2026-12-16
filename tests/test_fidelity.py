@@ -340,17 +340,20 @@ class Frame:
 
 
 class BootState:
-    """What the palc processes of one run share: the first boot that failed, after which none is tried again."""
+    """What the palc processes of one run share: whether any of them has booted, and the boot failure after which none
+    is tried again."""
 
     def __init__(self) -> None:
+        self.booted = False
         self.failure: str | None = None
 
 
 class PalcEval:
     """One `palc eval --framed` process: it boots Mathlib once and then runs programs one at a time. A program that
     does not finish in time, that ends the process, or whose reply cannot be read costs a restart, not the run. A
-    boot that fails, or that takes longer than `boot_timeout`, is not tried again: every program after it fails at
-    once with its reason."""
+    boot fails when palc exits or takes longer than `boot_timeout`. When the run's first boot fails, or a restart
+    fails twice in a row, no palc is booted again: every program after it fails at once with its reason. A restart
+    that fails once is tried again."""
 
     READY = b"===PACEVAL-READY==="
     BEGIN = b"===PACEVAL-BEGIN==="
@@ -461,14 +464,22 @@ class PalcEval:
         return self._stderr()
 
     def _start(self) -> str | None:
-        """Boot palc: None once it is ready, otherwise what went wrong. After a failed boot, none is tried again."""
+        """Boot palc: None once it is ready, otherwise what went wrong. When the run's first boot fails, none is tried
+        again. A restart that fails after a boot has succeeded is tried once more at once, and if that fails too, none
+        is tried again."""
         with PalcEval._boot_lock:
             if _stopping.is_set():
                 return "interrupted"
             if self.boots.failure is not None:
                 return f"not run: palc eval failed to boot earlier in this run ({self.boots.failure})"
             problem = self._boot()
-            if problem is not None and not _stopping.is_set():
+            if problem is not None and self.boots.booted and not _stopping.is_set():
+                problem = self._boot()
+                if problem is not None:
+                    problem = f"a restart failed twice in a row: {problem}"
+            if problem is None:
+                self.boots.booted = True
+            elif not _stopping.is_set():
                 self.boots.failure = problem
             return problem
 
@@ -936,8 +947,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="with --warm, palc processes at once, each holding its own Mathlib, and so warm cases "
                              "run at once (default 1)")
     parser.add_argument("--boot-timeout", type=float, default=300.0, metavar="SECONDS",
-                        help="with --warm, limit for booting a palc process, in seconds; after a boot fails or runs "
-                             "out of time, no palc process is started again (default 300)")
+                        help="with --warm, limit for booting a palc process, in seconds; after the first boot of the "
+                             "run fails or runs out of time, or a restart does twice in a row, no palc process is "
+                             "started again (default 300)")
     parser.add_argument("--warm-restart", type=int, default=400, metavar="N",
                         help="with --warm, restart a palc process after N programs; 0 never (default 400)")
     parser.add_argument("--translate-chunk", type=int, default=64, metavar="N",

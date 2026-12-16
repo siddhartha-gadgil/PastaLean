@@ -29,7 +29,9 @@ ABORT = "error: stopped by the stand-in runtime"
 PIDFILE = "FIDELITY_SELF_CHECK_PIDFILE"
 EVENTS = "FIDELITY_SELF_CHECK_EVENTS"  # a file the stand-ins add a line to each time batch or palc starts
 BATCH = "FIDELITY_SELF_CHECK_BATCH"    # "fails": the stand-in batch exits before it translates anything
-PALC_BOOT = "FIDELITY_SELF_CHECK_PALC_BOOT"  # "fails" or "hangs": what the stand-in palc does instead of booting
+# What the stand-in palc does instead of booting: "fails" or "hangs" each time, "fails at start 2" on its second start
+# in the run only, "fails from start 2" on every start after the first.
+PALC_BOOT = "FIDELITY_SELF_CHECK_PALC_BOOT"
 SIGNAL = "FIDELITY_SELF_CHECK_SIGNAL"  # a file `translate` makes for `# stand-in: signal`; `palc waits` waits for it
 
 # The stand-in for pastalean: `translate` echoes the program on stdout, a program whose first line is
@@ -117,10 +119,14 @@ import subprocess
 import sys
 import time
 
+start = 0
 if os.environ.get({EVENTS!r}):
     with open(os.environ[{EVENTS!r}], "a", encoding="utf-8") as f:
         f.write("palc\\n")
-if os.environ.get({PALC_BOOT!r}) == "fails":
+    with open(os.environ[{EVENTS!r}], encoding="utf-8") as f:
+        start = f.read().splitlines().count("palc")
+boot = os.environ.get({PALC_BOOT!r})
+if boot == "fails" or (boot == "fails at start 2" and start == 2) or (boot == "fails from start 2" and start >= 2):
     print("the stand-in palc cannot boot", file=sys.stderr)
     sys.exit(4)
 if os.environ.get({PALC_BOOT!r}) == "hangs":
@@ -617,6 +623,38 @@ def test_a_failed_palc_boot_is_not_tried_again():
 
 def test_a_hanging_palc_boot_is_waited_for_once():
     palc_boot_fails_once("hangs", ("--boot-timeout", "2"), "palc eval did not boot within 2s")
+
+
+def test_a_restart_that_fails_once_is_tried_again():
+    # With a restart after every program: palc's second start fails, the third (the retry) boots.
+    events: list[str] = []
+    code, out = run_harness(WARM_THREE, env=clean_env(**{PALC_BOOT: "fails at start 2"}),
+                            extra=("--warm", "--warm-restart", "1"), events=events)
+    expect(report(out), ["ok   example_scripts/fidelity/w0",
+                         "ok   example_scripts/fidelity/w1",
+                         "ok   example_scripts/fidelity/w2",
+                         "ok   tests/fidelity_reject/refused",
+                         "RESULT: 4 passed, 0 failed, 4 total"])
+    check(events.count("palc") == 4, f"palc started {events.count('palc')} times, expected 4")
+    check(code == 0, f"exit status {code}")
+
+
+def test_a_restart_that_fails_twice_is_not_tried_again():
+    events: list[str] = []
+    code, out = run_harness(WARM_THREE, env=clean_env(**{PALC_BOOT: "fails from start 2"}),
+                            extra=("--warm", "--warm-restart", "1"), events=events)
+    expect(report(out), ["ok   example_scripts/fidelity/w0",
+                         "FAIL example_scripts/fidelity/w1",
+                         "FAIL example_scripts/fidelity/w2",
+                         "ok   tests/fidelity_reject/refused",
+                         "RESULT: 2 passed, 2 failed, 4 total"])
+    first = ("a restart failed twice in a row: palc eval exited with status 4 while booting: the stand-in palc cannot "
+             "boot")
+    check(out.count(f"     {first}") == 1, f"{out.count(f'     {first}')} lines {first!r}, expected 1")
+    later = f"     not run: palc eval failed to boot earlier in this run ({first})"
+    check(out.count(later) == 1, f"{out.count(later)} lines {later!r}, expected 1")
+    check(events.count("palc") == 3, f"palc started {events.count('palc')} times, expected 3")
+    check(code == 1, f"exit status {code}")
 
 
 def test_a_stalled_translation_costs_only_its_program():
