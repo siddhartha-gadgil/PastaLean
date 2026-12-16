@@ -101,6 +101,7 @@ class Options:
     pastalean: list[str]  # the command that starts pastalean
     timeout: float        # limit for each command, in seconds
     shim_dir: Path        # holds contracts.py; it is the PYTHONPATH of every CPython run
+    slots: threading.Semaphore  # --jobs slots; each per-case pastalean command holds one (run_command)
     warm: "WarmRunner | None" = None  # runs the WARM_KINDS cases when given
 
 
@@ -779,7 +780,14 @@ def run_pastalean(case: Case, opts: Options) -> Run:
         palc_err = output_tail(got.err, "palc eval's stderr") if got.err.strip() else []
         opts.warm.notes[case.name] = [f"note: {got.cold}; this verdict is from a cold `pastalean run`", *palc_err]
     heap = ["--heap"] if case.kind == "heap" else []
-    return run([*opts.pastalean, "run", *heap, str(case.program)], ROOT, pastalean_env(), opts.timeout)
+    return run_command(["run", *heap, str(case.program)], opts)
+
+
+def run_command(args: list[str], opts: Options) -> Run:
+    """A pastalean command of one case's own, outside the warm evaluator. At most --jobs of them run at once, from
+    whichever pool's thread: a warm case's cold re-run runs on a warm thread."""
+    with opts.slots:
+        return run([*opts.pastalean, *args], ROOT, pastalean_env(), opts.timeout)
 
 
 def check_program(case: Case, opts: Options) -> list[str]:
@@ -814,8 +822,7 @@ def check_reject(case: Case, opts: Options) -> list[str]:
     needle, problem = needle_of(case.expected)
     if problem:
         return [problem]
-    r = run([*opts.pastalean, "translate", str(case.program), "--strict", "--no-check"], ROOT, pastalean_env(),
-            opts.timeout)
+    r = run_command(["translate", str(case.program), "--strict", "--no-check"], opts)
     if r.code is None or r.code < 0:
         return [outcome(r, "pastalean translate", opts.timeout), *output_tail(r.err)]
     if r.code == 0:
@@ -846,7 +853,7 @@ def check_abort(case: Case, opts: Options) -> list[str]:
     if py.code != 0:
         return [f"{outcome(py, 'CPython', opts.timeout)}; an abort case's program must finish under CPython",
                 *output_tail(py.err)]
-    r = run([*opts.pastalean, "run", str(case.program)], ROOT, pastalean_env(), opts.timeout)
+    r = run_command(["run", str(case.program)], opts)
     if r.code is None or r.code < 0:
         return [outcome(r, "pastalean run", opts.timeout), *output_tail(r.err)]
     if r.code == 0:
@@ -910,7 +917,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="only cases whose name contains TEXT (a half-written case is always reported)")
     parser.add_argument("--jobs", type=int, default=4, metavar="N",
                         help="cases run at once (default 4); with --warm, the cases that do not run warm, which run "
-                             "beside the warm ones")
+                             "beside the warm ones. At most N per-case pastalean commands run at once, a warm case's "
+                             "cold re-run included")
     parser.add_argument("--timeout", type=float, default=900.0, metavar="SECONDS",
                         help="limit for each command, in seconds (default 900)")
     parser.add_argument("--list", action="store_true", help="print the case names and exit")
@@ -969,7 +977,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 def run_cases(cases: list[Case], opts: Options, jobs: int, warm_jobs: int = 1) -> int:
     """Run the cases, report them in order, and return the exit status: zero when every real case passes and every
     planted case fails as planted. With a warm evaluator, its cases run `warm_jobs` at a time and the others `jobs` at
-    a time beside them, so a cold case does not wait behind the warm ones; otherwise all run `jobs` at a time."""
+    a time beside them, so a cold case does not wait behind the warm ones; otherwise all run `jobs` at a time. Either
+    way, `opts.slots` keeps the per-case pastalean commands to `jobs` at once (see run_command)."""
     passed = failed = planted = planted_ok = 0
     cold = ThreadPoolExecutor(max_workers=jobs)
     warm = ThreadPoolExecutor(max_workers=warm_jobs) if opts.warm is not None else cold
@@ -1032,10 +1041,11 @@ def main(argv: list[str] | None = None) -> int:
         print("no fidelity cases found" + (f" matching {args.filter!r}" if args.filter else ""))
         print("RESULT: 0 passed, 0 failed, 0 total")
         return 1
+    slots = threading.Semaphore(args.jobs)
     with tempfile.TemporaryDirectory(prefix="fidelity-contracts-") as shim_dir:
         shutil.copyfile(CONTRACT_MARKERS, Path(shim_dir) / "contracts.py")
         if not args.warm:
-            return run_cases(cases, Options(args.pastalean, args.timeout, Path(shim_dir)), args.jobs)
+            return run_cases(cases, Options(args.pastalean, args.timeout, Path(shim_dir), slots), args.jobs)
         with tempfile.TemporaryDirectory(prefix="fidelity-warm-") as scratch:
             rss = Path(args.warm_rss).resolve() if args.warm_rss else None
             warm = WarmRunner(args.palc, args.warm_jobs, args.timeout, args.boot_timeout, args.warm_restart,
@@ -1048,7 +1058,7 @@ def main(argv: list[str] | None = None) -> int:
                     _stopping.set()
                     kill_live()
                     return 130
-                return run_cases(cases, Options(args.pastalean, args.timeout, Path(shim_dir), warm), args.jobs,
+                return run_cases(cases, Options(args.pastalean, args.timeout, Path(shim_dir), slots, warm), args.jobs,
                                  args.warm_jobs)
             finally:
                 warm.close()

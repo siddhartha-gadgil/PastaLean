@@ -33,7 +33,8 @@ PALC_BOOT = "FIDELITY_SELF_CHECK_PALC_BOOT"  # "fails" or "hangs": what the stan
 SIGNAL = "FIDELITY_SELF_CHECK_SIGNAL"  # a file `translate` makes for `# stand-in: signal`; `palc waits` waits for it
 
 # The stand-in for pastalean: `translate` echoes the program on stdout, a program whose first line is
-# `# stand-in: refuse` is refused on stderr, and `run` otherwise runs the program under CPython. `batch` writes the
+# `# stand-in: refuse` is refused on stderr, and `run` otherwise runs the program under CPython (two seconds late
+# for a program holding `# stand-in: run takes 2s`), adding a line as it starts and ends. `batch` writes the
 # summary `--warm` reads, with each program's own source as its "Lean", and prints a line as it finishes each
 # program, as `pastalean batch` does; it gives each path relative to the directory it runs in, as `pastalean batch`
 # reports a path it was given that way. It never finishes a program holding `# stand-in: batch hangs`, it exits with
@@ -90,7 +91,16 @@ if verb == "run" and "# stand-in: aborts" in source:
     print({ABORT!r}, file=sys.stderr)
     sys.exit(1)
 if verb == "run":
-    sys.exit(subprocess.run([sys.executable, "-s", "-B", "-P", "-X", "utf8", program]).returncode)
+    if os.environ.get({EVENTS!r}):
+        with open(os.environ[{EVENTS!r}], "a", encoding="utf-8") as f:
+            f.write("run starts\\n")
+    if "# stand-in: run takes 2s" in source:
+        time.sleep(2)
+    code = subprocess.run([sys.executable, "-s", "-B", "-P", "-X", "utf8", program]).returncode
+    if os.environ.get({EVENTS!r}):
+        with open(os.environ[{EVENTS!r}], "a", encoding="utf-8") as f:
+            f.write("run ends\\n")
+    sys.exit(code)
 """
 
 # The stand-in for `palc eval --framed`: the "Lean" it is handed is the program's source, which it runs under CPython
@@ -224,6 +234,10 @@ BESIDE = {
 }
 COLD_NOTE = ("     note: palc eval exited with status {} while running the program; this verdict is from a cold "
              "`pastalean run`")
+TWO_ENDS = {
+    f"example_scripts/fidelity/ends_{i}.{ext}": text for i in "ab" for ext, text in
+    [("py", f'# stand-in: palc exits 0\n# stand-in: run takes 2s\nprint("{i}")\n'), ("expected", f"{i}\n")]
+}
 GARBLED = {
     "example_scripts/fidelity/garbled.py": '# stand-in: palc garbles\nprint("never answered")\n',
     "example_scripts/fidelity/garbled.expected": "never answered\n",
@@ -555,6 +569,20 @@ def test_a_program_that_ends_palc_is_checked_cold():
                  COLD_NOTE.format(0),
                  "RESULT: 1 passed, 1 failed, 2 total"])
     check(code == 1, f"exit status {code}")
+
+
+def test_cold_reruns_keep_to_jobs():
+    # Two palc processes each end on their program at about the same time, and both programs run again cold, which
+    # takes two seconds each; with --jobs 1 the second waits for the first.
+    events: list[str] = []
+    code, out = run_harness(TWO_ENDS, extra=("--warm", "--warm-jobs", "2", "--jobs", "1"), events=events)
+    expect(report(out), ["ok   example_scripts/fidelity/ends_a",
+                         "ok   example_scripts/fidelity/ends_b",
+                         "RESULT: 2 passed, 0 failed, 2 total"])
+    check(out.count(COLD_NOTE.format(0)) == 2, f"{out.count(COLD_NOTE.format(0))} cold-rerun notes, expected 2")
+    runs = [event for event in events if event.startswith("run ")]
+    expect(runs, ["run starts", "run ends", "run starts", "run ends"])
+    check(code == 0, f"exit status {code}")
 
 
 def test_cold_cases_run_beside_the_warm_ones():
