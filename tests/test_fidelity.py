@@ -31,7 +31,7 @@ in one `pastalean batch --mode run` (one warm backend, the translation `pastalea
 their own commands. `--shard I/N` runs the I-th of N slices of every kind. `--planted` adds the cases under
 `tests/fidelity_planted`, whose expectations are wrong on purpose: such a case must fail, with CPython and pastalean
 agreeing with each other and both differing from the expectation, and the run fails if one does not, or if there is
-none.
+none. A planted case that fails so is reported as `XFAIL`, one that does not as `FAIL`.
 
 Run with `uv run python tests/test_fidelity.py [--filter TEXT] [--jobs N] [--timeout SECONDS] [--pastalean CMD]
 [--list] [--shard I/N] [--planted] [--warm [--palc CMD] [--warm-jobs N] [--warm-rss FILE]]`.
@@ -773,8 +773,10 @@ def run_cases(cases: list[Case], opts: Options, jobs: int) -> int:
             if case.kind == "planted":
                 planted += 1
                 planted_ok += good
-                print(f"FAIL {case.name} (planted: " + ("it must fail, and it did)" if good else
-                                                        "it did not fail for the planted difference)"))
+                if good:
+                    print(f"XFAIL {case.name} (planted: failed as required)")
+                else:
+                    print(f"FAIL {case.name} (planted: it did not fail for the planted difference)")
             elif good:
                 passed += 1
                 print(f"ok   {case.name}")

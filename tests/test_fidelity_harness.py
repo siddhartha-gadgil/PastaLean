@@ -236,7 +236,7 @@ def run_harness(files: dict[str, str], env: dict[str, str] | None = None, extra:
 
 def report(lines: list[str]) -> list[str]:
     """The lines that name a case or give the totals."""
-    return [line for line in lines if line.startswith(("ok   ", "FAIL ", "RESULT:"))]
+    return [line for line in lines if line.startswith(("ok   ", "FAIL ", "XFAIL ", "RESULT:"))]
 
 
 def read_pid(pidfile: Path) -> int:
@@ -419,7 +419,7 @@ def test_planted_case_must_fail():
     for warm in ((), ("--warm",)):
         code, out = run_harness({**AGREES, **PLANTED}, extra=("--planted", *warm))
         expect(out, ["ok   example_scripts/fidelity/agrees",
-                     "FAIL tests/fidelity_planted/wrong (planted: it must fail, and it did)",
+                     "XFAIL tests/fidelity_planted/wrong (planted: failed as required)",
                      "     pastalean's output differs from wrong.expected",
                      "     --- wrong.expected",
                      "     +++ pastalean",
@@ -428,6 +428,7 @@ def test_planted_case_must_fail():
                      "     +the program prints this line",
                      "RESULT: 1 passed, 0 failed, 1 total; planted: 1 of 1 failed as planted"])
         check(code == 0, f"exit status {code} with {warm}")
+        check(not any(line.startswith("FAIL") for line in out), f"a green run printed a FAIL line with {warm}")
 
 
 def test_planted_case_that_passes_fails_the_run():
