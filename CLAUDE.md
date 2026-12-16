@@ -268,6 +268,10 @@ await into the pure position rather than letting a raw `IO _` leak — see `inli
   stdin, clock, randomness, or files). Under CPython `from contracts import *` resolves to a temporary copy of
   `src/transpile/contract_passta.py` (its markers assert, and `Result()` is `None`). Run
   `uv run python tests/test_fidelity.py [--filter TEXT] [--jobs N] [--timeout SECONDS] [--pastalean CMD] [--list]`.
+  CI runs it as `--warm --planted --shard I/N`: `--warm` translates the `example_scripts/fidelity` programs in one
+  `pastalean batch --mode run` and runs each in a `lake exe palc eval --framed` process that boots Mathlib once;
+  `--planted` adds `tests/fidelity_planted/`, whose wrong expectations must fail; `--shard` deals every kind out
+  round-robin.
 - **`tests/test_fidelity_harness.py`** - self-checks of that harness: planted cases in a scratch root, run against a
   stand-in for pastalean, no Lean needed. Run `uv run python tests/test_fidelity_harness.py [--harness PATH]`.
 

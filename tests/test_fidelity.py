@@ -25,15 +25,26 @@ Where a case compares outputs, CPython's own output must equal the expectation t
 hide. Under CPython, `import contracts` finds the repository's contract markers in a copy made in a temporary
 directory, however the program spells the import.
 
+With `--warm`, the cases under `example_scripts/fidelity` do not start Lean per case. Their programs are translated
+in one `pastalean batch --mode run` (one warm backend, the translation `pastalean run` makes), and each program's
+`main` runs in a `palc eval --framed` process that boots Mathlib once (`PALC/PastaCheck.lean`); the other kinds keep
+their own commands. `--shard I/N` runs the I-th of N slices of every kind. `--planted` adds the cases under
+`tests/fidelity_planted`, whose expectations are wrong on purpose: such a case must fail, with CPython and pastalean
+agreeing with each other and both differing from the expectation, and the run fails if one does not, or if there is
+none.
+
 Run with `uv run python tests/test_fidelity.py [--filter TEXT] [--jobs N] [--timeout SECONDS] [--pastalean CMD]
-[--list]`.
+[--list] [--shard I/N] [--planted] [--warm [--palc CMD] [--warm-jobs N] [--warm-rss FILE]]`.
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
 import difflib
+import json
 import os
+import queue
 import re
 import shlex
 import shutil
@@ -42,6 +53,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,7 +64,9 @@ HEAP_DIR = ROOT / "example_scripts" / "heap"
 MODULES_DIR = ROOT / "tests" / "fidelity_modules"
 REJECT_DIR = ROOT / "tests" / "fidelity_reject"
 ABORT_DIR = ROOT / "tests" / "fidelity_abort"
+PLANTED_DIR = ROOT / "tests" / "fidelity_planted"
 CONTRACT_MARKERS = ROOT / "src" / "transpile" / "contract_passta.py"  # imports only typing
+WARM_KINDS = ("single", "planted")  # the kinds `--warm` runs through `palc eval --framed`
 
 MAX_DIFF_LINES = 20
 MAX_TAIL_LINES = 15
@@ -63,7 +77,7 @@ CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 @dataclass(frozen=True)
 class Case:
     name: str       # repo-relative path without its suffix: what --filter matches and --list prints
-    kind: str       # "single", "heap", "modules", "reject", or "abort"; "broken" for a half-written case
+    kind: str       # "single", "heap", "modules", "reject", "abort" or "planted"; "broken" for a half-written case
     program: Path   # the program to run, or to translate for a "reject" case; the path at fault when "broken"
     expected: Path  # CPython's stdout for it; for a "reject" or "abort" case, text its error output must contain
     note: str = ""  # when "broken": what is missing
@@ -81,6 +95,7 @@ class Options:
     pastalean: list[str]  # the command that starts pastalean
     timeout: float        # limit for each command, in seconds
     shim_dir: Path        # holds contracts.py; it is the PYTHONPATH of every CPython run
+    warm: "WarmRunner | None" = None  # runs the WARM_KINDS cases when given
 
 
 def rel(path: Path) -> str:
@@ -143,6 +158,20 @@ def discover() -> list[Case]:
             cases.append(Case(rel(stray), "broken", stray, stray, note))
     cases.sort(key=lambda c: c.name)
     return cases
+
+
+def discover_planted() -> list[Case]:
+    """The planted cases: `tests/fidelity_planted/<name>.py` with a deliberately wrong `<name>.expected` beside it."""
+    return find_pairs(PLANTED_DIR, "planted", ".expected", nested=False, need_expected=True)
+
+
+def shard_of(cases: list[Case], index: int, count: int) -> list[Case]:
+    """The `index`-th (from 1) of `count` slices: every kind is dealt round-robin in name order, so each slice holds
+    about the same mix. A half-written case is in every slice, since it fails any run."""
+    picked: set[str] = set()
+    for kind in sorted({c.kind for c in cases} - {"broken"}):
+        picked.update(c.name for c in [c for c in cases if c.kind == kind][index - 1::count])
+    return [c for c in cases if c.kind == "broken" or c.name in picked]
 
 
 # ---- running commands
@@ -219,6 +248,273 @@ def cpython_env(shim_dir: Path | None) -> dict[str, str]:
     return env
 
 
+# ---- the warm evaluator (--warm)
+
+# Starts a command under the memory cap every Lean process PastaLean starts gets (src/refute/limits.py), without a
+# preexec_fn, which is not safe in a process with threads.
+CAPPED_EXEC = ("import os, sys; sys.path.insert(0, sys.argv[1]); import limits; limits.apply_memory_cap(); "
+               "os.execvp(sys.argv[2], sys.argv[2:])")
+
+
+@dataclass
+class Frame:
+    """One reply of `palc eval --framed` (PALC/PastaCheck.lean)."""
+    status: str     # "ok" (main returned), "exception" (main threw), "elab" (did not elaborate), "eval" (no main)
+    out: bytes      # what the program printed on stdout
+    err: bytes      # what it printed on stderr through Lean's streams
+    msgs: bytes     # the elaboration messages, which `lean --run` prints on stdout before the program runs
+    detail: bytes   # the exception, or why there was nothing to run
+
+
+class PalcEval:
+    """One `palc eval --framed` process: it boots Mathlib once and then runs programs one at a time. A program that
+    does not finish in time, or that ends the process, costs a restart, not the run."""
+
+    READY = b"===PACEVAL-READY==="
+    BEGIN = b"===PACEVAL-BEGIN==="
+    END = b"===PACEVAL-END===\n"
+    _boot_lock = threading.Lock()  # concurrent Mathlib imports contend, so workers boot one at a time
+
+    def __init__(self, palc: list[str], timeout: float, restart_every: int, record):
+        self.cmd = [sys.executable, "-I", "-c", CAPPED_EXEC, str(ROOT / "src" / "refute"), *palc, "eval", "--framed"]
+        self.env = {**os.environ, "LEAN_BACKTRACE": "0"}
+        self.timeout = timeout
+        self.restart_every = restart_every
+        self.record = record    # called with (case name, pid, seconds, status) after each program and boot
+        self.proc: subprocess.Popen | None = None
+        self.pid = 0            # palc's own process id, from its ready line
+        self.frames: queue.Queue | None = None
+        self.evals = 0
+        self._err_lock = threading.Lock()
+        self._err: collections.deque[bytes] = collections.deque(maxlen=MAX_TAIL_LINES)
+
+    def _read_frames(self, proc: subprocess.Popen, frames: queue.Queue) -> None:
+        """Reader thread: ("ready", pid), then ("frame", Frame) per program, ("garbled", text) if the reply cannot
+        be read, and None when the output ends."""
+        f = proc.stdout
+        try:
+            while True:
+                line = f.readline()
+                if not line:
+                    return
+                if line.startswith(self.READY):
+                    fields = line.split()
+                    frames.put(("ready", int(fields[1]) if len(fields) > 1 and fields[1].isdigit() else 0))
+                    break
+            while True:
+                head = f.readline()
+                if not head:
+                    return
+                fields = head.split()
+                if len(fields) != 6 or fields[0] != self.BEGIN or not all(p.isdigit() for p in fields[2:]):
+                    frames.put(("garbled", head[:MAX_WIDTH]))
+                    return
+                sizes = [int(p) for p in fields[2:]]
+                body = f.read(sum(sizes))
+                if len(body) != sum(sizes) or f.readline() != self.END:
+                    frames.put(("garbled", b"a reply ended before its announced length"))
+                    return
+                pieces, at = [], 0
+                for size in sizes:
+                    pieces.append(body[at:at + size])
+                    at += size
+                frames.put(("frame", Frame(fields[1].decode("ascii", "replace"), *pieces)))
+        except (OSError, ValueError):
+            return
+        finally:
+            frames.put(None)
+
+    def _read_stderr(self, proc: subprocess.Popen) -> None:
+        """Reader thread: keep the last lines palc wrote on stderr (a Lean panic goes there, not to the program's
+        captured stderr)."""
+        try:
+            for line in proc.stderr:
+                with self._err_lock:
+                    self._err.append(line)
+        except (OSError, ValueError):
+            pass
+
+    def _stderr(self) -> bytes:
+        with self._err_lock:
+            lines, self._err = b"".join(self._err), collections.deque(maxlen=MAX_TAIL_LINES)
+        return lines
+
+    def stop(self) -> int | None:
+        """End the process and its group; its exit status, or None when there was none to end."""
+        proc, self.proc, self.frames = self.proc, None, None
+        if proc is None:
+            return None
+        kill_group(proc)
+        try:
+            code = proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            code = None
+        with _live_lock:
+            _live.discard(proc)
+        return code
+
+    def _start(self) -> str | None:
+        """Boot palc: None once it is ready, otherwise what went wrong."""
+        with PalcEval._boot_lock:
+            if _stopping.is_set():
+                return "interrupted"
+            started = time.monotonic()
+            try:
+                proc = subprocess.Popen(self.cmd, cwd=ROOT, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, start_new_session=True)
+            except OSError as e:
+                return f"cannot start {self.cmd[0]}: {e}"
+            with _live_lock:
+                _live.add(proc)
+            self.proc, self.frames, self.evals = proc, queue.Queue(), 0
+            threading.Thread(target=self._read_frames, args=(proc, self.frames), daemon=True).start()
+            threading.Thread(target=self._read_stderr, args=(proc,), daemon=True).start()
+            try:
+                first = self.frames.get(timeout=self.timeout)
+            except queue.Empty:
+                self.stop()
+                return f"palc eval did not boot within {self.timeout:g}s"
+            if first is None or first[0] != "ready":
+                tail = self._stderr().decode("utf-8", "backslashreplace").strip()
+                return f"palc eval exited with status {self.stop()} while booting" + (f": {tail}" if tail else "")
+            self.pid = first[1]
+            self.record("<boot>", self.pid, time.monotonic() - started, "ready")
+            return None
+
+    def run(self, lean: Path, name: str) -> Run:
+        """Run the program in `lean` (a generated program with a root `main`) as `pastalean run` would."""
+        if _stopping.is_set():
+            return Run(130, b"", b"interrupted")
+        if self.proc is not None and self.restart_every and self.evals >= self.restart_every:
+            self.stop()  # a long-lived Lean process slows as its heartbeat budget and memory grow
+        if self.proc is None or self.proc.poll() is not None:
+            self.stop()
+            problem = self._start()
+            if problem:
+                return Run(1, b"", problem.encode() + b"\n")
+        self.evals += 1
+        self._stderr()
+        reset_peak(self.pid)
+        started = time.monotonic()
+        try:
+            self.proc.stdin.write(str(lean).encode() + b"\n")
+            self.proc.stdin.flush()
+        except OSError:
+            return Run(1, b"", f"palc eval exited with status {self.stop()} before it read the program\n".encode())
+        try:
+            item = self.frames.get(timeout=self.timeout)
+        except queue.Empty:
+            self.record(name, self.pid, time.monotonic() - started, "timeout")
+            self.stop()
+            return Run(None, b"", self._stderr())
+        status = item[1].status if item is not None and item[0] == "frame" else "died"
+        self.record(name, self.pid, time.monotonic() - started, status)
+        if status == "died":
+            what = f" ({item[1].decode('utf-8', 'backslashreplace')})" if item is not None else ""
+            tail = self._stderr()
+            return Run(1, b"", tail + f"palc eval ended with status {self.stop()} while running the program{what}\n"
+                       .encode())
+        frame, panics = item[1], self._stderr()
+        if frame.status == "ok":
+            return Run(0, frame.msgs + frame.out, frame.err + panics)
+        if frame.status == "exception":
+            return Run(1, frame.msgs + frame.out, frame.err + panics + b"uncaught exception: " + frame.detail + b"\n")
+        return Run(1, frame.msgs, frame.err + panics + frame.detail + b"\n")
+
+
+def reset_peak(pid: int) -> None:
+    """Reset the process's peak resident size to its current one (Linux), so the next read covers one program."""
+    if pid:
+        try:
+            Path(f"/proc/{pid}/clear_refs").write_bytes(b"5")
+        except OSError:
+            pass
+
+
+def resident_kib(pid: int) -> tuple[str, str]:
+    """The process's peak and current resident size in KiB (Linux), or "-" where they cannot be read."""
+    peak = now = "-"
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text(encoding="ascii", errors="replace").splitlines():
+            if line.startswith("VmHWM:"):
+                peak = line.split()[1]
+            elif line.startswith("VmRSS:"):
+                now = line.split()[1]
+    except OSError:
+        pass
+    return peak, now
+
+
+class WarmRunner:
+    """Translates the warm cases' programs with `pastalean batch --mode run`, one warm backend per chunk, and runs
+    each program's `main` in a pool of `palc eval --framed` processes."""
+
+    def __init__(self, palc: list[str], workers: int, timeout: float, restart_every: int, scratch: Path,
+                 rss_log: Path | None):
+        self.scratch = scratch
+        self.lean: dict[str, Path | Run] = {}
+        self.rss_log = rss_log
+        self._rss_lock = threading.Lock()
+        if rss_log is not None:
+            rss_log.write_text("case\tpid\tvmhwm_kib\tvmrss_kib\tseconds\tstatus\n", encoding="utf-8")
+        self.pool: queue.Queue[PalcEval] = queue.Queue()
+        self.all = [PalcEval(palc, timeout, restart_every, self._record) for _ in range(workers)]
+        for worker in self.all:
+            self.pool.put(worker)
+
+    def _record(self, name: str, pid: int, seconds: float, status: str) -> None:
+        if self.rss_log is None:
+            return
+        peak, now = resident_kib(pid)
+        with self._rss_lock, self.rss_log.open("a", encoding="utf-8") as f:
+            f.write(f"{name}\t{pid}\t{peak}\t{now}\t{seconds:.2f}\t{status}\n")
+
+    def translate(self, cases: list[Case], pastalean: list[str], timeout: float, chunk: int) -> None:
+        """Translate every program as `pastalean run` does (`--mode run`, then a root `main`), `chunk` programs per
+        backend. A program that does not translate gets the failure `pastalean run` would report."""
+        from pastalean.backend.lean import with_root_main  # the alias `pastalean run` adds before running
+        for start in range(0, len(cases), chunk):
+            part = cases[start:start + chunk]
+            summary = self.scratch / f"batch-{start:04d}.json"
+            r = run([*pastalean, "batch", *(str(c.program) for c in part), "--mode", "run", "--emit-lean",
+                     "--summary", str(summary), "--quiet"], ROOT, pastalean_env(), timeout)
+            try:
+                files = json.loads(summary.read_text(encoding="utf-8"))["files"]
+                records = {Path(rec["file"]).resolve(): rec for rec in files}
+            except (OSError, ValueError, KeyError, TypeError):
+                problem = "\n".join([f"{outcome(r, 'pastalean batch', timeout)} and wrote no summary",
+                                     *output_tail(r.err)])
+                for case in part:
+                    self.lean[case.name] = Run(1, b"", problem.encode() + b"\n")
+                continue
+            for i, case in enumerate(part):
+                rec = records.get(case.program.resolve())
+                if rec is None:
+                    self.lean[case.name] = Run(1, b"", b"pastalean batch left this program out of its summary\n")
+                elif not isinstance(rec.get("lean"), str):
+                    self.lean[case.name] = Run(1, b"", f"error: {rec.get('error', 'translation failed')}\n".encode())
+                else:
+                    path = self.scratch / f"{start + i:04d}.lean"
+                    path.write_text(with_root_main(rec["lean"]), encoding="utf-8")
+                    self.lean[case.name] = path
+
+    def run(self, case: Case) -> Run:
+        lean = self.lean.get(case.name)
+        if lean is None:
+            return Run(1, b"", b"the program was not translated\n")
+        if isinstance(lean, Run):
+            return lean
+        worker = self.pool.get()
+        try:
+            return worker.run(lean, case.name)
+        finally:
+            self.pool.put(worker)
+
+    def close(self) -> None:
+        for worker in self.all:
+            worker.stop()
+
+
 # ---- reports
 
 def tidy(line: str) -> str:
@@ -282,6 +578,15 @@ def run_cpython(case: Case, opts: Options) -> Run:
                cpython_env(opts.shim_dir), opts.timeout)
 
 
+def run_pastalean(case: Case, opts: Options) -> Run:
+    """The case's program as `pastalean run` runs it: through the warm evaluator when there is one for its kind,
+    otherwise as a command of its own."""
+    if opts.warm is not None and case.kind in WARM_KINDS:
+        return opts.warm.run(case)
+    heap = ["--heap"] if case.kind == "heap" else []
+    return run([*opts.pastalean, "run", *heap, str(case.program)], ROOT, pastalean_env(), opts.timeout)
+
+
 def check_program(case: Case, opts: Options) -> list[str]:
     """CPython's output must equal the expectation, and `pastalean run` must print the same."""
     want = case.expected.read_bytes()
@@ -293,8 +598,7 @@ def check_program(case: Case, opts: Options) -> list[str]:
     if py.out != want:
         return [f"CPython's output differs from {case.expected.name}",
                 *show_diff(want, py.out, case.expected.name, "CPython")]
-    heap = ["--heap"] if case.kind == "heap" else []
-    got = run([*opts.pastalean, "run", *heap, str(case.program)], ROOT, pastalean_env(), opts.timeout)
+    got = run_pastalean(case, opts)
     problems: list[str] = []
     if got.code != 0:
         problems.append(outcome(got, "pastalean run", opts.timeout))
@@ -358,6 +662,28 @@ def check_abort(case: Case, opts: Options) -> list[str]:
     return []
 
 
+def check_planted(case: Case, opts: Options) -> tuple[bool, list[str]]:
+    """A planted case's expectation is wrong on purpose. It fails as planted when CPython and `pastalean run` both
+    run cleanly, print the same, and that output differs from the expectation: the comparison that guards every
+    real case then names the planted difference. Returns whether it failed so, and what the comparison reported."""
+    want = case.expected.read_bytes()
+    if not want:
+        return False, [f"{case.expected.name} is empty; a case must print something"]
+    py = run_cpython(case, opts)
+    if py.code != 0:
+        return False, [outcome(py, "CPython", opts.timeout), *output_tail(py.err)]
+    if py.out == want:
+        return False, [f"CPython prints {case.expected.name} exactly; a planted expectation must be wrong"]
+    got = run_pastalean(case, opts)
+    if got.code != 0:
+        return False, [outcome(got, "pastalean run", opts.timeout), *output_tail(got.err)]
+    if got.out != py.out:
+        return False, ["pastalean's output differs from CPython's, so the planted difference is not the only one",
+                       *show_diff(py.out, got.out, "CPython", "pastalean")]
+    return True, [f"pastalean's output differs from {case.expected.name}",
+                  *show_diff(want, got.out, case.expected.name, "pastalean")]
+
+
 def check(case: Case, opts: Options) -> list[str]:
     """Run one case: the problems found, or an empty list when it passes. A half-written case always fails."""
     if case.kind == "broken":
@@ -367,6 +693,17 @@ def check(case: Case, opts: Options) -> list[str]:
         return check_case(case, opts)
     except Exception as e:  # noqa: BLE001 - one failing case must not hide the others
         return [f"harness error: {type(e).__name__}: {e}"]
+
+
+def verdict(case: Case, opts: Options) -> tuple[bool, list[str]]:
+    """Whether the case did what it must (a real case passes, a planted one fails as planted), and the lines to show."""
+    if case.kind != "planted":
+        problems = check(case, opts)
+        return not problems, problems
+    try:
+        return check_planted(case, opts)
+    except Exception as e:  # noqa: BLE001
+        return False, [f"harness error: {type(e).__name__}: {e}"]
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -379,34 +716,69 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--list", action="store_true", help="print the case names and exit")
     parser.add_argument("--pastalean", default="uv run pastalean", metavar="CMD",
                         help="command that starts pastalean (default 'uv run pastalean')")
+    parser.add_argument("--shard", default=None, metavar="I/N",
+                        help="run the I-th of N slices of the cases (each kind dealt round-robin in name order)")
+    parser.add_argument("--planted", action="store_true",
+                        help="add the planted cases of tests/fidelity_planted, each of which must fail as planted")
+    parser.add_argument("--warm", action="store_true",
+                        help="run the example_scripts/fidelity programs in warm `palc eval --framed` processes")
+    parser.add_argument("--palc", default="lake exe palc", metavar="CMD",
+                        help="with --warm, the command that starts palc (default 'lake exe palc')")
+    parser.add_argument("--warm-jobs", type=int, default=1, metavar="N",
+                        help="with --warm, palc processes at once, each holding its own Mathlib (default 1)")
+    parser.add_argument("--warm-restart", type=int, default=400, metavar="N",
+                        help="with --warm, restart a palc process after N programs; 0 never (default 400)")
+    parser.add_argument("--translate-chunk", type=int, default=64, metavar="N",
+                        help="with --warm, programs per `pastalean batch` translation (default 64)")
+    parser.add_argument("--warm-rss", default=None, metavar="FILE",
+                        help="with --warm, write each program's peak resident size in its palc process (Linux) "
+                             "to FILE as tab-separated rows")
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error("--jobs must be at least 1")
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
-    try:
-        args.pastalean = shlex.split(args.pastalean)
-    except ValueError as e:
-        parser.error(f"--pastalean: {e}")
-    if not args.pastalean:
-        parser.error("--pastalean must not be empty")
+    if args.warm_jobs < 1:
+        parser.error("--warm-jobs must be at least 1")
+    if args.warm_restart < 0:
+        parser.error("--warm-restart must not be negative")
+    if args.translate_chunk < 1:
+        parser.error("--translate-chunk must be at least 1")
+    if args.shard is not None:
+        index, _, count = args.shard.partition("/")
+        if not (index.isdigit() and count.isdigit() and 1 <= int(index) <= int(count)):
+            parser.error("--shard must be I/N with 1 <= I <= N")
+        args.shard = (int(index), int(count))
+    for flag in ("pastalean", "palc"):
+        try:
+            setattr(args, flag, shlex.split(getattr(args, flag)))
+        except ValueError as e:
+            parser.error(f"--{flag}: {e}")
+        if not getattr(args, flag):
+            parser.error(f"--{flag} must not be empty")
     return args
 
 
 def run_cases(cases: list[Case], opts: Options, jobs: int) -> int:
-    """Run the cases `jobs` at a time, report them in order, and return the exit status."""
-    passed = failed = 0
+    """Run the cases `jobs` at a time, report them in order, and return the exit status: zero when every real case
+    passes and every planted case fails as planted."""
+    passed = failed = planted = planted_ok = 0
     pool = ThreadPoolExecutor(max_workers=jobs)
     try:
-        for case, problems in zip(cases, pool.map(lambda c: check(c, opts), cases)):
-            if problems:
-                failed += 1
-                print(f"FAIL {case.name}")
-                for line in problems:
-                    print(f"     {line}")
-            else:
+        for case, (good, lines) in zip(cases, pool.map(lambda c: verdict(c, opts), cases)):
+            if case.kind == "planted":
+                planted += 1
+                planted_ok += good
+                print(f"FAIL {case.name} (planted: " + ("it must fail, and it did)" if good else
+                                                        "it did not fail for the planted difference)"))
+            elif good:
                 passed += 1
                 print(f"ok   {case.name}")
+            else:
+                failed += 1
+                print(f"FAIL {case.name}")
+            for line in lines:
+                print(f"     {line}")
             sys.stdout.flush()
     except BaseException as stop:  # a closed output pipe must stop the commands too
         _stopping.set()
@@ -416,13 +788,24 @@ def run_cases(cases: list[Case], opts: Options, jobs: int) -> int:
             return 130
         raise
     pool.shutdown()
-    print(f"RESULT: {passed} passed, {failed} failed, {passed + failed} total")
-    return 0 if failed == 0 else 1
+    summary = f"RESULT: {passed} passed, {failed} failed, {passed + failed} total"
+    if planted:
+        summary += f"; planted: {planted_ok} of {planted} failed as planted"
+    print(summary)
+    return 0 if failed == 0 and planted_ok == planted else 1
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     cases = [case for case in discover() if case.kind == "broken" or args.filter in case.name]
+    if args.shard is not None:
+        cases = shard_of(cases, *args.shard)
+    if args.planted:
+        planted = discover_planted()
+        if not planted:
+            print(f"no planted case found in {rel(PLANTED_DIR)}; --planted needs one to prove the checks can fail")
+            return 1
+        cases = sorted(cases + planted, key=lambda c: c.name)
     if args.list:
         for case in cases:
             print(case.name)
@@ -435,7 +818,22 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     with tempfile.TemporaryDirectory(prefix="fidelity-contracts-") as shim_dir:
         shutil.copyfile(CONTRACT_MARKERS, Path(shim_dir) / "contracts.py")
-        return run_cases(cases, Options(args.pastalean, args.timeout, Path(shim_dir)), args.jobs)
+        if not args.warm:
+            return run_cases(cases, Options(args.pastalean, args.timeout, Path(shim_dir)), args.jobs)
+        with tempfile.TemporaryDirectory(prefix="fidelity-warm-") as scratch:
+            rss = Path(args.warm_rss).resolve() if args.warm_rss else None
+            warm = WarmRunner(args.palc, args.warm_jobs, args.timeout, args.warm_restart, Path(scratch), rss)
+            try:
+                try:
+                    warm.translate([c for c in cases if c.kind in WARM_KINDS], args.pastalean, args.timeout,
+                                   args.translate_chunk)
+                except KeyboardInterrupt:
+                    _stopping.set()
+                    kill_live()
+                    return 130
+                return run_cases(cases, Options(args.pastalean, args.timeout, Path(shim_dir), warm), args.jobs)
+            finally:
+                warm.close()
 
 
 def stop_on_signal(signum, frame) -> None:

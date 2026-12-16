@@ -21,17 +21,34 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MARKERS = ROOT / "src" / "transpile" / "contract_passta.py"
+LIMITS = ROOT / "src" / "refute" / "limits.py"
 HARNESS = Path(__file__).resolve().parent / "test_fidelity.py"
 REFUSAL = "error: refused by the stand-in"
 PIDFILE = "FIDELITY_SELF_CHECK_PIDFILE"
 
 # The stand-in for pastalean: `translate` echoes the program on stdout, a program whose first line is
-# `# stand-in: refuse` is refused on stderr, and `run` otherwise runs the program under CPython.
+# `# stand-in: refuse` is refused on stderr, and `run` otherwise runs the program under CPython. `batch` writes the
+# summary `--warm` reads, with each program's own source as its "Lean".
 STAND_IN = f"""\
+import json
 import subprocess
 import sys
 
 verb, *rest = sys.argv[1:]
+if verb == "batch":
+    summary = rest[rest.index("--summary") + 1]
+    values = {{rest[i + 1] for i, arg in enumerate(rest) if arg in ("--mode", "--summary")}}
+    records = []
+    for program in [arg for arg in rest if not arg.startswith("--") and arg not in values]:
+        with open(program, encoding="utf-8") as f:
+            source = f.read()
+        if source.startswith("# stand-in: refuse"):
+            records.append({{"file": program, "status": "convert_fail", "error": {REFUSAL!r}}})
+        else:
+            records.append({{"file": program, "status": "ok", "lean": source}})
+    with open(summary, "w", encoding="utf-8") as f:
+        json.dump({{"files": records}}, f)
+    sys.exit(0)
 program = next(arg for arg in rest if not arg.startswith("--"))
 with open(program, encoding="utf-8") as f:
     source = f.read()
@@ -42,6 +59,35 @@ if source.startswith("# stand-in: refuse"):
     sys.exit(1)
 if verb == "run":
     sys.exit(subprocess.run([sys.executable, "-s", "-B", "-P", "-X", "utf8", program]).returncode)
+"""
+
+# The stand-in for `palc eval --framed`: the "Lean" it is handed is the program's source, which it runs under CPython
+# and answers in the frame format of PALC/PastaCheck.lean. A program holding `# stand-in: palc adds` gets an extra
+# line on stdout, one holding `# stand-in: palc hangs` never gets an answer, and one holding `# stand-in: palc dies`
+# ends the process.
+STAND_IN_PALC = """\
+import os
+import subprocess
+import sys
+import time
+
+out = sys.stdout.buffer
+out.write(b"booting\\n===PACEVAL-READY=== %d\\n" % os.getpid())
+out.flush()
+for line in sys.stdin.buffer:
+    path = line.decode().strip()
+    with open(path, encoding="utf-8") as f:
+        source = f.read()
+    if "# stand-in: palc hangs" in source:
+        time.sleep(600)
+    if "# stand-in: palc dies" in source:
+        sys.exit(3)
+    r = subprocess.run([sys.executable, "-s", "-B", "-X", "utf8", path], capture_output=True)
+    stdout = r.stdout + (b"an extra line\\n" if "# stand-in: palc adds" in source else b"")
+    status, detail = (b"ok", b"") if r.returncode == 0 else (b"exception", b"exit %d" % r.returncode)
+    out.write(b"===PACEVAL-BEGIN=== %s %d %d 0 %d\\n" % (status, len(stdout), len(r.stderr), len(detail)))
+    out.write(stdout + r.stderr + detail + b"===PACEVAL-END===\\n")
+    out.flush()
 """
 
 AGREES = {
@@ -94,6 +140,37 @@ CONTRACTS_FOUND = {
         'import importlib.util\n\nprint(importlib.util.find_spec("contracts") is not None)\n',
     "example_scripts/fidelity/contracts_found.expected": "True\n",
 }
+WARM = {
+    "example_scripts/fidelity/warm_agrees.py": 'print("a line", end="")\nprint(" without a newline")\n',
+    "example_scripts/fidelity/warm_agrees.expected": "a line without a newline\n",
+    "example_scripts/fidelity/warm_adds.py": '# stand-in: palc adds\nprint("one line")\n',
+    "example_scripts/fidelity/warm_adds.expected": "one line\n",
+    "example_scripts/fidelity/warm_refused.py": '# stand-in: refuse\nprint("never run")\n',
+    "example_scripts/fidelity/warm_refused.expected": "never run\n",
+    "tests/fidelity_reject/refused.py": '# stand-in: refuse\nprint("anything")\n',
+    "tests/fidelity_reject/refused.error": f"{REFUSAL}\n",
+}
+STALLS = {
+    "example_scripts/fidelity/stall_1_hangs.py": '# stand-in: palc hangs\nprint("never answered")\n',
+    "example_scripts/fidelity/stall_1_hangs.expected": "never answered\n",
+    "example_scripts/fidelity/stall_2_dies.py": '# stand-in: palc dies\nprint("never answered")\n',
+    "example_scripts/fidelity/stall_2_dies.expected": "never answered\n",
+    "example_scripts/fidelity/stall_3_after.py": 'print("answered after two restarts")\n',
+    "example_scripts/fidelity/stall_3_after.expected": "answered after two restarts\n",
+}
+PLANTED = {
+    "tests/fidelity_planted/wrong.py": 'print("the program prints this line")\n',
+    "tests/fidelity_planted/wrong.expected": "the planted expectation\n",
+}
+PLANTED_RIGHT = {
+    "tests/fidelity_planted/right.py": 'print("the program prints this line")\n',
+    "tests/fidelity_planted/right.expected": "the program prints this line\n",
+}
+SHARDED = {**{f"example_scripts/fidelity/s{i}.py": f'print("{i}")\n' for i in range(5)},
+           **{f"example_scripts/fidelity/s{i}.expected": f"{i}\n" for i in range(5)},
+           **{f"tests/fidelity_reject/r{i}.py": '# stand-in: refuse\nprint("x")\n' for i in range(3)},
+           **{f"tests/fidelity_reject/r{i}.error": f"{REFUSAL}\n" for i in range(3)},
+           "example_scripts/fidelity/half_written.py": 'print("no expectation")\n'}
 
 
 def sleeper(seconds: int) -> str:
@@ -128,27 +205,31 @@ def make_root(base: Path, files: dict[str, str]) -> Path:
     beside it."""
     root = base / "root"
     planted = {"tests/test_fidelity.py": HARNESS.read_text(encoding="utf-8"),
-               "src/transpile/contract_passta.py": MARKERS.read_text(encoding="utf-8"), **files}
+               "src/transpile/contract_passta.py": MARKERS.read_text(encoding="utf-8"),
+               "src/refute/limits.py": LIMITS.read_text(encoding="utf-8"), **files}
     for name, text in planted.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     (base / "stand_in.py").write_text(STAND_IN, encoding="utf-8")
+    (base / "stand_in_palc.py").write_text(STAND_IN_PALC, encoding="utf-8")
     return root.resolve()
 
 
-def harness_cmd(base: Path, root: Path) -> list[str]:
+def harness_cmd(base: Path, root: Path, extra: tuple[str, ...] = (), timeout: int = 120) -> list[str]:
     stand_in = shlex.join([sys.executable, "-I", "-B", str(base / "stand_in.py")])
-    return [sys.executable, "-B", str(root / "tests" / "test_fidelity.py"), "--jobs", "2", "--timeout", "120",
-            "--pastalean", stand_in]
+    stand_in_palc = shlex.join([sys.executable, "-I", "-B", str(base / "stand_in_palc.py")])
+    return [sys.executable, "-B", str(root / "tests" / "test_fidelity.py"), "--jobs", "2", "--timeout", str(timeout),
+            "--pastalean", stand_in, "--palc", stand_in_palc, *extra]
 
 
-def run_harness(files: dict[str, str], env: dict[str, str] | None = None) -> tuple[int, list[str]]:
+def run_harness(files: dict[str, str], env: dict[str, str] | None = None, extra: tuple[str, ...] = (),
+                timeout: int = 120) -> tuple[int, list[str]]:
     """Run the harness copy to its end: its exit status and the lines of its standard output."""
     with tempfile.TemporaryDirectory(prefix="fidelity-self-check-") as tmp:
         root = make_root(Path(tmp), files)
-        r = subprocess.run(harness_cmd(Path(tmp), root), cwd=root, env=env or clean_env(), stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, timeout=300)
+        r = subprocess.run(harness_cmd(Path(tmp), root, extra, timeout), cwd=root, env=env or clean_env(),
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
     return r.returncode, r.stdout.splitlines()
 
 
@@ -300,6 +381,82 @@ def test_contracts_resolve_without_an_import_statement():
         code, out = run_harness(CONTRACTS_FOUND, env=clean_env(PYTHONPATH=path))
     expect(out, ["ok   example_scripts/fidelity/contracts_found", "RESULT: 1 passed, 0 failed, 1 total"])
     check(code == 0, f"exit status {code}")
+
+
+def test_warm_cases_run_in_the_evaluator():
+    code, out = run_harness(WARM, extra=("--warm",))
+    expect(out, ["FAIL example_scripts/fidelity/warm_adds",
+                 "     pastalean's output differs from CPython's",
+                 "     --- CPython",
+                 "     +++ pastalean",
+                 "     @@ -1 +1,2 @@",
+                 "      one line",
+                 "     +an extra line",
+                 "ok   example_scripts/fidelity/warm_agrees",
+                 "FAIL example_scripts/fidelity/warm_refused",
+                 "     pastalean run exited with status 1",
+                 "     pastalean printed nothing",
+                 "     stderr (last 1 lines):",
+                 f"     error: {REFUSAL}",
+                 "ok   tests/fidelity_reject/refused",
+                 "RESULT: 2 passed, 2 failed, 4 total"])
+    check(code == 1, f"exit status {code}")
+
+
+def test_warm_evaluator_restarts_after_a_hang_or_an_exit():
+    code, out = run_harness(STALLS, extra=("--warm", "--jobs", "1"), timeout=10)
+    expect(report(out), ["FAIL example_scripts/fidelity/stall_1_hangs",
+                         "FAIL example_scripts/fidelity/stall_2_dies",
+                         "ok   example_scripts/fidelity/stall_3_after",
+                         "RESULT: 1 passed, 2 failed, 3 total"])
+    check("     pastalean run timed out after 10s" in out, "the hang is not reported as a timeout")
+    check("     palc eval ended with status 3 while running the program" in out, "the exit is not reported")
+    check(code == 1, f"exit status {code}")
+
+
+def test_planted_case_must_fail():
+    for warm in ((), ("--warm",)):
+        code, out = run_harness({**AGREES, **PLANTED}, extra=("--planted", *warm))
+        expect(out, ["ok   example_scripts/fidelity/agrees",
+                     "FAIL tests/fidelity_planted/wrong (planted: it must fail, and it did)",
+                     "     pastalean's output differs from wrong.expected",
+                     "     --- wrong.expected",
+                     "     +++ pastalean",
+                     "     @@ -1 +1 @@",
+                     "     -the planted expectation",
+                     "     +the program prints this line",
+                     "RESULT: 1 passed, 0 failed, 1 total; planted: 1 of 1 failed as planted"])
+        check(code == 0, f"exit status {code} with {warm}")
+
+
+def test_planted_case_that_passes_fails_the_run():
+    code, out = run_harness({**AGREES, **PLANTED_RIGHT}, extra=("--planted",))
+    expect(out, ["ok   example_scripts/fidelity/agrees",
+                 "FAIL tests/fidelity_planted/right (planted: it did not fail for the planted difference)",
+                 "     CPython prints right.expected exactly; a planted expectation must be wrong",
+                 "RESULT: 1 passed, 0 failed, 1 total; planted: 0 of 1 failed as planted"])
+    check(code == 1, f"exit status {code}")
+
+
+def test_planted_needs_a_case():
+    code, out = run_harness(AGREES, extra=("--planted",))
+    expect(out, ["no planted case found in tests/fidelity_planted; --planted needs one to prove the checks can fail"])
+    check(code == 1, f"exit status {code}")
+
+
+def test_shards_split_the_cases():
+    _, every = run_harness(SHARDED, extra=("--list",))
+    _, first = run_harness(SHARDED, extra=("--list", "--shard", "1/2"))
+    _, second = run_harness(SHARDED, extra=("--list", "--shard", "2/2"))
+    half_written = "example_scripts/fidelity/half_written"
+    check(half_written in first and half_written in second, "a half-written case is not in every shard")
+    real = [name for name in every if name != half_written]
+    one, two = [n for n in first if n != half_written], [n for n in second if n != half_written]
+    check(sorted(one + two) == sorted(real), f"the shards {one} and {two} do not split {real}")
+    # five programs and three refusals, each kind dealt in turn: 3 + 2 and 2 + 1
+    check(len(one) == 5 and len(two) == 3, f"shard sizes {len(one)} and {len(two)}, expected 5 and 3")
+    code, _ = run_harness(SHARDED, extra=("--list", "--shard", "3/2"))
+    check(code == 2, f"--shard 3/2 exited with status {code}, expected a usage error")
 
 
 def stops_on(sig: signal.Signals) -> None:
