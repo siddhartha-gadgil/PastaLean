@@ -29,9 +29,10 @@ With `--warm`, the cases under `example_scripts/fidelity` do not start Lean per 
 in one `pastalean batch --mode run` (one warm backend, the translation `pastalean run` makes), and each program's
 `main` runs in a `palc eval --framed` process that boots Mathlib once (`PALC/PastaCheck.lean`); the other kinds keep
 their own commands. A program that ends that process, which loses the output it buffered, runs again as its own
-`pastalean run`, and a note under the case says so, with the end of what palc wrote on stderr. A reply of palc that
-cannot be read fails the case. When batch exits twice in a row before it finishes a program, the programs it has not
-translated run as their own `pastalean run` too, each with a note.
+`pastalean run`, and a note under the case says so, with the end of what palc wrote on stderr; so does a program whose
+reply the end of palc's output cuts short. A reply of palc that arrives but cannot be read fails the case. When batch
+exits twice in a row before it finishes a program, the programs it has not translated run as their own `pastalean run`
+too, each with a note.
 
 `--shard I/N` runs the I-th of N slices of every kind. `--planted` adds the cases under
 `tests/fidelity_planted`, whose expectations are wrong on purpose: such a case must fail, with CPython and pastalean
@@ -379,8 +380,9 @@ class PalcEval:
         self._err_reader: threading.Thread | None = None
 
     def _read_frames(self, proc: subprocess.Popen, frames: queue.Queue) -> None:
-        """Reader thread: ("ready", pid), then ("frame", Frame) per program, ("garbled", text) if the reply cannot
-        be read, and None when the output ends."""
+        """Reader thread: ("ready", pid), then ("frame", Frame) per program, ("garbled", line) for a header or end
+        line that arrived but is not one, and None when the output ends. A reply that the end of the output cuts
+        short, in its header, body or end line, is not garbled: palc closed its output, so only the None follows."""
         f = proc.stdout
         try:
             while True:
@@ -393,7 +395,7 @@ class PalcEval:
                     break
             while True:
                 head = f.readline()
-                if not head:
+                if not head.endswith(b"\n"):  # a pipe gives a line without its newline only at the end
                     return
                 fields = head.split()
                 if len(fields) != 6 or fields[0] != self.BEGIN or not all(p.isdigit() for p in fields[2:]):
@@ -401,8 +403,13 @@ class PalcEval:
                     return
                 sizes = [int(p) for p in fields[2:]]
                 body = f.read(sum(sizes))
-                if len(body) != sum(sizes) or f.readline() != self.END:
-                    frames.put(("garbled", b"a reply ended before its announced length"))
+                if len(body) != sum(sizes):
+                    return
+                end = f.readline()
+                if not end.endswith(b"\n"):
+                    return
+                if end != self.END:
+                    frames.put(("garbled", end[:MAX_WIDTH]))
                     return
                 pieces, at = [], 0
                 for size in sizes:

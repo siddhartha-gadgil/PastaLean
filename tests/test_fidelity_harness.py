@@ -122,9 +122,12 @@ if verb == "run":
 # line on stdout, one holding `# stand-in: palc hangs` never gets an answer, and one holding `# stand-in: palc dies`,
 # `# stand-in: palc exits 0` or `# stand-in: aborts` ends the process with status 3, 0 or 1 and no answer, as
 # `IO.Process.exit` ends palc while the program's output is still in its buffers; `palc dies` writes a line on
-# stderr first. One holding `# stand-in: palc garbles` gets a line on stderr and a reply that is not a frame, and the
-# process goes on. `pastalean run` (the stand-in above) refuses a program holding `# stand-in: aborts` on stderr, as
-# the runtime's own refusal does.
+# stderr first. For one holding `# stand-in: palc ends in its header`, `... in its body` or `... before its end line`,
+# palc writes a line on stderr and its reply up to there, and exits with status 3. One holding
+# `# stand-in: palc garbles` gets a line on stderr and a reply that is not a frame, one holding
+# `# stand-in: palc sends a wrong end line` a frame whose last line is not the end line, and the process goes on.
+# `pastalean run` (the stand-in above) refuses a program holding `# stand-in: aborts` on stderr, as the runtime's own
+# refusal does.
 STAND_IN_PALC = f"""\
 import os
 import subprocess
@@ -171,8 +174,17 @@ for line in sys.stdin.buffer:
     r = subprocess.run([sys.executable, "-s", "-B", "-X", "utf8", path], capture_output=True)
     stdout = r.stdout + (b"an extra line\\n" if "# stand-in: palc adds" in source else b"")
     status, detail = (b"ok", b"") if r.returncode == 0 else (b"exception", b"exit %d" % r.returncode)
-    out.write(b"===PACEVAL-BEGIN=== %s %d %d 0 %d\\n" % (status, len(stdout), len(r.stderr), len(detail)))
-    out.write(stdout + r.stderr + detail + b"===PACEVAL-END===\\n")
+    head = b"===PACEVAL-BEGIN=== %s %d %d 0 %d\\n" % (status, len(stdout), len(r.stderr), len(detail))
+    body = stdout + r.stderr + detail
+    for when, sent in (("in its header", head[:10]), ("in its body", head + body[:1]),
+                       ("before its end line", head + body)):
+        if f"# stand-in: palc ends {{when}}" in source:
+            print(f"the stand-in palc ends {{when}}", file=sys.stderr, flush=True)
+            out.write(sent)
+            out.flush()
+            sys.exit(3)
+    end = b"not the end line\\n" if "# stand-in: palc sends a wrong end line" in source else b"===PACEVAL-END===\\n"
+    out.write(head + body + end)
     out.flush()
 """
 
@@ -261,6 +273,18 @@ GARBLED = {
     "example_scripts/fidelity/garbled.expected": "never answered\n",
     "example_scripts/fidelity/garbled_next.py": 'print("answered by a new palc")\n',
     "example_scripts/fidelity/garbled_next.expected": "answered by a new palc\n",
+}
+# Replies that palc's exit cuts short: in the header line, in the body, and before the end line.
+CUT_SHORT = {
+    f"example_scripts/fidelity/cut_{name}.{ext}": text for name, when in
+    [("in_header", "in its header"), ("in_body", "in its body"), ("before_end", "before its end line")]
+    for ext, text in [("py", f'# stand-in: palc ends {when}\nprint("{name}")\n'), ("expected", f"{name}\n")]
+}
+WRONG_END = {
+    "example_scripts/fidelity/wrong_end.py": '# stand-in: palc sends a wrong end line\nprint("never answered")\n',
+    "example_scripts/fidelity/wrong_end.expected": "never answered\n",
+    "example_scripts/fidelity/wrong_end_next.py": 'print("answered by a new palc")\n',
+    "example_scripts/fidelity/wrong_end_next.expected": "answered by a new palc\n",
 }
 ENDS_PALC = {
     "example_scripts/fidelity/ends_with_status_0.py": '# stand-in: palc exits 0\nprint("printed before the exit")\n',
@@ -647,6 +671,39 @@ def test_a_garbled_reply_fails_with_palcs_stderr():
                  "     the stand-in palc garbles",
                  "     palc eval sent a reply that cannot be read (not a frame header), so it was stopped",
                  "ok   example_scripts/fidelity/garbled_next",
+                 "RESULT: 1 passed, 1 failed, 2 total"])
+    check(events.count("palc") == 2, f"palc started {events.count('palc')} times, expected twice")
+    check(code == 1, f"exit status {code}")
+
+
+def test_a_reply_cut_short_by_palcs_exit_is_checked_cold():
+    # The same exit as `palc dies`, a moment later: it is checked cold, with palc's own status and stderr.
+    code, out = run_harness(CUT_SHORT, extra=("--warm",))
+    expect(out, ["ok   example_scripts/fidelity/cut_before_end",
+                 COLD_NOTE.format(3),
+                 "     palc eval's stderr (last 1 lines):",
+                 "     the stand-in palc ends before its end line",
+                 "ok   example_scripts/fidelity/cut_in_body",
+                 COLD_NOTE.format(3),
+                 "     palc eval's stderr (last 1 lines):",
+                 "     the stand-in palc ends in its body",
+                 "ok   example_scripts/fidelity/cut_in_header",
+                 COLD_NOTE.format(3),
+                 "     palc eval's stderr (last 1 lines):",
+                 "     the stand-in palc ends in its header",
+                 "RESULT: 3 passed, 0 failed, 3 total"])
+    check(code == 0, f"exit status {code}")
+
+
+def test_a_wrong_end_line_fails():
+    events: list[str] = []
+    code, out = run_harness(WRONG_END, extra=("--warm",), events=events)
+    expect(out, ["FAIL example_scripts/fidelity/wrong_end",
+                 "     pastalean run exited with status 1",
+                 "     pastalean printed nothing",
+                 "     stderr (last 1 lines):",
+                 "     palc eval sent a reply that cannot be read (not the end line), so it was stopped",
+                 "ok   example_scripts/fidelity/wrong_end_next",
                  "RESULT: 1 passed, 1 failed, 2 total"])
     check(events.count("palc") == 2, f"palc started {events.count('palc')} times, expected twice")
     check(code == 1, f"exit status {code}")
