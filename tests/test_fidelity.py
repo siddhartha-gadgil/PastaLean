@@ -431,18 +431,20 @@ def reset_peak(pid: int) -> None:
             pass
 
 
-def resident_kib(pid: int) -> tuple[str, str]:
-    """The process's peak and current resident size in KiB (Linux), or "-" where they cannot be read."""
-    peak = now = "-"
+RESIDENT_FIELDS = ("VmHWM", "VmRSS", "RssAnon", "RssFile")  # peak, now, and now split into private and file pages
+
+
+def resident_kib(pid: int) -> list[str]:
+    """The process's RESIDENT_FIELDS in KiB (Linux), "-" for any that cannot be read."""
+    found: dict[str, str] = {}
     try:
         for line in Path(f"/proc/{pid}/status").read_text(encoding="ascii", errors="replace").splitlines():
-            if line.startswith("VmHWM:"):
-                peak = line.split()[1]
-            elif line.startswith("VmRSS:"):
-                now = line.split()[1]
+            key, _, value = line.partition(":")
+            if key in RESIDENT_FIELDS and value.split():
+                found[key] = value.split()[0]
     except OSError:
         pass
-    return peak, now
+    return [found.get(key, "-") for key in RESIDENT_FIELDS]
 
 
 class WarmRunner:
@@ -456,7 +458,8 @@ class WarmRunner:
         self.rss_log = rss_log
         self._rss_lock = threading.Lock()
         if rss_log is not None:
-            rss_log.write_text("case\tpid\tvmhwm_kib\tvmrss_kib\tseconds\tstatus\n", encoding="utf-8")
+            columns = "\t".join(f"{key.lower()}_kib" for key in RESIDENT_FIELDS)
+            rss_log.write_text(f"case\tpid\t{columns}\tseconds\tstatus\n", encoding="utf-8")
         self.pool: queue.Queue[PalcEval] = queue.Queue()
         self.all = [PalcEval(palc, timeout, restart_every, self._record) for _ in range(workers)]
         for worker in self.all:
@@ -465,9 +468,9 @@ class WarmRunner:
     def _record(self, name: str, pid: int, seconds: float, status: str) -> None:
         if self.rss_log is None:
             return
-        peak, now = resident_kib(pid)
+        sizes = "\t".join(resident_kib(pid))
         with self._rss_lock, self.rss_log.open("a", encoding="utf-8") as f:
-            f.write(f"{name}\t{pid}\t{peak}\t{now}\t{seconds:.2f}\t{status}\n")
+            f.write(f"{name}\t{pid}\t{sizes}\t{seconds:.2f}\t{status}\n")
 
     def translate(self, cases: list[Case], pastalean: list[str], timeout: float, chunk: int) -> None:
         """Translate every program as `pastalean run` does (`--mode run`, then a root `main`), `chunk` programs per
@@ -731,8 +734,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--translate-chunk", type=int, default=64, metavar="N",
                         help="with --warm, programs per `pastalean batch` translation (default 64)")
     parser.add_argument("--warm-rss", default=None, metavar="FILE",
-                        help="with --warm, write each program's peak resident size in its palc process (Linux) "
-                             "to FILE as tab-separated rows")
+                        help="with --warm, write the resident size of each program's palc process (Linux: its peak "
+                             "while the program ran, and its private and file pages after) to FILE as tab-separated "
+                             "rows")
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error("--jobs must be at least 1")
