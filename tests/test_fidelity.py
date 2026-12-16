@@ -473,14 +473,14 @@ class WarmRunner:
             f.write(f"{name}\t{pid}\t{sizes}\t{seconds:.2f}\t{status}\n")
 
     def translate(self, cases: list[Case], pastalean: list[str], timeout: float, chunk: int) -> None:
-        """Translate every program as `pastalean run` does (`--mode run`, then a root `main`), `chunk` programs per
-        backend. A program that does not translate gets the failure `pastalean run` would report."""
-        from pastalean.backend.lean import with_root_main  # the alias `pastalean run` adds before running
+        """Translate every program as `pastalean run` does (`--mode run`, with the root `main` alias it adds, which
+        `--root-main` asks batch for), `chunk` programs per backend. A program that does not translate gets the
+        failure `pastalean run` would report."""
         for start in range(0, len(cases), chunk):
             part = cases[start:start + chunk]
             summary = self.scratch / f"batch-{start:04d}.json"
             r = run([*pastalean, "batch", *(str(c.program) for c in part), "--mode", "run", "--emit-lean",
-                     "--summary", str(summary), "--quiet"], ROOT, pastalean_env(), timeout)
+                     "--root-main", "--summary", str(summary), "--quiet"], ROOT, pastalean_env(), timeout)
             try:
                 files = json.loads(summary.read_text(encoding="utf-8"))["files"]
                 records = {(ROOT / rec["file"]).resolve(): rec for rec in files}  # batch ran in ROOT
@@ -498,7 +498,7 @@ class WarmRunner:
                     self.lean[case.name] = Run(1, b"", f"error: {rec.get('error', 'translation failed')}\n".encode())
                 else:
                     path = self.scratch / f"{start + i:04d}.lean"
-                    path.write_text(with_root_main(rec["lean"]), encoding="utf-8")
+                    path.write_text(rec["lean"], encoding="utf-8")
                     self.lean[case.name] = path
 
     def run(self, case: Case) -> Run:

@@ -1,6 +1,7 @@
 """Self-checks of tests/test_fidelity.py. Each check copies the harness and the contract markers into a scratch
 repository root, plants cases there, runs the copy with a stand-in for pastalean, and compares what it reports. No
-Lean backend and no pastalean are needed.
+Lean backend and no pastalean are needed: the copy runs without site-packages (`-S`), so it cannot import an installed
+pastalean either.
 
 Run with `uv run python tests/test_fidelity_harness.py [--harness PATH]`. With PATH, that copy of the harness is
 checked instead of tests/test_fidelity.py.
@@ -222,8 +223,8 @@ def harness_cmd(base: Path, root: Path, extra: tuple[str, ...] = (), timeout: in
     stand_in = shlex.join([sys.executable, "-I", "-B", str(base / "stand_in.py")])
     stand_in_palc = shlex.join([sys.executable, "-I", "-B", str(base / "stand_in_palc.py")])
     palc = ["--palc", stand_in_palc] if "--warm" in extra else []
-    return [sys.executable, "-B", str(root / "tests" / "test_fidelity.py"), "--jobs", "2", "--timeout", str(timeout),
-            "--pastalean", stand_in, *palc, *extra]
+    return [sys.executable, "-S", "-B", str(root / "tests" / "test_fidelity.py"), "--jobs", "2", "--timeout",
+            str(timeout), "--pastalean", stand_in, *palc, *extra]
 
 
 def run_harness(files: dict[str, str], env: dict[str, str] | None = None, extra: tuple[str, ...] = (),
