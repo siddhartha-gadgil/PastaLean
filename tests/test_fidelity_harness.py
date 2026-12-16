@@ -218,7 +218,8 @@ def make_root(base: Path, files: dict[str, str]) -> Path:
 
 def harness_cmd(base: Path, root: Path, extra: tuple[str, ...] = (), timeout: int = 120) -> list[str]:
     stand_in = shlex.join([sys.executable, "-I", "-B", str(base / "stand_in.py")])
-    palc = ["--palc", shlex.join([sys.executable, "-I", "-B", str(base / "stand_in_palc.py")])] if "--warm" in extra else []
+    stand_in_palc = shlex.join([sys.executable, "-I", "-B", str(base / "stand_in_palc.py")])
+    palc = ["--palc", stand_in_palc] if "--warm" in extra else []
     return [sys.executable, "-B", str(root / "tests" / "test_fidelity.py"), "--jobs", "2", "--timeout", str(timeout),
             "--pastalean", stand_in, *palc, *extra]
 
