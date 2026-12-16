@@ -630,10 +630,10 @@ class WarmRunner:
             done = [c for c in part if c.program.resolve() in finished]
             rest = [c for c in part if c.program.resolve() not in finished]
             why, tail = outcome(r, "pastalean batch", timeout), output_tail(r.err, "pastalean batch's stderr")
+            stalled = 0 if done else stalled + 1
             if not rest:
                 self._fail(part, [f"{why} and wrote no summary", *tail])
                 continue
-            stalled = 0 if done else stalled + 1
             if stalled == 2:
                 self._fail(rest + pending, ["not translated: pastalean batch failed twice in a row before it finished "
                                             f"any program (the second time, {why})", *tail])

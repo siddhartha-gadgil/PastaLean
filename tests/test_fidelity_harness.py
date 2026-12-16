@@ -36,7 +36,9 @@ SIGNAL = "FIDELITY_SELF_CHECK_SIGNAL"  # a file `translate` makes for `# stand-i
 # `# stand-in: refuse` is refused on stderr, and `run` otherwise runs the program under CPython. `batch` writes the
 # summary `--warm` reads, with each program's own source as its "Lean", and prints a line as it finishes each
 # program, as `pastalean batch` does; it gives each path relative to the directory it runs in, as `pastalean batch`
-# reports a path it was given that way, and it never finishes a program holding `# stand-in: batch hangs`.
+# reports a path it was given that way. It never finishes a program holding `# stand-in: batch hangs`, it exits with
+# status 3 when it reaches one holding `# stand-in: batch crashes`, and when one of its programs holds
+# `# stand-in: batch stalls before its summary` it finishes them all but never writes the summary.
 STAND_IN = f"""\
 import json
 import os
@@ -54,17 +56,23 @@ if verb == "batch":
         sys.exit(2)
     summary = rest[rest.index("--summary") + 1]
     values = {{rest[i + 1] for i, arg in enumerate(rest) if arg in ("--mode", "--summary")}}
-    records = []
+    records, stalls = [], False
     for program in [arg for arg in rest if not arg.startswith("--") and arg not in values]:
         with open(program, encoding="utf-8") as f:
             source = f.read()
         if "# stand-in: batch hangs" in source:
             time.sleep(600)
+        if "# stand-in: batch crashes" in source:
+            print("the stand-in batch crashed", file=sys.stderr)
+            sys.exit(3)
+        stalls = stalls or "# stand-in: batch stalls before its summary" in source
         if source.startswith("# stand-in: refuse"):
             records.append({{"file": os.path.relpath(program), "status": "convert_fail", "error": {REFUSAL!r}}})
         else:
             records.append({{"file": os.path.relpath(program), "status": "ok", "lean": source}})
         print(f"{{records[-1]['status']:>13}}  {{os.path.relpath(program)}}", flush=True)
+    if stalls:
+        time.sleep(600)
     with open(summary, "w", encoding="utf-8") as f:
         json.dump({{"files": records}}, f)
     sys.exit(0)
@@ -223,6 +231,19 @@ CHUNK_STALLS = {
     "example_scripts/fidelity/chunk_3.expected": "three\n",
     "example_scripts/fidelity/chunk_4.py": 'print("four")\n',
     "example_scripts/fidelity/chunk_4.expected": "four\n",
+}
+# With chunks of 2: batch 1 crashes on lost_1, batch 2 finishes lost_2 and lost_3 but stalls before its summary,
+# batch 3 crashes on lost_4, and batch 4 translates lost_5 and lost_6.
+SUMMARY_LOST = {
+    "example_scripts/fidelity/lost_1_crashes.py": '# stand-in: batch crashes\nprint("one")\n',
+    "example_scripts/fidelity/lost_2.py": 'print("two")\n',
+    "example_scripts/fidelity/lost_3_stalls.py": '# stand-in: batch stalls before its summary\nprint("three")\n',
+    "example_scripts/fidelity/lost_4_crashes.py": '# stand-in: batch crashes\nprint("four")\n',
+    "example_scripts/fidelity/lost_5.py": 'print("five")\n',
+    "example_scripts/fidelity/lost_6.py": 'print("six")\n',
+    **{f"example_scripts/fidelity/lost_{i}{tag}.expected": f"{word}\n" for i, tag, word in
+       [(1, "_crashes", "one"), (2, "", "two"), (3, "_stalls", "three"), (4, "_crashes", "four"), (5, "", "five"),
+        (6, "", "six")]},
 }
 WARM_THREE = {**{f"example_scripts/fidelity/w{i}.py": f'print("{i}")\n' for i in range(3)},
               **{f"example_scripts/fidelity/w{i}.expected": f"{i}\n" for i in range(3)},
@@ -550,6 +571,28 @@ def test_a_stalled_translation_costs_only_its_program():
     problem = "     pastalean batch timed out after 8s before it finished this program"
     check(problem in out, f"no line {problem!r}")
     check(events.count("batch") == 2, f"{events.count('batch')} batch runs, expected 2")
+    check(code == 1, f"exit status {code}")
+
+
+def test_a_batch_that_finishes_its_programs_ends_a_run_of_stalls():
+    # The batch between the two crashes finished every program it was given, so the second crash is not the second
+    # failure in a row.
+    events: list[str] = []
+    code, out = run_harness(SUMMARY_LOST, extra=("--warm", "--translate-chunk", "2"), timeout=8, events=events)
+    expect(report(out), ["FAIL example_scripts/fidelity/lost_1_crashes",
+                         "FAIL example_scripts/fidelity/lost_2",
+                         "FAIL example_scripts/fidelity/lost_3_stalls",
+                         "FAIL example_scripts/fidelity/lost_4_crashes",
+                         "ok   example_scripts/fidelity/lost_5",
+                         "ok   example_scripts/fidelity/lost_6",
+                         "RESULT: 2 passed, 4 failed, 6 total"])
+    crashed = "     pastalean batch exited with status 3 before it finished this program"
+    no_summary = "     pastalean batch timed out after 8s and wrote no summary"
+    check(out.count(crashed) == 2, f"{out.count(crashed)} lines {crashed!r}, expected 2")
+    check(out.count(no_summary) == 2, f"{out.count(no_summary)} lines {no_summary!r}, expected 2")
+    check(not any("not translated" in line or "note:" in line for line in out),
+          "a program after the second crash was not translated warm")
+    check(events.count("batch") == 4, f"{events.count('batch')} batch runs, expected 4")
     check(code == 1, f"exit status {code}")
 
 
