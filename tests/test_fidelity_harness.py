@@ -26,29 +26,42 @@ LIMITS = ROOT / "src" / "refute" / "limits.py"
 HARNESS = Path(__file__).resolve().parent / "test_fidelity.py"
 REFUSAL = "error: refused by the stand-in"
 PIDFILE = "FIDELITY_SELF_CHECK_PIDFILE"
+EVENTS = "FIDELITY_SELF_CHECK_EVENTS"  # a file the stand-ins add a line to each time batch or palc starts
+BATCH = "FIDELITY_SELF_CHECK_BATCH"    # "fails": the stand-in batch exits before it translates anything
 
 # The stand-in for pastalean: `translate` echoes the program on stdout, a program whose first line is
 # `# stand-in: refuse` is refused on stderr, and `run` otherwise runs the program under CPython. `batch` writes the
-# summary `--warm` reads, with each program's own source as its "Lean" and its path relative to the directory batch
-# runs in, as `pastalean batch` reports a path it was given that way.
+# summary `--warm` reads, with each program's own source as its "Lean", and prints a line as it finishes each
+# program, as `pastalean batch` does; it gives each path relative to the directory it runs in, as `pastalean batch`
+# reports a path it was given that way, and it never finishes a program holding `# stand-in: batch hangs`.
 STAND_IN = f"""\
 import json
 import os
 import subprocess
 import sys
+import time
 
 verb, *rest = sys.argv[1:]
 if verb == "batch":
+    if os.environ.get({EVENTS!r}):
+        with open(os.environ[{EVENTS!r}], "a", encoding="utf-8") as f:
+            f.write("batch\\n")
+    if os.environ.get({BATCH!r}) == "fails":
+        print("the stand-in batch cannot start", file=sys.stderr)
+        sys.exit(2)
     summary = rest[rest.index("--summary") + 1]
     values = {{rest[i + 1] for i, arg in enumerate(rest) if arg in ("--mode", "--summary")}}
     records = []
     for program in [arg for arg in rest if not arg.startswith("--") and arg not in values]:
         with open(program, encoding="utf-8") as f:
             source = f.read()
+        if "# stand-in: batch hangs" in source:
+            time.sleep(600)
         if source.startswith("# stand-in: refuse"):
             records.append({{"file": os.path.relpath(program), "status": "convert_fail", "error": {REFUSAL!r}}})
         else:
             records.append({{"file": os.path.relpath(program), "status": "ok", "lean": source}})
+        print(f"{{records[-1]['status']:>13}}  {{os.path.relpath(program)}}", flush=True)
     with open(summary, "w", encoding="utf-8") as f:
         json.dump({{"files": records}}, f)
     sys.exit(0)
@@ -161,6 +174,20 @@ STALLS = {
     "example_scripts/fidelity/stall_3_after.py": 'print("answered after two restarts")\n',
     "example_scripts/fidelity/stall_3_after.expected": "answered after two restarts\n",
 }
+CHUNK_STALLS = {
+    "example_scripts/fidelity/chunk_1.py": 'print("one")\n',
+    "example_scripts/fidelity/chunk_1.expected": "one\n",
+    "example_scripts/fidelity/chunk_2_hangs.py": '# stand-in: batch hangs\nprint("two")\n',
+    "example_scripts/fidelity/chunk_2_hangs.expected": "two\n",
+    "example_scripts/fidelity/chunk_3.py": 'print("three")\n',
+    "example_scripts/fidelity/chunk_3.expected": "three\n",
+    "example_scripts/fidelity/chunk_4.py": 'print("four")\n',
+    "example_scripts/fidelity/chunk_4.expected": "four\n",
+}
+WARM_THREE = {**{f"example_scripts/fidelity/w{i}.py": f'print("{i}")\n' for i in range(3)},
+              **{f"example_scripts/fidelity/w{i}.expected": f"{i}\n" for i in range(3)},
+              "tests/fidelity_reject/refused.py": '# stand-in: refuse\nprint("anything")\n',
+              "tests/fidelity_reject/refused.error": f"{REFUSAL}\n"}
 PLANTED = {
     "tests/fidelity_planted/wrong.py": 'print("the program prints this line")\n',
     "tests/fidelity_planted/wrong.expected": "the planted expectation\n",
@@ -228,13 +255,18 @@ def harness_cmd(base: Path, root: Path, extra: tuple[str, ...] = (), timeout: in
 
 
 def run_harness(files: dict[str, str], env: dict[str, str] | None = None, extra: tuple[str, ...] = (),
-                timeout: int = 120) -> tuple[int, list[str]]:
-    """Run the harness copy to its end: its exit status and the lines of its standard output. It starts outside the
-    scratch root, so a path the harness resolves against its working directory instead of its root goes wrong."""
+                timeout: int = 120, events: list[str] | None = None) -> tuple[int, list[str]]:
+    """Run the harness copy to its end: its exit status and the lines of its standard output; with `events`, the
+    lines the stand-ins wrote as they started go into it. The harness starts outside the scratch root, so a path it
+    resolves against its working directory instead of its root goes wrong."""
     with tempfile.TemporaryDirectory(prefix="fidelity-self-check-") as tmp:
         root = make_root(Path(tmp), files)
-        r = subprocess.run(harness_cmd(Path(tmp), root, extra, timeout), cwd=tmp, env=env or clean_env(),
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+        log = Path(tmp) / "events"
+        r = subprocess.run(harness_cmd(Path(tmp), root, extra, timeout), cwd=tmp,
+                           env={**(env or clean_env()), EVENTS: str(log)}, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=300)
+        if events is not None and log.exists():
+            events.extend(log.read_text(encoding="utf-8").splitlines())
     return r.returncode, r.stdout.splitlines()
 
 
@@ -416,6 +448,37 @@ def test_warm_evaluator_restarts_after_a_hang_or_an_exit():
                          "RESULT: 1 passed, 2 failed, 3 total"])
     check("     pastalean run timed out after 10s" in out, "the hang is not reported as a timeout")
     check("     palc eval ended with status 3 while running the program" in out, "the exit is not reported")
+    check(code == 1, f"exit status {code}")
+
+
+def test_a_stalled_translation_costs_only_its_program():
+    events: list[str] = []
+    code, out = run_harness(CHUNK_STALLS, extra=("--warm", "--translate-chunk", "3"), timeout=8, events=events)
+    expect(report(out), ["ok   example_scripts/fidelity/chunk_1",
+                         "FAIL example_scripts/fidelity/chunk_2_hangs",
+                         "ok   example_scripts/fidelity/chunk_3",
+                         "ok   example_scripts/fidelity/chunk_4",
+                         "RESULT: 3 passed, 1 failed, 4 total"])
+    problem = "     pastalean batch timed out after 8s before it finished this program"
+    check(problem in out, f"no line {problem!r}")
+    check(events.count("batch") == 2, f"{events.count('batch')} batch runs, expected 2")
+    check(code == 1, f"exit status {code}")
+
+
+def test_a_batch_that_fails_twice_at_its_start_stops_translating():
+    events: list[str] = []
+    code, out = run_harness(WARM_THREE, env=clean_env(**{BATCH: "fails"}), extra=("--warm",), events=events)
+    expect(report(out), ["FAIL example_scripts/fidelity/w0",
+                         "FAIL example_scripts/fidelity/w1",
+                         "FAIL example_scripts/fidelity/w2",
+                         "ok   tests/fidelity_reject/refused",
+                         "RESULT: 1 passed, 3 failed, 4 total"])
+    first = "     pastalean batch exited with status 2 before it finished this program"
+    rest = ("     not translated: pastalean batch failed twice in a row before it finished any program (the second "
+            "time, pastalean batch exited with status 2)")
+    check(out.count(first) == 1, f"{out.count(first)} lines {first!r}, expected 1")
+    check(out.count(rest) == 2, f"{out.count(rest)} lines {rest!r}, expected 2")
+    check(events.count("batch") == 2, f"{events.count('batch')} batch runs, expected 2")
     check(code == 1, f"exit status {code}")
 
 

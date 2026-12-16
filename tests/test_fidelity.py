@@ -228,6 +228,72 @@ def run(cmd: list[str], cwd: Path, env: dict[str, str], timeout: float) -> Run:
             _live.discard(proc)
 
 
+def run_paced(cmd: list[str], cwd: Path, env: dict[str, str], timeout: float, progress) -> Run:
+    """As `run`, except that `timeout` limits how long the command may go without progress: its clock starts again
+    whenever a line the command prints on stdout makes `progress(line)` true."""
+    if _stopping.is_set():
+        return Run(130, b"", b"interrupted")
+    try:
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, start_new_session=True)
+    except OSError as e:
+        return Run(127, b"", f"cannot start {cmd[0]}: {e}".encode())
+    with _live_lock:
+        _live.add(proc)
+    if _stopping.is_set():
+        kill_group(proc)
+    lines: queue.Queue[bytes | None] = queue.Queue()
+    out: list[bytes] = []
+    err: list[bytes] = []
+
+    def read_out() -> None:
+        try:
+            for line in proc.stdout:
+                lines.put(line)
+        except (OSError, ValueError):
+            pass
+        finally:
+            lines.put(None)
+
+    def read_err() -> None:
+        try:
+            err.append(proc.stderr.read())
+        except (OSError, ValueError):
+            pass
+
+    readers = [threading.Thread(target=read_out, daemon=True), threading.Thread(target=read_err, daemon=True)]
+    for reader in readers:
+        reader.start()
+    code = None
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                line = lines.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                break
+            if line is None:  # stdout closed: the command is ending
+                try:
+                    code = proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    pass
+                break
+            out.append(line)
+            if progress(line):
+                deadline = time.monotonic() + timeout
+    finally:
+        kill_group(proc)
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+        for reader in readers:
+            reader.join(timeout=30)
+        with _live_lock:
+            _live.discard(proc)
+    return Run(code, b"".join(out), b"".join(err))
+
+
 def pastalean_env() -> dict[str, str]:
     env = dict(os.environ)
     env.setdefault("PASTALEAN_NO_DAEMON", "1")
@@ -447,6 +513,31 @@ def resident_kib(pid: int) -> list[str]:
     return [found.get(key, "-") for key in RESIDENT_FIELDS]
 
 
+BATCH_STATUSES = ("ok", "degraded", "convert_fail", "compile_fail")  # what `pastalean batch` prints per program
+
+
+def batch_line_path(line: bytes) -> Path | None:
+    """The program a `<status>  <path>` line of `pastalean batch` reports as finished, or None for another line.
+    Batch runs in ROOT, so a relative path is relative to it."""
+    status, _, path = line.decode("utf-8", "replace").strip().partition("  ")
+    if status not in BATCH_STATUSES or not path.strip():
+        return None
+    try:
+        return (ROOT / path.strip()).resolve()
+    except (OSError, ValueError):
+        return None
+
+
+def read_summary(path: Path) -> dict[Path, dict] | None:
+    """The records of a `pastalean batch` summary by program, or None when there is no summary to read. Batch runs
+    in ROOT, so a relative path in it is relative to it."""
+    try:
+        files = json.loads(path.read_text(encoding="utf-8"))["files"]
+        return {(ROOT / rec["file"]).resolve(): rec for rec in files}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 class WarmRunner:
     """Translates the warm cases' programs with `pastalean batch --mode run`, one warm backend per chunk, and runs
     each program's `main` in a pool of `palc eval --framed` processes."""
@@ -455,6 +546,7 @@ class WarmRunner:
                  rss_log: Path | None):
         self.scratch = scratch
         self.lean: dict[str, Path | Run] = {}
+        self.batches = 0
         self.rss_log = rss_log
         self._rss_lock = threading.Lock()
         if rss_log is not None:
@@ -475,31 +567,64 @@ class WarmRunner:
     def translate(self, cases: list[Case], pastalean: list[str], timeout: float, chunk: int) -> None:
         """Translate every program as `pastalean run` does (`--mode run`, with the root `main` alias it adds, which
         `--root-main` asks batch for), `chunk` programs per backend. A program that does not translate gets the
-        failure `pastalean run` would report."""
-        for start in range(0, len(cases), chunk):
-            part = cases[start:start + chunk]
-            summary = self.scratch / f"batch-{start:04d}.json"
-            r = run([*pastalean, "batch", *(str(c.program) for c in part), "--mode", "run", "--emit-lean",
-                     "--root-main", "--summary", str(summary), "--quiet"], ROOT, pastalean_env(), timeout)
-            try:
-                files = json.loads(summary.read_text(encoding="utf-8"))["files"]
-                records = {(ROOT / rec["file"]).resolve(): rec for rec in files}  # batch ran in ROOT
-            except (OSError, ValueError, KeyError, TypeError):
-                problem = "\n".join([f"{outcome(r, 'pastalean batch', timeout)} and wrote no summary",
-                                     *output_tail(r.err)])
+        failure `pastalean run` would report.
+
+        Each program has `timeout` seconds from the end of the one before it (the first, from the start of batch),
+        as a cold `pastalean run` has for it, read from the lines batch prints as it finishes each program. A batch
+        that times out or ends without its summary fails only the program it was on; the others of its chunk are
+        translated again. When batch fails twice in a row before it finishes any program, every program left fails
+        with it."""
+        pending, stalled = list(cases), 0
+        while pending:
+            part, pending = pending[:chunk], pending[chunk:]
+            summary = self.scratch / f"batch-{self.batches:04d}.json"
+            self.batches += 1
+            wanted = {c.program.resolve() for c in part}
+            finished: set[Path] = set()
+
+            def progress(line: bytes) -> bool:
+                path = batch_line_path(line)
+                if path in wanted:
+                    finished.add(path)
+                    return True
+                return False
+
+            r = run_paced([*pastalean, "batch", *(str(c.program) for c in part), "--mode", "run", "--emit-lean",
+                           "--root-main", "--summary", str(summary)], ROOT, pastalean_env(), timeout, progress)
+            records = read_summary(summary)
+            if records is not None:
+                stalled = 0
                 for case in part:
-                    self.lean[case.name] = Run(1, b"", problem.encode() + b"\n")
+                    self._take(case, records.get(case.program.resolve()))
                 continue
-            for i, case in enumerate(part):
-                rec = records.get(case.program.resolve())
-                if rec is None:
-                    self.lean[case.name] = Run(1, b"", b"pastalean batch left this program out of its summary\n")
-                elif not isinstance(rec.get("lean"), str):
-                    self.lean[case.name] = Run(1, b"", f"error: {rec.get('error', 'translation failed')}\n".encode())
-                else:
-                    path = self.scratch / f"{start + i:04d}.lean"
-                    path.write_text(rec["lean"], encoding="utf-8")
-                    self.lean[case.name] = path
+            done = [c for c in part if c.program.resolve() in finished]
+            rest = [c for c in part if c.program.resolve() not in finished]
+            why, tail = outcome(r, "pastalean batch", timeout), output_tail(r.err, "pastalean batch's stderr")
+            if not rest:
+                self._fail(part, [f"{why} and wrote no summary", *tail])
+                continue
+            stalled = 0 if done else stalled + 1
+            if stalled == 2:
+                self._fail(rest + pending, ["not translated: pastalean batch failed twice in a row before it finished "
+                                            f"any program (the second time, {why})", *tail])
+                return
+            self._fail(rest[:1], [f"{why} before it finished this program", *tail])
+            pending = done + rest[1:] + pending
+
+    def _take(self, case: Case, rec: dict | None) -> None:
+        """Keep the translation of `case` from its summary record, or the failure that record reports."""
+        if rec is None:
+            self.lean[case.name] = Run(1, b"", b"pastalean batch left this program out of its summary\n")
+        elif not isinstance(rec.get("lean"), str):
+            self.lean[case.name] = Run(1, b"", f"error: {rec.get('error', 'translation failed')}\n".encode())
+        else:
+            path = self.scratch / f"program-{len(self.lean):04d}.lean"
+            path.write_text(rec["lean"], encoding="utf-8")
+            self.lean[case.name] = path
+
+    def _fail(self, cases: list[Case], lines: list[str]) -> None:
+        for case in cases:
+            self.lean[case.name] = Run(1, b"", "\n".join(lines).encode() + b"\n")
 
     def run(self, case: Case) -> Run:
         lean = self.lean.get(case.name)
