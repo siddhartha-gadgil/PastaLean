@@ -434,6 +434,7 @@ def cmd_batch(args) -> int:
                     record["lean"] = lean_code
             records.append(record)
             if not args.quiet:
+                # tests/test_fidelity.py --warm reads this line (status, two spaces, path) as batch's progress.
                 print(f"{record['status']:>13}  {path}", flush=True)
 
     summary = {"total": len(files), **tally, "files": records}

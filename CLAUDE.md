@@ -276,7 +276,9 @@ await into the pure position rather than letting a raw `IO _` leak — see `inli
   a time beside it; `--planted` adds `tests/fidelity_planted/`, whose wrong expectations must fail, and a planted case
   that does is reported as `XFAIL`. `--shard I/N` deals every kind out round-robin, for when one job is not enough.
 - **`tests/test_fidelity_harness.py`** - self-checks of that harness: planted cases in a scratch root, run against a
-  stand-in for pastalean, with no Lean and no installed pastalean needed. Run
+  stand-in for pastalean, with no Lean needed; one check runs the repository's own `pastalean batch` with a stand-in
+  translation session, so pastalean must be importable (`uv run`). The harness reads the per-program line
+  `pastalean batch` prints, so keep that line's form in step with it. Run
   `uv run python tests/test_fidelity_harness.py [--harness PATH]`.
 
 ## Build / run quick reference

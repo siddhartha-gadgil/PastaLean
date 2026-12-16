@@ -1,7 +1,8 @@
 """Self-checks of tests/test_fidelity.py. Each check copies the harness and the contract markers into a scratch
 repository root, plants cases there, runs the copy with a stand-in for pastalean, and compares what it reports. No
-Lean backend and no pastalean are needed: the copy runs without site-packages (`-S`), so it cannot import an installed
-pastalean either.
+Lean backend is needed, and the copy runs without site-packages (`-S`), so it cannot import an installed pastalean.
+One check runs this repository's `pastalean batch` (src/main.py) with a stand-in translation session against the
+harness's readers of batch's output, so these checks need that pastalean importable, as `uv run` makes it.
 
 Run with `uv run python tests/test_fidelity_harness.py [--harness PATH]`. With PATH, that copy of the harness is
 checked instead of tests/test_fidelity.py.
@@ -10,6 +11,9 @@ checked instead of tests/test_fidelity.py.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import importlib.util
+import io
 import os
 import resource
 import shlex
@@ -27,7 +31,7 @@ HARNESS = Path(__file__).resolve().parent / "test_fidelity.py"
 REFUSAL = "error: refused by the stand-in"
 ABORT = "error: stopped by the stand-in runtime"
 PIDFILE = "FIDELITY_SELF_CHECK_PIDFILE"
-EVENTS = "FIDELITY_SELF_CHECK_EVENTS"  # a file the stand-ins add a line to each time batch or palc starts
+EVENTS = "FIDELITY_SELF_CHECK_EVENTS"  # the stand-ins add a line here as batch or palc starts, as run starts and ends
 BATCH = "FIDELITY_SELF_CHECK_BATCH"    # "fails": the stand-in batch exits before it translates anything
 # What the stand-in palc does instead of booting: "fails" or "hangs" each time, "fails at start 2" on its second start
 # in the run only, "fails from start 2" on every start after the first.
@@ -41,7 +45,9 @@ SIGNAL = "FIDELITY_SELF_CHECK_SIGNAL"  # a file `translate` makes for `# stand-i
 # program, as `pastalean batch` does; it gives each path relative to the directory it runs in, as `pastalean batch`
 # reports a path it was given that way. It never finishes a program holding `# stand-in: batch hangs`, it exits with
 # status 3 when it reaches one holding `# stand-in: batch crashes`, and when one of its programs holds
-# `# stand-in: batch stalls before its summary` it finishes them all but never writes the summary.
+# `# stand-in: batch stalls before its summary` it finishes them all but never writes the summary. It refuses a
+# command without `--mode run`, `--emit-lean` and `--root-main`, which the harness relies on: the translation
+# `pastalean run` makes, the Lean in the summary, and the root `main` that lets palc run it.
 STAND_IN = f"""\
 import json
 import os
@@ -57,6 +63,12 @@ if verb == "batch":
     if os.environ.get({BATCH!r}) == "fails":
         print("the stand-in batch cannot start", file=sys.stderr)
         sys.exit(2)
+    missing = [flag for flag in ("--emit-lean", "--root-main") if flag not in rest]
+    if "--mode" not in rest or rest[rest.index("--mode") + 1] != "run":
+        missing.append("--mode run")
+    if missing:
+        print(f"the stand-in batch refuses a command without {{' '.join(missing)}}", file=sys.stderr)
+        sys.exit(64)
     summary = rest[rest.index("--summary") + 1]
     values = {{rest[i + 1] for i, arg in enumerate(rest) if arg in ("--mode", "--summary")}}
     records, stalls = [], False
@@ -543,6 +555,73 @@ def test_warm_cases_run_in_the_evaluator():
                  "ok   tests/fidelity_reject/refused",
                  "RESULT: 2 passed, 2 failed, 4 total"])
     check(code == 1, f"exit status {code}")
+
+
+# What a translation gives `pastalean batch`: generated code keeps `main` in its namespace, with a runnable twin.
+NAMESPACED_LEAN = ("import PastaLean\nnamespace PastaLean.User.Root\n\ndef main'rn : IO Unit := IO.println \"x\"\n\n"
+                   "def main : IO Unit := main'rn\n\nend PastaLean.User.Root\n")
+ROOT_MAIN = "def main : IO Unit := PastaLean.User.Root.main'rn"
+
+
+def load_harness():
+    """The harness under check, imported as a module (its `main` does not run)."""
+    spec = importlib.util.spec_from_file_location("fidelity_harness_under_check", HARNESS)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_batch_writes_what_the_harness_reads():
+    # The real `pastalean batch` of this repository, with the Lean translation replaced: its progress lines and its
+    # summary must read as the harness reads them, and with --root-main the Lean must carry the root `main`.
+    try:
+        import pastalean
+        from pastalean import main as cli
+        from pastalean.api import TranslationResult
+    except ImportError as e:
+        raise AssertionError(f"cannot import pastalean ({e}); run the self-checks with `uv run`")
+    where = Path(pastalean.__file__).resolve().parent
+    check(where == ROOT / "src", f"pastalean is imported from {where}, not from {ROOT / 'src'}")
+    harness = load_harness()
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def translate_files(self, paths):
+            return [TranslationResult(ok=True, lean_code=NAMESPACED_LEAN, source_path=Path(p)) for p in paths]
+
+    real_session = cli._session_from
+    cli._session_from = lambda args, **overrides: Session()
+    try:
+        with tempfile.TemporaryDirectory(prefix="fidelity-self-check-batch-") as tmp:
+            programs = [Path(tmp, f"program_{i}.py") for i in range(2)]
+            for program in programs:
+                program.write_text('print("x")\n', encoding="utf-8")
+            for flags, root_main in ((["--root-main"], True), ([], False)):
+                summary = Path(tmp, "summary.json")
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = cli.main(["batch", *map(str, programs), "--mode", "run", "--emit-lean", *flags,
+                                     "--summary", str(summary)])
+                check(code == 0, f"batch {flags} exited with status {code}: {err.getvalue()!r}")
+                lines = out.getvalue().splitlines(keepends=True)
+                finished = [harness.batch_line_path(line.encode()) for line in lines]
+                check(finished == [p.resolve() for p in programs],
+                      f"batch printed {lines!r}, which the harness reads as finishing {finished}")
+                records = harness.read_summary(summary)
+                check(records is not None and set(records) == {p.resolve() for p in programs},
+                      f"the harness reads batch's summary as {records!r}")
+                for rec in records.values():
+                    after_namespace = rec["lean"].partition("end PastaLean.User.Root")[2].splitlines()
+                    check((ROOT_MAIN in after_namespace) == root_main,
+                          f"with flags {flags}, the Lean after its namespace reads {after_namespace!r}")
+    finally:
+        cli._session_from = real_session
 
 
 def test_warm_evaluator_restarts_after_a_hang_or_an_exit():
