@@ -723,6 +723,10 @@ class WarmRunner:
         for case in cases:
             self.lean[case.name] = Run(1, b"", b"", cold=why)
 
+    def runs_in_palc(self, case: Case) -> bool:
+        """Whether the case's program has a translation to run in palc, rather than a failure or a cold run."""
+        return case.kind in WARM_KINDS and isinstance(self.lean.get(case.name), Path)
+
     def run(self, case: Case) -> Run:
         lean = self.lean.get(case.name)
         if lean is None:
@@ -821,7 +825,7 @@ def run_pastalean(case: Case, opts: Options) -> Run:
 
 def run_command(args: list[str], opts: Options) -> Run:
     """A pastalean command of one case's own, outside the warm evaluator. At most --jobs of them run at once, from
-    whichever pool's thread: a warm case's cold re-run runs on a warm thread."""
+    whichever pool's thread: the cold re-run of a program that ended palc runs on a warm thread."""
     with opts.slots:
         return run([*opts.pastalean, *args], ROOT, pastalean_env(), opts.timeout)
 
@@ -952,9 +956,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--filter", default="", metavar="TEXT",
                         help="only cases whose name contains TEXT (a half-written case is always reported)")
     parser.add_argument("--jobs", type=int, default=4, metavar="N",
-                        help="cases run at once (default 4); with --warm, the cases that do not run warm, which run "
-                             "beside the warm ones. At most N per-case pastalean commands run at once, a warm case's "
-                             "cold re-run included")
+                        help="cases run at once (default 4); with --warm, the cases whose programs do not run in palc "
+                             "(a warm case whose program was not translated warm included), which run beside the warm "
+                             "ones. At most N per-case pastalean commands run at once, a warm case's cold re-run "
+                             "included")
     parser.add_argument("--timeout", type=float, default=900.0, metavar="SECONDS",
                         help="limit for each command, in seconds (default 900)")
     parser.add_argument("--list", action="store_true", help="print the case names and exit")
@@ -1013,15 +1018,17 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 def run_cases(cases: list[Case], opts: Options, jobs: int, warm_jobs: int = 1) -> int:
     """Run the cases, report them in order, and return the exit status: zero when every real case passes and every
-    planted case fails as planted. With a warm evaluator, its cases run `warm_jobs` at a time and the others `jobs` at
-    a time beside them, so a cold case does not wait behind the warm ones; otherwise all run `jobs` at a time. Either
-    way, `opts.slots` keeps the per-case pastalean commands to `jobs` at once (see run_command)."""
+    planted case fails as planted. With a warm evaluator, the cases whose programs run in palc run `warm_jobs` at a
+    time and the others `jobs` at a time beside them, so a cold case does not wait behind the warm ones; a warm case
+    whose program was not translated warm is a cold case here. Otherwise all run `jobs` at a time. Either way,
+    `opts.slots` keeps the per-case pastalean commands to `jobs` at once (see run_command)."""
     passed = failed = planted = planted_ok = 0
     cold = ThreadPoolExecutor(max_workers=jobs)
     warm = ThreadPoolExecutor(max_workers=warm_jobs) if opts.warm is not None else cold
     pools = [cold] if warm is cold else [cold, warm]
     try:
-        futures = [(warm if case.kind in WARM_KINDS else cold).submit(verdict, case, opts) for case in cases]
+        in_palc = opts.warm.runs_in_palc if opts.warm is not None else lambda case: False
+        futures = [(warm if in_palc(case) else cold).submit(verdict, case, opts) for case in cases]
         for case, future in zip(cases, futures):
             good, lines = future.result()
             if case.kind == "planted":

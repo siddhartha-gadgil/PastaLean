@@ -325,6 +325,8 @@ FEATURE_CRASHES = {
 }
 FEATURE_HANGS = {name.replace("crashes", "hangs"): text.replace("batch crashes", "batch hangs")
                  for name, text in FEATURE_CRASHES.items()}
+SLOW_FOUR = {**{f"example_scripts/fidelity/slow_{i}.py": f'# stand-in: run takes 2s\nprint("{i}")\n' for i in range(4)},
+             **{f"example_scripts/fidelity/slow_{i}.expected": f"{i}\n" for i in range(4)}}
 WARM_THREE = {**{f"example_scripts/fidelity/w{i}.py": f'print("{i}")\n' for i in range(3)},
               **{f"example_scripts/fidelity/w{i}.expected": f"{i}\n" for i in range(3)},
               "tests/fidelity_reject/refused.py": '# stand-in: refuse\nprint("anything")\n',
@@ -859,6 +861,19 @@ def test_a_batch_that_cannot_start_leaves_every_program_to_cold_runs():
     notes = out.count(cold_after_three_exits(2))
     check(notes == 3, f"{notes} cold-run notes, expected 3")
     check(events.count("batch") == 3, f"{events.count('batch')} batch runs, expected 3")
+    check(code == 0, f"exit status {code}")
+
+
+def test_programs_left_to_cold_runs_run_at_jobs():
+    # Batch cannot start, so all four programs run cold, two seconds each. They run on the --jobs 2 pool, two at a
+    # time, not one at a time on the single warm worker.
+    events: list[str] = []
+    code, out = run_harness(SLOW_FOUR, env=clean_env(**{BATCH: "fails"}), extra=("--warm",), events=events)
+    expect(report(out), [*(f"ok   example_scripts/fidelity/slow_{i}" for i in range(4)),
+                         "RESULT: 4 passed, 0 failed, 4 total"])
+    runs = [event for event in events if event.startswith("run ")]
+    check(runs.count("run starts") == 4, f"{runs.count('run starts')} cold runs, expected 4")
+    expect(runs[:2], ["run starts", "run starts"])
     check(code == 0, f"exit status {code}")
 
 
