@@ -36,10 +36,19 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .venv
-          key: ${{ runner.os }}-venv-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+          key: ${{ runner.os }}-venv-${{ hashFiles('uv.lock', 'pyproject.toml', '.python-version') }}
 
       - name: Install Python dependencies
         run: uv sync --frozen
+
+      # uv takes the interpreter from .python-version; without it, uv used whatever satisfied
+      # `requires-python`, which on this runner was its system CPython 3.14.
+      - name: Check the Python pin
+        run: |
+          want="$(tr -d '[:space:]' < .python-version)"
+          got="$(uv run --frozen python -c 'import platform; print(platform.python_version())')"
+          echo "pinned CPython $want, running CPython $got"
+          test "$got" = "$want"
 
       # The tests/ scripts run as plain scripts, not under pytest. Only the two that need no Lean
       # backend run here; they take a few seconds each and fail fast, before the Mathlib build.

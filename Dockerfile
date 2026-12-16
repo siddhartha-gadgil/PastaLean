@@ -12,7 +12,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 WORKDIR /app
 
-# No `python3`: the project needs >= 3.13 and Ubuntu 24.04 ships 3.12, so uv fetches its own below.
+# No `python3`: uv fetches the interpreter `.python-version` pins (copied below; Ubuntu 24.04 ships 3.12).
 # `curl` stays for the healthcheck; `git` is how lake materialises the dependencies in the manifest.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -53,7 +53,7 @@ RUN lake build PastaLean Libraries py2lean
 # `paths.py` derives REPO_ROOT from the package's own location (`src/` -> `/app`), and a copy under
 # site-packages would point `lake` at the wrong working directory.
 # ---------------------------------------------------------------------------------------------
-COPY pyproject.toml uv.lock README.md ./
+COPY pyproject.toml uv.lock README.md .python-version ./
 COPY src ./src
 COPY docs ./docs
 

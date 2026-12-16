@@ -582,6 +582,13 @@ lake build           # builds the PastaLean runtime and the py2lean backend
 uv sync              # Python environment in .venv/
 ```
 
+The Python interpreter is pinned to one CPython release, 3.13.18, by `.python-version`, which uv reads (`pyproject.toml`
+keeps `>=3.13` as the floor). PastaLean parses with the running interpreter's `ast` module, and the fidelity
+expectations are CPython's own output, so the interpreter is part of what a result means. From 3.13 to 3.14 the
+bytecode changed (6 base opcodes removed, 9 added) and the Unicode database moved from 15.1.0 to 16.0.0, while
+PastaLean's generated Unicode tables (`PastaLean/PyAPI/UnicodeTables.lean`) follow 3.13. CI, the Dockerfile and
+`uv sync` all use the pinned release; move the pin by editing that one file.
+
 To use the runtime as a Lean library, add it to your `lakefile.toml`:
 
 ```toml
