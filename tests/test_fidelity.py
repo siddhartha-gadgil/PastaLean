@@ -29,7 +29,8 @@ With `--warm`, the cases under `example_scripts/fidelity` do not start Lean per 
 in one `pastalean batch --mode run` (one warm backend, the translation `pastalean run` makes), and each program's
 `main` runs in a `palc eval --framed` process that boots Mathlib once (`PALC/PastaCheck.lean`); the other kinds keep
 their own commands. A program that ends that process, which loses the output it buffered, runs again as its own
-`pastalean run`, and a note under the case says so.
+`pastalean run`, and a note under the case says so, with the end of what palc wrote on stderr. A reply of palc that
+cannot be read fails the case.
 
 `--shard I/N` runs the I-th of N slices of every kind. `--planted` adds the cases under
 `tests/fidelity_planted`, whose expectations are wrong on purpose: such a case must fail, with CPython and pastalean
@@ -92,7 +93,7 @@ class Run:
     code: int | None  # exit status; None when the command was killed at the timeout
     out: bytes
     err: bytes
-    died: str = ""    # from the warm evaluator: how the program ended its process, taking its output with it
+    cold: str = ""    # from the warm runner: why the verdict must come from the program's own `pastalean run`
 
 
 @dataclass(frozen=True)
@@ -346,8 +347,9 @@ class BootState:
 
 class PalcEval:
     """One `palc eval --framed` process: it boots Mathlib once and then runs programs one at a time. A program that
-    does not finish in time, or that ends the process, costs a restart, not the run. A boot that fails, or that takes
-    longer than `boot_timeout`, is not tried again: every program after it fails at once with its reason."""
+    does not finish in time, that ends the process, or whose reply cannot be read costs a restart, not the run. A
+    boot that fails, or that takes longer than `boot_timeout`, is not tried again: every program after it fails at
+    once with its reason."""
 
     READY = b"===PACEVAL-READY==="
     BEGIN = b"===PACEVAL-BEGIN==="
@@ -436,6 +438,27 @@ class PalcEval:
             _live.discard(proc)
         return code
 
+    def _ended(self) -> str:
+        """How the process ended once its output closed while it ran a program. It gets a moment to exit on its own
+        first, so a status this reports is the process's own, never that of the kill `stop` sends."""
+        try:
+            code = self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            code = None
+        self.stop()
+        if code is None:
+            return ("palc eval closed its output while running the program and was stopped when it had not exited 5s "
+                    "later")
+        if code < 0:
+            return f"palc eval was killed by signal {-code} while running the program"
+        return f"palc eval exited with status {code} while running the program"
+
+    def _final_stderr(self) -> bytes:
+        """The last lines palc wrote on stderr, once the process has been stopped and its reader has read them all."""
+        if self._err_reader is not None:
+            self._err_reader.join(timeout=5)
+        return self._stderr()
+
     def _start(self) -> str | None:
         """Boot palc: None once it is ready, otherwise what went wrong. After a failed boot, none is tried again."""
         with PalcEval._boot_lock:
@@ -501,13 +524,21 @@ class PalcEval:
             self.record(name, self.pid, time.monotonic() - started, "timeout")
             self.stop()
             return Run(None, b"", self._stderr())
-        status = item[1].status if item is not None and item[0] == "frame" else "died"
+        if item is None:
+            status = "ended"
+        elif item[0] != "frame":
+            status = "garbled"
+        else:
+            status = item[1].status
         self.record(name, self.pid, time.monotonic() - started, status)
-        if status == "died":
-            what = f" ({item[1].decode('utf-8', 'backslashreplace')})" if item is not None else ""
-            tail = self._stderr()
-            died = f"palc eval ended with status {self.stop()} while running the program{what}"
-            return Run(1, b"", tail + died.encode() + b"\n", died=died)
+        if status == "ended":  # the program ended the process, and its buffered output went with it
+            ended = self._ended()
+            return Run(1, b"", self._final_stderr(), cold=ended)
+        if status == "garbled":  # palc is still running but its replies can no longer be read
+            self.stop()
+            what = item[1].decode("utf-8", "backslashreplace").strip()
+            problem = f"palc eval sent a reply that cannot be read ({what}), so it was stopped\n"
+            return Run(1, b"", self._final_stderr() + problem.encode())
         frame, panics = item[1], self._stderr()
         if frame.status == "ok":
             return Run(0, frame.msgs + frame.out, frame.err + panics)
@@ -575,7 +606,7 @@ class WarmRunner:
         self.scratch = scratch
         self.lean: dict[str, Path | Run] = {}
         self.batches = 0
-        self.notes: dict[str, str] = {}  # by case name: why its verdict comes from a cold `pastalean run`
+        self.notes: dict[str, list[str]] = {}  # by case name: why its verdict comes from a cold `pastalean run`
         self.rss_log = rss_log
         self._rss_lock = threading.Lock()
         if rss_log is not None:
@@ -739,12 +770,14 @@ def run_cpython(case: Case, opts: Options) -> Run:
 def run_pastalean(case: Case, opts: Options) -> Run:
     """The case's program as `pastalean run` runs it: through the warm evaluator when there is one for its kind,
     otherwise as a command of its own. A program that ends the evaluator's process (`IO.Process.exit`, as a refusal
-    of the runtime does) takes its buffered output with it, so it is run again as a command of its own."""
+    of the runtime does) takes its buffered output with it, so it is run again as a command of its own; the note that
+    says so carries the end of what palc wrote on stderr, where a Lean panic or the memory cap shows."""
     if opts.warm is not None and case.kind in WARM_KINDS:
         got = opts.warm.run(case)
-        if not got.died:
+        if not got.cold:
             return got
-        opts.warm.notes[case.name] = f"note: {got.died}; this verdict is from a cold `pastalean run`"
+        palc_err = output_tail(got.err, "palc eval's stderr") if got.err.strip() else []
+        opts.warm.notes[case.name] = [f"note: {got.cold}; this verdict is from a cold `pastalean run`", *palc_err]
     heap = ["--heap"] if case.kind == "heap" else []
     return run([*opts.pastalean, "run", *heap, str(case.program)], ROOT, pastalean_env(), opts.timeout)
 
@@ -867,8 +900,8 @@ def verdict(case: Case, opts: Options) -> tuple[bool, list[str]]:
             good, lines = check_planted(case, opts)
         except Exception as e:  # noqa: BLE001
             good, lines = False, [f"harness error: {type(e).__name__}: {e}"]
-    note = opts.warm.notes.get(case.name) if opts.warm is not None else None
-    return good, ([note, *lines] if note else lines)
+    note = opts.warm.notes.get(case.name, []) if opts.warm is not None else []
+    return good, [*note, *lines]
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:

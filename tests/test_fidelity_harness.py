@@ -97,8 +97,10 @@ if verb == "run":
 # and answers in the frame format of PALC/PastaCheck.lean. A program holding `# stand-in: palc adds` gets an extra
 # line on stdout, one holding `# stand-in: palc hangs` never gets an answer, and one holding `# stand-in: palc dies`,
 # `# stand-in: palc exits 0` or `# stand-in: aborts` ends the process with status 3, 0 or 1 and no answer, as
-# `IO.Process.exit` ends palc while the program's output is still in its buffers. `pastalean run` (the stand-in
-# above) refuses a program holding `# stand-in: aborts` on stderr, as the runtime's own refusal does.
+# `IO.Process.exit` ends palc while the program's output is still in its buffers; `palc dies` writes a line on
+# stderr first. One holding `# stand-in: palc garbles` gets a line on stderr and a reply that is not a frame, and the
+# process goes on. `pastalean run` (the stand-in above) refuses a program holding `# stand-in: aborts` on stderr, as
+# the runtime's own refusal does.
 STAND_IN_PALC = f"""\
 import os
 import subprocess
@@ -123,7 +125,13 @@ for line in sys.stdin.buffer:
     if "# stand-in: palc hangs" in source:
         time.sleep(600)
     if "# stand-in: palc dies" in source:
+        print("the stand-in palc dies", file=sys.stderr, flush=True)
         sys.exit(3)
+    if "# stand-in: palc garbles" in source:
+        print("the stand-in palc garbles", file=sys.stderr, flush=True)
+        out.write(b"not a frame header\\n")
+        out.flush()
+        continue
     if "# stand-in: palc exits 0" in source:
         sys.exit(0)
     if "# stand-in: aborts" in source:
@@ -214,8 +222,14 @@ BESIDE = {
     "tests/fidelity_reject/signals.py": '# stand-in: refuse\n# stand-in: signal\nprint("anything")\n',
     "tests/fidelity_reject/signals.error": f"{REFUSAL}\n",
 }
-COLD_NOTE = ("     note: palc eval ended with status {} while running the program; this verdict is from a cold "
+COLD_NOTE = ("     note: palc eval exited with status {} while running the program; this verdict is from a cold "
              "`pastalean run`")
+GARBLED = {
+    "example_scripts/fidelity/garbled.py": '# stand-in: palc garbles\nprint("never answered")\n',
+    "example_scripts/fidelity/garbled.expected": "never answered\n",
+    "example_scripts/fidelity/garbled_next.py": 'print("answered by a new palc")\n',
+    "example_scripts/fidelity/garbled_next.expected": "answered by a new palc\n",
+}
 ENDS_PALC = {
     "example_scripts/fidelity/ends_with_status_0.py": '# stand-in: palc exits 0\nprint("printed before the exit")\n',
     "example_scripts/fidelity/ends_with_status_0.expected": "printed before the exit\n",
@@ -509,6 +523,23 @@ def test_warm_evaluator_restarts_after_a_hang_or_an_exit():
                          "RESULT: 2 passed, 1 failed, 3 total"])
     check("     pastalean run timed out after 10s" in out, "the hang is not reported as a timeout")
     check(COLD_NOTE.format(3) in out, "the exit is not reported")
+    at = out.index(COLD_NOTE.format(3))
+    expect(out[at + 1:at + 3], ["     palc eval's stderr (last 1 lines):", "     the stand-in palc dies"])
+    check(code == 1, f"exit status {code}")
+
+
+def test_a_garbled_reply_fails_with_palcs_stderr():
+    events: list[str] = []
+    code, out = run_harness(GARBLED, extra=("--warm",), events=events)
+    expect(out, ["FAIL example_scripts/fidelity/garbled",
+                 "     pastalean run exited with status 1",
+                 "     pastalean printed nothing",
+                 "     stderr (last 2 lines):",
+                 "     the stand-in palc garbles",
+                 "     palc eval sent a reply that cannot be read (not a frame header), so it was stopped",
+                 "ok   example_scripts/fidelity/garbled_next",
+                 "RESULT: 1 passed, 1 failed, 2 total"])
+    check(events.count("palc") == 2, f"palc started {events.count('palc')} times, expected twice")
     check(code == 1, f"exit status {code}")
 
 
