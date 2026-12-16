@@ -34,7 +34,9 @@ PIDFILE = "FIDELITY_SELF_CHECK_PIDFILE"
 EVENTS = "FIDELITY_SELF_CHECK_EVENTS"  # the stand-ins add a line here as batch or palc starts, as run starts and ends
 BATCH = "FIDELITY_SELF_CHECK_BATCH"    # "fails": the stand-in batch exits before it translates anything
 # What the stand-in palc does instead of booting: "fails" or "hangs" each time, "fails at start 2" on its second start
-# in the run only, "fails from start 2" on every start after the first.
+# in the run only, "fails from start 2" on every start after the first; "starts A B ..." does A on its first start in
+# the run, B on its second and so on, each one of "ok", "slow" (boots after a second), "fails" or "hangs", and "ok"
+# after the list.
 PALC_BOOT = "FIDELITY_SELF_CHECK_PALC_BOOT"
 SIGNAL = "FIDELITY_SELF_CHECK_SIGNAL"  # a file `translate` makes for `# stand-in: signal`; `palc waits` waits for it
 
@@ -140,12 +142,17 @@ if os.environ.get({EVENTS!r}):
         f.write("palc\\n")
     with open(os.environ[{EVENTS!r}], encoding="utf-8") as f:
         start = f.read().splitlines().count("palc")
-boot = os.environ.get({PALC_BOOT!r})
+boot = os.environ.get({PALC_BOOT!r}, "")
+if boot.startswith("starts "):
+    plan = boot.split()[1:]
+    boot = plan[start - 1] if 1 <= start <= len(plan) else "ok"
 if boot == "fails" or (boot == "fails at start 2" and start == 2) or (boot == "fails from start 2" and start >= 2):
     print("the stand-in palc cannot boot", file=sys.stderr)
     sys.exit(4)
-if os.environ.get({PALC_BOOT!r}) == "hangs":
+if boot == "hangs":
     time.sleep(600)
+if boot == "slow":
+    time.sleep(1)
 out = sys.stdout.buffer
 out.write(b"booting\\n===PACEVAL-READY=== %d\\n" % os.getpid())
 out.flush()
@@ -796,12 +803,31 @@ def test_a_restart_that_fails_twice_is_not_tried_again():
                          "FAIL example_scripts/fidelity/w2",
                          "ok   tests/fidelity_reject/refused",
                          "RESULT: 2 passed, 2 failed, 4 total"])
-    first = ("a restart failed twice in a row: palc eval exited with status 4 while booting: the stand-in palc cannot "
-             "boot")
+    exited = "palc eval exited with status 4 while booting: the stand-in palc cannot boot"
+    first = f"a restart failed twice in a row: first: {exited}; retry: {exited}"
     check(out.count(f"     {first}") == 1, f"{out.count(f'     {first}')} lines {first!r}, expected 1")
-    later = f"     not run: palc eval failed to boot earlier in this run ({first})"
-    check(out.count(later) == 1, f"{out.count(later)} lines {later!r}, expected 1")
+    later = f"     not run: palc eval failed to boot earlier in this run ({first})"[:150]  # a report line is cut at 200
+    check(sum(line.startswith(later) for line in out) == 1, f"lines starting {later!r}: not 1")
     check(events.count("palc") == 3, f"palc started {events.count('palc')} times, expected 3")
+    check(code == 1, f"exit status {code}")
+
+
+def test_a_retried_boot_waits_its_turn_and_keeps_both_reasons():
+    # Three workers boot in turn: the first boots (slowly, so the others are waiting), the second fails, and its retry
+    # comes after the third worker's boot, so the third boots and the retry is the start that hangs. The second
+    # worker had never booted, so its message says a boot, not a restart, failed, and it gives both reasons.
+    events: list[str] = []
+    code, out = run_harness(WARM_THREE, env=clean_env(**{PALC_BOOT: "starts slow fails ok hangs"}),
+                            extra=("--warm", "--warm-jobs", "3", "--boot-timeout", "3"), events=events)
+    lines = report(out)
+    warm_ok = [line for line in lines if line.startswith("ok   example_scripts/fidelity/w")]
+    warm_failed = [line for line in lines if line.startswith("FAIL example_scripts/fidelity/w")]
+    check(len(warm_ok) == 2 and len(warm_failed) == 1, f"the warm cases read {lines!r}, expected 2 ok and 1 FAIL")
+    expect(lines[-2:], ["ok   tests/fidelity_reject/refused", "RESULT: 3 passed, 1 failed, 4 total"])
+    exited = "palc eval exited with status 4 while booting: the stand-in palc cannot boot"
+    both = f"     a boot failed twice in a row: first: {exited}; retry: palc eval did not boot within 3s"
+    check(out.count(both) == 1, f"{out.count(both)} lines {both!r}, expected 1")
+    check(events.count("palc") == 4, f"palc started {events.count('palc')} times, expected 4")
     check(code == 1, f"exit status {code}")
 
 

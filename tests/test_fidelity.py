@@ -354,9 +354,9 @@ class BootState:
 class PalcEval:
     """One `palc eval --framed` process: it boots Mathlib once and then runs programs one at a time. A program that
     does not finish in time, that ends the process, or whose reply cannot be read costs a restart, not the run. A
-    boot fails when palc exits or takes longer than `boot_timeout`. When the run's first boot fails, or a restart
-    fails twice in a row, no palc is booted again: every program after it fails at once with its reason. A restart
-    that fails once is tried again."""
+    boot fails when palc exits or takes longer than `boot_timeout`. When the run's first boot fails, or a later boot
+    fails twice in a row, no palc is booted again: every program after it fails at once with its reason. A later boot
+    that fails once is tried again, after the workers already waiting to boot."""
 
     READY = b"===PACEVAL-READY==="
     BEGIN = b"===PACEVAL-BEGIN==="
@@ -372,6 +372,7 @@ class PalcEval:
         self.restart_every = restart_every
         self.record = record    # called with (case name, pid, seconds, status) after each program and boot
         self.boots = boots
+        self.booted = False     # whether this worker has booted palc before, so that its next boot is a restart
         self.proc: subprocess.Popen | None = None
         self.pid = 0            # palc's own process id, from its ready line
         self.frames: queue.Queue | None = None
@@ -474,23 +475,29 @@ class PalcEval:
 
     def _start(self) -> str | None:
         """Boot palc: None once it is ready, otherwise what went wrong. When the run's first boot fails, none is tried
-        again. A restart that fails after a boot has succeeded is tried once more at once, and if that fails too, none
-        is tried again."""
-        with PalcEval._boot_lock:
-            if _stopping.is_set():
-                return "interrupted"
-            if self.boots.failure is not None:
-                return f"not run: palc eval failed to boot earlier in this run ({self.boots.failure})"
-            problem = self._boot()
-            if problem is not None and self.boots.booted and not _stopping.is_set():
+        again. A boot that fails after palc has booted in this run is tried once more, and if that fails too, none is
+        tried again. The boot lock is let go between the two, so a worker already waiting to boot is not held up by
+        a retry that hangs: CPython's lock passes itself to a thread that has waited over a millisecond."""
+        first = None
+        while True:
+            with PalcEval._boot_lock:
+                if _stopping.is_set():
+                    return "interrupted"
+                if self.boots.failure is not None:
+                    return f"not run: palc eval failed to boot earlier in this run ({self.boots.failure})"
                 problem = self._boot()
-                if problem is not None:
-                    problem = f"a restart failed twice in a row: {problem}"
-            if problem is None:
-                self.boots.booted = True
-            elif not _stopping.is_set():
-                self.boots.failure = problem
-            return problem
+                if problem is None:
+                    self.boots.booted = self.booted = True
+                    return None
+                if first is None and self.boots.booted:
+                    first = problem
+                    continue
+                if first is not None:
+                    what = "a restart" if self.booted else "a boot"
+                    problem = f"{what} failed twice in a row: first: {first}; retry: {problem}"
+                if not _stopping.is_set():
+                    self.boots.failure = problem
+                return problem
 
     def _boot(self) -> str | None:
         started = time.monotonic()
@@ -981,7 +988,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                              "run at once (default 1)")
     parser.add_argument("--boot-timeout", type=float, default=300.0, metavar="SECONDS",
                         help="with --warm, limit for booting a palc process, in seconds; after the first boot of the "
-                             "run fails or runs out of time, or a restart does twice in a row, no palc process is "
+                             "run fails or runs out of time, or a later boot does twice in a row, no palc process is "
                              "started again (default 300)")
     parser.add_argument("--warm-restart", type=int, default=400, metavar="N",
                         help="with --warm, restart a palc process after N programs; 0 never (default 400)")
