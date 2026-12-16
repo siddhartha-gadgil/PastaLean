@@ -267,13 +267,17 @@ await into the pure position rather than letting a raw `IO _` leak — see `inli
   `.py`, heap cases included. PALC matches directory names at any depth. A case prints deterministic output only (no
   stdin, clock, randomness, or files). Under CPython `from contracts import *` resolves to a temporary copy of
   `src/transpile/contract_passta.py` (its markers assert, and `Result()` is `None`). Run
-  `uv run python tests/test_fidelity.py [--filter TEXT] [--jobs N] [--timeout SECONDS] [--pastalean CMD] [--list]`.
-  CI runs it as `--warm --planted --shard I/N`: `--warm` translates the `example_scripts/fidelity` programs in one
-  `pastalean batch --mode run` and runs each in a `lake exe palc eval --framed` process that boots Mathlib once;
-  `--planted` adds `tests/fidelity_planted/`, whose wrong expectations must fail; `--shard` deals every kind out
-  round-robin.
+  `uv run python tests/test_fidelity.py [--filter TEXT] [--jobs N] [--timeout SECONDS] [--pastalean CMD] [--list]
+  [--shard I/N] [--planted] [--warm [--palc CMD] [--warm-jobs N] [--boot-timeout SECONDS] [--warm-restart N]
+  [--translate-chunk N] [--warm-rss FILE]]`. CI runs it as `--warm --planted --jobs 2 --warm-jobs 1 --timeout 900`,
+  in one job with no shards: `--warm` translates the `example_scripts/fidelity` programs with
+  `pastalean batch --mode run --root-main` and runs each in a `lake exe palc eval --framed` process that boots Mathlib
+  once (a program that ends that process runs again as its own `pastalean run`), while the other kinds run `--jobs` at
+  a time beside it; `--planted` adds `tests/fidelity_planted/`, whose wrong expectations must fail, and a planted case
+  that does is reported as `XFAIL`. `--shard I/N` deals every kind out round-robin, for when one job is not enough.
 - **`tests/test_fidelity_harness.py`** - self-checks of that harness: planted cases in a scratch root, run against a
-  stand-in for pastalean, no Lean needed. Run `uv run python tests/test_fidelity_harness.py [--harness PATH]`.
+  stand-in for pastalean, with no Lean and no installed pastalean needed. Run
+  `uv run python tests/test_fidelity_harness.py [--harness PATH]`.
 
 ## Build / run quick reference
 

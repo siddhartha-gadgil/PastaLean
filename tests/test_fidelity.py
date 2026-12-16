@@ -37,7 +37,8 @@ agreeing with each other and both differing from the expectation, and the run fa
 none. A planted case that fails so is reported as `XFAIL`, one that does not as `FAIL`.
 
 Run with `uv run python tests/test_fidelity.py [--filter TEXT] [--jobs N] [--timeout SECONDS] [--pastalean CMD]
-[--list] [--shard I/N] [--planted] [--warm [--palc CMD] [--warm-jobs N] [--warm-rss FILE]]`.
+[--list] [--shard I/N] [--planted] [--warm [--palc CMD] [--warm-jobs N] [--boot-timeout SECONDS] [--warm-restart N]
+[--translate-chunk N] [--warm-rss FILE]]`.
 """
 
 from __future__ import annotations
