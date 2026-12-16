@@ -483,7 +483,7 @@ class WarmRunner:
                      "--summary", str(summary), "--quiet"], ROOT, pastalean_env(), timeout)
             try:
                 files = json.loads(summary.read_text(encoding="utf-8"))["files"]
-                records = {Path(rec["file"]).resolve(): rec for rec in files}
+                records = {(ROOT / rec["file"]).resolve(): rec for rec in files}  # batch ran in ROOT
             except (OSError, ValueError, KeyError, TypeError):
                 problem = "\n".join([f"{outcome(r, 'pastalean batch', timeout)} and wrote no summary",
                                      *output_tail(r.err)])

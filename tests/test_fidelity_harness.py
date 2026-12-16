@@ -28,9 +28,11 @@ PIDFILE = "FIDELITY_SELF_CHECK_PIDFILE"
 
 # The stand-in for pastalean: `translate` echoes the program on stdout, a program whose first line is
 # `# stand-in: refuse` is refused on stderr, and `run` otherwise runs the program under CPython. `batch` writes the
-# summary `--warm` reads, with each program's own source as its "Lean".
+# summary `--warm` reads, with each program's own source as its "Lean" and its path relative to the directory batch
+# runs in, as `pastalean batch` reports a path it was given that way.
 STAND_IN = f"""\
 import json
+import os
 import subprocess
 import sys
 
@@ -43,9 +45,9 @@ if verb == "batch":
         with open(program, encoding="utf-8") as f:
             source = f.read()
         if source.startswith("# stand-in: refuse"):
-            records.append({{"file": program, "status": "convert_fail", "error": {REFUSAL!r}}})
+            records.append({{"file": os.path.relpath(program), "status": "convert_fail", "error": {REFUSAL!r}}})
         else:
-            records.append({{"file": program, "status": "ok", "lean": source}})
+            records.append({{"file": os.path.relpath(program), "status": "ok", "lean": source}})
     with open(summary, "w", encoding="utf-8") as f:
         json.dump({{"files": records}}, f)
     sys.exit(0)
@@ -226,10 +228,11 @@ def harness_cmd(base: Path, root: Path, extra: tuple[str, ...] = (), timeout: in
 
 def run_harness(files: dict[str, str], env: dict[str, str] | None = None, extra: tuple[str, ...] = (),
                 timeout: int = 120) -> tuple[int, list[str]]:
-    """Run the harness copy to its end: its exit status and the lines of its standard output."""
+    """Run the harness copy to its end: its exit status and the lines of its standard output. It starts outside the
+    scratch root, so a path the harness resolves against its working directory instead of its root goes wrong."""
     with tempfile.TemporaryDirectory(prefix="fidelity-self-check-") as tmp:
         root = make_root(Path(tmp), files)
-        r = subprocess.run(harness_cmd(Path(tmp), root, extra, timeout), cwd=root, env=env or clean_env(),
+        r = subprocess.run(harness_cmd(Path(tmp), root, extra, timeout), cwd=tmp, env=env or clean_env(),
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
     return r.returncode, r.stdout.splitlines()
 
