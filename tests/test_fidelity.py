@@ -31,8 +31,9 @@ in one `pastalean batch --mode run` (one warm backend, the translation `pastalea
 their own commands. A program that ends that process, which loses the output it buffered, runs again as its own
 `pastalean run`, and a note under the case says so, with the end of what palc wrote on stderr; so does a program whose
 reply the end of palc's output cuts short. A reply of palc that arrives but cannot be read fails the case. When batch
-exits twice in a row before it finishes a program, the programs it has not translated run as their own `pastalean run`
-too, each with a note.
+exits twice in a row before it finishes a program, the next program is translated alone; if batch exits on that one
+too, the backend is taken to be broken, and those three programs and the ones it has not translated run as their own
+`pastalean run`, each with a note.
 
 `--shard I/N` runs the I-th of N slices of every kind. `--planted` adds the cases under
 `tests/fidelity_planted`, whose expectations are wrong on purpose: such a case must fail, with CPython and pastalean
@@ -653,12 +654,16 @@ class WarmRunner:
         Each program has `timeout` seconds from the end of the one before it (the first, from the start of batch),
         as a cold `pastalean run` has for it, read from the lines batch prints as it finishes each program. A batch
         that times out or ends without its summary fails only the program it was on; the others of its chunk are
-        translated again. When batch exits twice in a row before it finishes any program, which is what a backend
-        that cannot start does, the programs left are not translated: each runs as its own `pastalean run`. A batch
-        that times out does not count toward that, so two neighboring programs that hang cost only themselves."""
-        pending, exits = list(cases), 0
+        translated again. When batch exits twice in a row before it finishes any program, the next program is
+        translated alone. If batch finishes it, the two programs it exited on were the trouble, as when neighboring
+        programs crash the translator on one feature, and translation goes on. If batch exits on it too, which is
+        what a backend that cannot start does, the backend is taken to be broken: those three programs and the ones
+        left are not translated, and each runs as its own `pastalean run`. A batch that times out does not count
+        toward that, so two neighboring programs that hang cost only themselves."""
+        pending, exits, blamed = list(cases), 0, []
         while pending:
-            part, pending = pending[:chunk], pending[chunk:]
+            size = 1 if exits == 2 else chunk
+            part, pending = pending[:size], pending[size:]
             summary = self.scratch / f"batch-{self.batches:04d}.json"
             self.batches += 1
             wanted = {c.program.resolve() for c in part}
@@ -675,22 +680,28 @@ class WarmRunner:
                            "--root-main", "--summary", str(summary)], ROOT, pastalean_env(), timeout, progress)
             records = read_summary(summary)
             if records is not None:
-                exits = 0
+                exits, blamed = 0, []
                 for case in part:
                     self._take(case, records.get(case.program.resolve()))
                 continue
             done = [c for c in part if c.program.resolve() in finished]
             rest = [c for c in part if c.program.resolve() not in finished]
             why, tail = outcome(r, "pastalean batch", timeout), output_tail(r.err, "pastalean batch's stderr")
-            exits = exits + 1 if not done and r.code is not None else 0
+            if done or r.code is None:
+                exits, blamed = 0, []
+            else:
+                exits += 1
+            if exits == 3:
+                self._cold(blamed + rest + pending, "not translated warm: pastalean batch exited three times in a row "
+                                                    "before it finished any program, the third time given one program "
+                                                    f"alone ({why})")
+                return
             if not rest:
                 self._fail(part, [f"{why} and wrote no summary", *tail])
                 continue
             self._fail(rest[:1], [f"{why} before it finished this program", *tail])
-            if exits == 2:
-                self._cold(rest[1:] + pending, "not translated warm: pastalean batch exited twice in a row before it "
-                                               f"finished any program (the second time, {why})")
-                return
+            if exits:
+                blamed.append(rest[0])
             pending = done + rest[1:] + pending
 
     def _take(self, case: Case, rec: dict | None) -> None:
