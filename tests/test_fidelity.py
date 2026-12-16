@@ -28,7 +28,10 @@ directory, however the program spells the import.
 With `--warm`, the cases under `example_scripts/fidelity` do not start Lean per case. Their programs are translated
 in one `pastalean batch --mode run` (one warm backend, the translation `pastalean run` makes), and each program's
 `main` runs in a `palc eval --framed` process that boots Mathlib once (`PALC/PastaCheck.lean`); the other kinds keep
-their own commands. `--shard I/N` runs the I-th of N slices of every kind. `--planted` adds the cases under
+their own commands. A program that ends that process, which loses the output it buffered, runs again as its own
+`pastalean run`, and a note under the case says so.
+
+`--shard I/N` runs the I-th of N slices of every kind. `--planted` adds the cases under
 `tests/fidelity_planted`, whose expectations are wrong on purpose: such a case must fail, with CPython and pastalean
 agreeing with each other and both differing from the expectation, and the run fails if one does not, or if there is
 none. A planted case that fails so is reported as `XFAIL`, one that does not as `FAIL`.
@@ -88,6 +91,7 @@ class Run:
     code: int | None  # exit status; None when the command was killed at the timeout
     out: bytes
     err: bytes
+    died: str = ""    # from the warm evaluator: how the program ended its process, taking its output with it
 
 
 @dataclass(frozen=True)
@@ -501,8 +505,8 @@ class PalcEval:
         if status == "died":
             what = f" ({item[1].decode('utf-8', 'backslashreplace')})" if item is not None else ""
             tail = self._stderr()
-            return Run(1, b"", tail + f"palc eval ended with status {self.stop()} while running the program{what}\n"
-                       .encode())
+            died = f"palc eval ended with status {self.stop()} while running the program{what}"
+            return Run(1, b"", tail + died.encode() + b"\n", died=died)
         frame, panics = item[1], self._stderr()
         if frame.status == "ok":
             return Run(0, frame.msgs + frame.out, frame.err + panics)
@@ -570,6 +574,7 @@ class WarmRunner:
         self.scratch = scratch
         self.lean: dict[str, Path | Run] = {}
         self.batches = 0
+        self.notes: dict[str, str] = {}  # by case name: why its verdict comes from a cold `pastalean run`
         self.rss_log = rss_log
         self._rss_lock = threading.Lock()
         if rss_log is not None:
@@ -732,9 +737,13 @@ def run_cpython(case: Case, opts: Options) -> Run:
 
 def run_pastalean(case: Case, opts: Options) -> Run:
     """The case's program as `pastalean run` runs it: through the warm evaluator when there is one for its kind,
-    otherwise as a command of its own."""
+    otherwise as a command of its own. A program that ends the evaluator's process (`IO.Process.exit`, as a refusal
+    of the runtime does) takes its buffered output with it, so it is run again as a command of its own."""
     if opts.warm is not None and case.kind in WARM_KINDS:
-        return opts.warm.run(case)
+        got = opts.warm.run(case)
+        if not got.died:
+            return got
+        opts.warm.notes[case.name] = f"note: {got.died}; this verdict is from a cold `pastalean run`"
     heap = ["--heap"] if case.kind == "heap" else []
     return run([*opts.pastalean, "run", *heap, str(case.program)], ROOT, pastalean_env(), opts.timeout)
 
@@ -851,11 +860,14 @@ def verdict(case: Case, opts: Options) -> tuple[bool, list[str]]:
     """Whether the case did what it must (a real case passes, a planted one fails as planted), and the lines to show."""
     if case.kind != "planted":
         problems = check(case, opts)
-        return not problems, problems
-    try:
-        return check_planted(case, opts)
-    except Exception as e:  # noqa: BLE001
-        return False, [f"harness error: {type(e).__name__}: {e}"]
+        good, lines = not problems, problems
+    else:
+        try:
+            good, lines = check_planted(case, opts)
+        except Exception as e:  # noqa: BLE001
+            good, lines = False, [f"harness error: {type(e).__name__}: {e}"]
+    note = opts.warm.notes.get(case.name) if opts.warm is not None else None
+    return good, ([note, *lines] if note else lines)
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:

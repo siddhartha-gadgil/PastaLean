@@ -25,6 +25,7 @@ MARKERS = ROOT / "src" / "transpile" / "contract_passta.py"
 LIMITS = ROOT / "src" / "refute" / "limits.py"
 HARNESS = Path(__file__).resolve().parent / "test_fidelity.py"
 REFUSAL = "error: refused by the stand-in"
+ABORT = "error: stopped by the stand-in runtime"
 PIDFILE = "FIDELITY_SELF_CHECK_PIDFILE"
 EVENTS = "FIDELITY_SELF_CHECK_EVENTS"  # a file the stand-ins add a line to each time batch or palc starts
 BATCH = "FIDELITY_SELF_CHECK_BATCH"    # "fails": the stand-in batch exits before it translates anything
@@ -74,14 +75,19 @@ if verb == "translate":
 if source.startswith("# stand-in: refuse"):
     print({REFUSAL!r}, file=sys.stderr)
     sys.exit(1)
+if verb == "run" and "# stand-in: aborts" in source:
+    print({ABORT!r}, file=sys.stderr)
+    sys.exit(1)
 if verb == "run":
     sys.exit(subprocess.run([sys.executable, "-s", "-B", "-P", "-X", "utf8", program]).returncode)
 """
 
 # The stand-in for `palc eval --framed`: the "Lean" it is handed is the program's source, which it runs under CPython
 # and answers in the frame format of PALC/PastaCheck.lean. A program holding `# stand-in: palc adds` gets an extra
-# line on stdout, one holding `# stand-in: palc hangs` never gets an answer, and one holding `# stand-in: palc dies`
-# ends the process.
+# line on stdout, one holding `# stand-in: palc hangs` never gets an answer, and one holding `# stand-in: palc dies`,
+# `# stand-in: palc exits 0` or `# stand-in: aborts` ends the process with status 3, 0 or 1 and no answer, as
+# `IO.Process.exit` ends palc while the program's output is still in its buffers. `pastalean run` (the stand-in
+# above) refuses a program holding `# stand-in: aborts` on stderr, as the runtime's own refusal does.
 STAND_IN_PALC = f"""\
 import os
 import subprocess
@@ -107,6 +113,10 @@ for line in sys.stdin.buffer:
         time.sleep(600)
     if "# stand-in: palc dies" in source:
         sys.exit(3)
+    if "# stand-in: palc exits 0" in source:
+        sys.exit(0)
+    if "# stand-in: aborts" in source:
+        sys.exit(1)
     r = subprocess.run([sys.executable, "-s", "-B", "-X", "utf8", path], capture_output=True)
     stdout = r.stdout + (b"an extra line\\n" if "# stand-in: palc adds" in source else b"")
     status, detail = (b"ok", b"") if r.returncode == 0 else (b"exception", b"exit %d" % r.returncode)
@@ -182,6 +192,14 @@ STALLS = {
     "example_scripts/fidelity/stall_2_dies.expected": "never answered\n",
     "example_scripts/fidelity/stall_3_after.py": 'print("answered after two restarts")\n',
     "example_scripts/fidelity/stall_3_after.expected": "answered after two restarts\n",
+}
+COLD_NOTE = ("     note: palc eval ended with status {} while running the program; this verdict is from a cold "
+             "`pastalean run`")
+ENDS_PALC = {
+    "example_scripts/fidelity/ends_with_status_0.py": '# stand-in: palc exits 0\nprint("printed before the exit")\n',
+    "example_scripts/fidelity/ends_with_status_0.expected": "printed before the exit\n",
+    "example_scripts/fidelity/ends_with_a_refusal.py": '# stand-in: aborts\nprint("CPython finishes this program")\n',
+    "example_scripts/fidelity/ends_with_a_refusal.expected": "CPython finishes this program\n",
 }
 CHUNK_STALLS = {
     "example_scripts/fidelity/chunk_1.py": 'print("one")\n',
@@ -452,11 +470,25 @@ def test_warm_cases_run_in_the_evaluator():
 def test_warm_evaluator_restarts_after_a_hang_or_an_exit():
     code, out = run_harness(STALLS, extra=("--warm", "--jobs", "1"), timeout=10)
     expect(report(out), ["FAIL example_scripts/fidelity/stall_1_hangs",
-                         "FAIL example_scripts/fidelity/stall_2_dies",
+                         "ok   example_scripts/fidelity/stall_2_dies",
                          "ok   example_scripts/fidelity/stall_3_after",
-                         "RESULT: 1 passed, 2 failed, 3 total"])
+                         "RESULT: 2 passed, 1 failed, 3 total"])
     check("     pastalean run timed out after 10s" in out, "the hang is not reported as a timeout")
-    check("     palc eval ended with status 3 while running the program" in out, "the exit is not reported")
+    check(COLD_NOTE.format(3) in out, "the exit is not reported")
+    check(code == 1, f"exit status {code}")
+
+
+def test_a_program_that_ends_palc_is_checked_cold():
+    code, out = run_harness(ENDS_PALC, extra=("--warm",))
+    expect(out, ["FAIL example_scripts/fidelity/ends_with_a_refusal",
+                 COLD_NOTE.format(1),
+                 "     pastalean run exited with status 1",
+                 "     pastalean printed nothing",
+                 "     stderr (last 1 lines):",
+                 f"     {ABORT}",
+                 "ok   example_scripts/fidelity/ends_with_status_0",
+                 COLD_NOTE.format(0),
+                 "RESULT: 1 passed, 1 failed, 2 total"])
     check(code == 1, f"exit status {code}")
 
 
