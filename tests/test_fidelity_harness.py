@@ -28,6 +28,7 @@ REFUSAL = "error: refused by the stand-in"
 PIDFILE = "FIDELITY_SELF_CHECK_PIDFILE"
 EVENTS = "FIDELITY_SELF_CHECK_EVENTS"  # a file the stand-ins add a line to each time batch or palc starts
 BATCH = "FIDELITY_SELF_CHECK_BATCH"    # "fails": the stand-in batch exits before it translates anything
+PALC_BOOT = "FIDELITY_SELF_CHECK_PALC_BOOT"  # "fails" or "hangs": what the stand-in palc does instead of booting
 
 # The stand-in for pastalean: `translate` echoes the program on stdout, a program whose first line is
 # `# stand-in: refuse` is refused on stderr, and `run` otherwise runs the program under CPython. `batch` writes the
@@ -81,12 +82,20 @@ if verb == "run":
 # and answers in the frame format of PALC/PastaCheck.lean. A program holding `# stand-in: palc adds` gets an extra
 # line on stdout, one holding `# stand-in: palc hangs` never gets an answer, and one holding `# stand-in: palc dies`
 # ends the process.
-STAND_IN_PALC = """\
+STAND_IN_PALC = f"""\
 import os
 import subprocess
 import sys
 import time
 
+if os.environ.get({EVENTS!r}):
+    with open(os.environ[{EVENTS!r}], "a", encoding="utf-8") as f:
+        f.write("palc\\n")
+if os.environ.get({PALC_BOOT!r}) == "fails":
+    print("the stand-in palc cannot boot", file=sys.stderr)
+    sys.exit(4)
+if os.environ.get({PALC_BOOT!r}) == "hangs":
+    time.sleep(600)
 out = sys.stdout.buffer
 out.write(b"booting\\n===PACEVAL-READY=== %d\\n" % os.getpid())
 out.flush()
@@ -449,6 +458,31 @@ def test_warm_evaluator_restarts_after_a_hang_or_an_exit():
     check("     pastalean run timed out after 10s" in out, "the hang is not reported as a timeout")
     check("     palc eval ended with status 3 while running the program" in out, "the exit is not reported")
     check(code == 1, f"exit status {code}")
+
+
+def palc_boot_fails_once(mode: str, extra: tuple[str, ...], first: str) -> None:
+    """With the stand-in palc set to `mode`, the first warm case fails with `first`, the others at once with it, and
+    palc is started once."""
+    events: list[str] = []
+    code, out = run_harness(WARM_THREE, env=clean_env(**{PALC_BOOT: mode}), extra=("--warm", *extra), events=events)
+    expect(report(out), ["FAIL example_scripts/fidelity/w0",
+                         "FAIL example_scripts/fidelity/w1",
+                         "FAIL example_scripts/fidelity/w2",
+                         "ok   tests/fidelity_reject/refused",
+                         "RESULT: 1 passed, 3 failed, 4 total"])
+    later = f"     not run: palc eval failed to boot earlier in this run ({first})"
+    check(out.count(f"     {first}") == 1, f"{out.count(f'     {first}')} lines {first!r}, expected 1")
+    check(out.count(later) == 2, f"{out.count(later)} lines {later!r}, expected 2")
+    check(events.count("palc") == 1, f"palc started {events.count('palc')} times, expected once")
+    check(code == 1, f"exit status {code}")
+
+
+def test_a_failed_palc_boot_is_not_tried_again():
+    palc_boot_fails_once("fails", (), "palc eval exited with status 4 while booting: the stand-in palc cannot boot")
+
+
+def test_a_hanging_palc_boot_is_waited_for_once():
+    palc_boot_fails_once("hangs", ("--boot-timeout", "2"), "palc eval did not boot within 2s")
 
 
 def test_a_stalled_translation_costs_only_its_program():

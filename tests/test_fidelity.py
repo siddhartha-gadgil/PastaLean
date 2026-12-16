@@ -332,27 +332,39 @@ class Frame:
     detail: bytes   # the exception, or why there was nothing to run
 
 
+class BootState:
+    """What the palc processes of one run share: the first boot that failed, after which none is tried again."""
+
+    def __init__(self) -> None:
+        self.failure: str | None = None
+
+
 class PalcEval:
     """One `palc eval --framed` process: it boots Mathlib once and then runs programs one at a time. A program that
-    does not finish in time, or that ends the process, costs a restart, not the run."""
+    does not finish in time, or that ends the process, costs a restart, not the run. A boot that fails, or that takes
+    longer than `boot_timeout`, is not tried again: every program after it fails at once with its reason."""
 
     READY = b"===PACEVAL-READY==="
     BEGIN = b"===PACEVAL-BEGIN==="
     END = b"===PACEVAL-END===\n"
     _boot_lock = threading.Lock()  # concurrent Mathlib imports contend, so workers boot one at a time
 
-    def __init__(self, palc: list[str], timeout: float, restart_every: int, record):
+    def __init__(self, palc: list[str], timeout: float, boot_timeout: float, restart_every: int, record,
+                 boots: BootState):
         self.cmd = [sys.executable, "-I", "-c", CAPPED_EXEC, str(ROOT / "src" / "refute"), *palc, "eval", "--framed"]
         self.env = {**os.environ, "LEAN_BACKTRACE": "0"}
         self.timeout = timeout
+        self.boot_timeout = boot_timeout
         self.restart_every = restart_every
         self.record = record    # called with (case name, pid, seconds, status) after each program and boot
+        self.boots = boots
         self.proc: subprocess.Popen | None = None
         self.pid = 0            # palc's own process id, from its ready line
         self.frames: queue.Queue | None = None
         self.evals = 0
         self._err_lock = threading.Lock()
         self._err: collections.deque[bytes] = collections.deque(maxlen=MAX_TAIL_LINES)
+        self._err_reader: threading.Thread | None = None
 
     def _read_frames(self, proc: subprocess.Popen, frames: queue.Queue) -> None:
         """Reader thread: ("ready", pid), then ("frame", Frame) per program, ("garbled", text) if the reply cannot
@@ -420,32 +432,43 @@ class PalcEval:
         return code
 
     def _start(self) -> str | None:
-        """Boot palc: None once it is ready, otherwise what went wrong."""
+        """Boot palc: None once it is ready, otherwise what went wrong. After a failed boot, none is tried again."""
         with PalcEval._boot_lock:
             if _stopping.is_set():
                 return "interrupted"
-            started = time.monotonic()
-            try:
-                proc = subprocess.Popen(self.cmd, cwd=ROOT, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE, start_new_session=True)
-            except OSError as e:
-                return f"cannot start {self.cmd[0]}: {e}"
-            with _live_lock:
-                _live.add(proc)
-            self.proc, self.frames, self.evals = proc, queue.Queue(), 0
-            threading.Thread(target=self._read_frames, args=(proc, self.frames), daemon=True).start()
-            threading.Thread(target=self._read_stderr, args=(proc,), daemon=True).start()
-            try:
-                first = self.frames.get(timeout=self.timeout)
-            except queue.Empty:
-                self.stop()
-                return f"palc eval did not boot within {self.timeout:g}s"
-            if first is None or first[0] != "ready":
-                tail = self._stderr().decode("utf-8", "backslashreplace").strip()
-                return f"palc eval exited with status {self.stop()} while booting" + (f": {tail}" if tail else "")
-            self.pid = first[1]
-            self.record("<boot>", self.pid, time.monotonic() - started, "ready")
-            return None
+            if self.boots.failure is not None:
+                return f"not run: palc eval failed to boot earlier in this run ({self.boots.failure})"
+            problem = self._boot()
+            if problem is not None and not _stopping.is_set():
+                self.boots.failure = problem
+            return problem
+
+    def _boot(self) -> str | None:
+        started = time.monotonic()
+        try:
+            proc = subprocess.Popen(self.cmd, cwd=ROOT, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, start_new_session=True)
+        except OSError as e:
+            return f"cannot start {self.cmd[0]}: {e}"
+        with _live_lock:
+            _live.add(proc)
+        self.proc, self.frames, self.evals = proc, queue.Queue(), 0
+        threading.Thread(target=self._read_frames, args=(proc, self.frames), daemon=True).start()
+        self._err_reader = threading.Thread(target=self._read_stderr, args=(proc,), daemon=True)
+        self._err_reader.start()
+        try:
+            first = self.frames.get(timeout=self.boot_timeout)
+        except queue.Empty:
+            self.stop()
+            return f"palc eval did not boot within {self.boot_timeout:g}s"
+        if first is None or first[0] != "ready":
+            code = self.stop()
+            self._err_reader.join(timeout=5)  # the process has ended, so its stderr is closed
+            tail = self._stderr().decode("utf-8", "backslashreplace").strip()
+            return f"palc eval exited with status {code} while booting" + (f": {tail}" if tail else "")
+        self.pid = first[1]
+        self.record("<boot>", self.pid, time.monotonic() - started, "ready")
+        return None
 
     def run(self, lean: Path, name: str) -> Run:
         """Run the program in `lean` (a generated program with a root `main`) as `pastalean run` would."""
@@ -542,8 +565,8 @@ class WarmRunner:
     """Translates the warm cases' programs with `pastalean batch --mode run`, one warm backend per chunk, and runs
     each program's `main` in a pool of `palc eval --framed` processes."""
 
-    def __init__(self, palc: list[str], workers: int, timeout: float, restart_every: int, scratch: Path,
-                 rss_log: Path | None):
+    def __init__(self, palc: list[str], workers: int, timeout: float, boot_timeout: float, restart_every: int,
+                 scratch: Path, rss_log: Path | None):
         self.scratch = scratch
         self.lean: dict[str, Path | Run] = {}
         self.batches = 0
@@ -553,7 +576,8 @@ class WarmRunner:
             columns = "\t".join(f"{key.lower()}_kib" for key in RESIDENT_FIELDS)
             rss_log.write_text(f"case\tpid\t{columns}\tseconds\tstatus\n", encoding="utf-8")
         self.pool: queue.Queue[PalcEval] = queue.Queue()
-        self.all = [PalcEval(palc, timeout, restart_every, self._record) for _ in range(workers)]
+        boots = BootState()
+        self.all = [PalcEval(palc, timeout, boot_timeout, restart_every, self._record, boots) for _ in range(workers)]
         for worker in self.all:
             self.pool.put(worker)
 
@@ -854,6 +878,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="with --warm, the command that starts palc (default 'lake exe palc')")
     parser.add_argument("--warm-jobs", type=int, default=1, metavar="N",
                         help="with --warm, palc processes at once, each holding its own Mathlib (default 1)")
+    parser.add_argument("--boot-timeout", type=float, default=300.0, metavar="SECONDS",
+                        help="with --warm, limit for booting a palc process, in seconds; after a boot fails or runs "
+                             "out of time, no palc process is started again (default 300)")
     parser.add_argument("--warm-restart", type=int, default=400, metavar="N",
                         help="with --warm, restart a palc process after N programs; 0 never (default 400)")
     parser.add_argument("--translate-chunk", type=int, default=64, metavar="N",
@@ -869,6 +896,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--timeout must be positive")
     if args.warm_jobs < 1:
         parser.error("--warm-jobs must be at least 1")
+    if args.boot_timeout <= 0:
+        parser.error("--boot-timeout must be positive")
     if args.warm_restart < 0:
         parser.error("--warm-restart must not be negative")
     if args.translate_chunk < 1:
@@ -953,7 +982,8 @@ def main(argv: list[str] | None = None) -> int:
             return run_cases(cases, Options(args.pastalean, args.timeout, Path(shim_dir)), args.jobs)
         with tempfile.TemporaryDirectory(prefix="fidelity-warm-") as scratch:
             rss = Path(args.warm_rss).resolve() if args.warm_rss else None
-            warm = WarmRunner(args.palc, args.warm_jobs, args.timeout, args.warm_restart, Path(scratch), rss)
+            warm = WarmRunner(args.palc, args.warm_jobs, args.timeout, args.boot_timeout, args.warm_restart,
+                              Path(scratch), rss)
             try:
                 try:
                     warm.translate([c for c in cases if c.kind in WARM_KINDS], args.pastalean, args.timeout,
