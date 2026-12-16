@@ -279,6 +279,16 @@ SUMMARY_LOST = {
        [(1, "_crashes", "one"), (2, "", "two"), (3, "_stalls", "three"), (4, "_crashes", "four"), (5, "", "five"),
         (6, "", "six")]},
 }
+# Neighbors that share a feature which crashes, or hangs, the translator, and two programs after them.
+FEATURE_CRASHES = {
+    **{f"example_scripts/fidelity/feature_{i}_crashes.py": f'# stand-in: batch crashes\nprint("{i}")\n'
+       for i in (1, 2)},
+    **{f"example_scripts/fidelity/feature_{i}_crashes.expected": f"{i}\n" for i in (1, 2)},
+    **{f"example_scripts/fidelity/feature_{i}.py": f'print("{i}")\n' for i in (3, 4)},
+    **{f"example_scripts/fidelity/feature_{i}.expected": f"{i}\n" for i in (3, 4)},
+}
+FEATURE_HANGS = {name.replace("crashes", "hangs"): text.replace("batch crashes", "batch hangs")
+                 for name, text in FEATURE_CRASHES.items()}
 WARM_THREE = {**{f"example_scripts/fidelity/w{i}.py": f'print("{i}")\n' for i in range(3)},
               **{f"example_scripts/fidelity/w{i}.expected": f"{i}\n" for i in range(3)},
               "tests/fidelity_reject/refused.py": '# stand-in: refuse\nprint("anything")\n',
@@ -693,20 +703,54 @@ def test_a_batch_that_finishes_its_programs_ends_a_run_of_stalls():
     check(code == 1, f"exit status {code}")
 
 
-def test_a_batch_that_fails_twice_at_its_start_stops_translating():
+def cold_after_two_exits(status: int) -> str:
+    return ("     note: not translated warm: pastalean batch exited twice in a row before it finished any program (the "
+            f"second time, pastalean batch exited with status {status}); this verdict is from a cold `pastalean run`")
+
+
+def test_a_batch_that_fails_twice_at_its_start_leaves_the_rest_to_cold_runs():
     events: list[str] = []
     code, out = run_harness(WARM_THREE, env=clean_env(**{BATCH: "fails"}), extra=("--warm",), events=events)
     expect(report(out), ["FAIL example_scripts/fidelity/w0",
                          "FAIL example_scripts/fidelity/w1",
-                         "FAIL example_scripts/fidelity/w2",
+                         "ok   example_scripts/fidelity/w2",
                          "ok   tests/fidelity_reject/refused",
-                         "RESULT: 1 passed, 3 failed, 4 total"])
+                         "RESULT: 2 passed, 2 failed, 4 total"])
     first = "     pastalean batch exited with status 2 before it finished this program"
-    rest = ("     not translated: pastalean batch failed twice in a row before it finished any program (the second "
-            "time, pastalean batch exited with status 2)")
-    check(out.count(first) == 1, f"{out.count(first)} lines {first!r}, expected 1")
-    check(out.count(rest) == 2, f"{out.count(rest)} lines {rest!r}, expected 2")
+    check(out.count(first) == 2, f"{out.count(first)} lines {first!r}, expected 2")
+    check(out.count(cold_after_two_exits(2)) == 1, f"{out.count(cold_after_two_exits(2))} cold-run notes, expected 1")
     check(events.count("batch") == 2, f"{events.count('batch')} batch runs, expected 2")
+    check(code == 1, f"exit status {code}")
+
+
+def test_two_neighbors_that_crash_batch_leave_the_rest_to_cold_runs():
+    events: list[str] = []
+    code, out = run_harness(FEATURE_CRASHES, extra=("--warm",), events=events)
+    expect(report(out), ["FAIL example_scripts/fidelity/feature_1_crashes",
+                         "FAIL example_scripts/fidelity/feature_2_crashes",
+                         "ok   example_scripts/fidelity/feature_3",
+                         "ok   example_scripts/fidelity/feature_4",
+                         "RESULT: 2 passed, 2 failed, 4 total"])
+    crashed = "     pastalean batch exited with status 3 before it finished this program"
+    check(out.count(crashed) == 2, f"{out.count(crashed)} lines {crashed!r}, expected 2")
+    check(out.count(cold_after_two_exits(3)) == 2, f"{out.count(cold_after_two_exits(3))} cold-run notes, expected 2")
+    check(events.count("batch") == 2, f"{events.count('batch')} batch runs, expected 2")
+    check(code == 1, f"exit status {code}")
+
+
+def test_two_neighbors_that_hang_batch_cost_only_themselves():
+    events: list[str] = []
+    code, out = run_harness(FEATURE_HANGS, extra=("--warm",), timeout=8, events=events)
+    expect(report(out), ["FAIL example_scripts/fidelity/feature_1_hangs",
+                         "FAIL example_scripts/fidelity/feature_2_hangs",
+                         "ok   example_scripts/fidelity/feature_3",
+                         "ok   example_scripts/fidelity/feature_4",
+                         "RESULT: 2 passed, 2 failed, 4 total"])
+    hung = "     pastalean batch timed out after 8s before it finished this program"
+    check(out.count(hung) == 2, f"{out.count(hung)} lines {hung!r}, expected 2")
+    check(not any("note:" in line or "not translated" in line for line in out),
+          "a program after the two hangs was not translated warm")
+    check(events.count("batch") == 3, f"{events.count('batch')} batch runs, expected 3")
     check(code == 1, f"exit status {code}")
 
 

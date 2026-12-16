@@ -30,7 +30,8 @@ in one `pastalean batch --mode run` (one warm backend, the translation `pastalea
 `main` runs in a `palc eval --framed` process that boots Mathlib once (`PALC/PastaCheck.lean`); the other kinds keep
 their own commands. A program that ends that process, which loses the output it buffered, runs again as its own
 `pastalean run`, and a note under the case says so, with the end of what palc wrote on stderr. A reply of palc that
-cannot be read fails the case.
+cannot be read fails the case. When batch exits twice in a row before it finishes a program, the programs it has not
+translated run as their own `pastalean run` too, each with a note.
 
 `--shard I/N` runs the I-th of N slices of every kind. `--planted` adds the cases under
 `tests/fidelity_planted`, whose expectations are wrong on purpose: such a case must fail, with CPython and pastalean
@@ -645,9 +646,10 @@ class WarmRunner:
         Each program has `timeout` seconds from the end of the one before it (the first, from the start of batch),
         as a cold `pastalean run` has for it, read from the lines batch prints as it finishes each program. A batch
         that times out or ends without its summary fails only the program it was on; the others of its chunk are
-        translated again. When batch fails twice in a row before it finishes any program, every program left fails
-        with it."""
-        pending, stalled = list(cases), 0
+        translated again. When batch exits twice in a row before it finishes any program, which is what a backend
+        that cannot start does, the programs left are not translated: each runs as its own `pastalean run`. A batch
+        that times out does not count toward that, so two neighboring programs that hang cost only themselves."""
+        pending, exits = list(cases), 0
         while pending:
             part, pending = pending[:chunk], pending[chunk:]
             summary = self.scratch / f"batch-{self.batches:04d}.json"
@@ -666,22 +668,22 @@ class WarmRunner:
                            "--root-main", "--summary", str(summary)], ROOT, pastalean_env(), timeout, progress)
             records = read_summary(summary)
             if records is not None:
-                stalled = 0
+                exits = 0
                 for case in part:
                     self._take(case, records.get(case.program.resolve()))
                 continue
             done = [c for c in part if c.program.resolve() in finished]
             rest = [c for c in part if c.program.resolve() not in finished]
             why, tail = outcome(r, "pastalean batch", timeout), output_tail(r.err, "pastalean batch's stderr")
-            stalled = 0 if done else stalled + 1
+            exits = exits + 1 if not done and r.code is not None else 0
             if not rest:
                 self._fail(part, [f"{why} and wrote no summary", *tail])
                 continue
-            if stalled == 2:
-                self._fail(rest + pending, ["not translated: pastalean batch failed twice in a row before it finished "
-                                            f"any program (the second time, {why})", *tail])
-                return
             self._fail(rest[:1], [f"{why} before it finished this program", *tail])
+            if exits == 2:
+                self._cold(rest[1:] + pending, "not translated warm: pastalean batch exited twice in a row before it "
+                                               f"finished any program (the second time, {why})")
+                return
             pending = done + rest[1:] + pending
 
     def _take(self, case: Case, rec: dict | None) -> None:
@@ -698,6 +700,10 @@ class WarmRunner:
     def _fail(self, cases: list[Case], lines: list[str]) -> None:
         for case in cases:
             self.lean[case.name] = Run(1, b"", "\n".join(lines).encode() + b"\n")
+
+    def _cold(self, cases: list[Case], why: str) -> None:
+        for case in cases:
+            self.lean[case.name] = Run(1, b"", b"", cold=why)
 
     def run(self, case: Case) -> Run:
         lean = self.lean.get(case.name)
@@ -783,7 +789,8 @@ def run_pastalean(case: Case, opts: Options) -> Run:
     """The case's program as `pastalean run` runs it: through the warm evaluator when there is one for its kind,
     otherwise as a command of its own. A program that ends the evaluator's process (`IO.Process.exit`, as a refusal
     of the runtime does) takes its buffered output with it, so it is run again as a command of its own; the note that
-    says so carries the end of what palc wrote on stderr, where a Lean panic or the memory cap shows."""
+    says so carries the end of what palc wrote on stderr, where a Lean panic or the memory cap shows. A program that
+    `pastalean batch` gave up on translating runs as a command of its own too."""
     if opts.warm is not None and case.kind in WARM_KINDS:
         got = opts.warm.run(case)
         if not got.cold:
