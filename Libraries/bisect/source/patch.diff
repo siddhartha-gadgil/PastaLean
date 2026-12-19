@@ -1,0 +1,47 @@
+--- a/bisect.py	2026-11-24 14:43:10.992465096 +0530
++++ b/bisect.py	2026-11-24 14:43:11.001356824 +0530
+@@ -1,7 +1,13 @@
+ """Bisection algorithms."""
+ 
++from typing import Callable, TypeVar
+ 
+-def insort_right(a, x, lo=0, hi=None, *, key=None):
++T = TypeVar("T")
++K = TypeVar("K")
++
++
++def insort_right(a: list[T], x: T, lo: int = 0, hi: int | None = None, *,
++        key: Callable[[T], K] | None = None) -> None:
+     """Insert item x in list a, and keep it sorted assuming a is sorted.
+ 
+     If x is already in a, insert it to the right of the rightmost x.
+@@ -18,7 +24,8 @@
+     a.insert(lo, x)
+ 
+ 
+-def bisect_right(a, x, lo=0, hi=None, *, key=None):
++def bisect_right(a: list[T], x: K, lo: int = 0, hi: int | None = None, *,
++        key: Callable[[T], K] | None = None) -> int:
+     """Return the index where to insert item x in list a, assuming a is sorted.
+ 
+     The return value i is such that all e in a[:i] have e <= x, and all e in
+@@ -54,7 +61,8 @@
+     return lo
+ 
+ 
+-def insort_left(a, x, lo=0, hi=None, *, key=None):
++def insort_left(a: list[T], x: T, lo: int = 0, hi: int | None = None, *,
++        key: Callable[[T], K] | None = None) -> None:
+     """Insert item x in list a, and keep it sorted assuming a is sorted.
+ 
+     If x is already in a, insert it to the left of the leftmost x.
+@@ -71,7 +79,8 @@
+         lo = bisect_left(a, key(x), lo, hi, key=key)
+     a.insert(lo, x)
+ 
+-def bisect_left(a, x, lo=0, hi=None, *, key=None):
++def bisect_left(a: list[T], x: K, lo: int = 0, hi: int | None = None, *,
++        key: Callable[[T], K] | None = None) -> int:
+     """Return the index where to insert item x in list a, assuming a is sorted.
+ 
+     The return value i is such that all e in a[:i] have e < x, and all e in

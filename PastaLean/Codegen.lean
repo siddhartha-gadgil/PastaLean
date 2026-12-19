@@ -127,6 +127,8 @@ def withRunSuffix (name : String) : IO String := return name ++ (← getRunSuffi
 /-- Append the run-twin suffix to a *reference* only when it names a user function/class (so locals
 and library names are untouched). -/
 def suffixIfUserName (name : String) : IO String := do
+  -- a generic type parameter (`T = TypeVar("T")`, read `__tv__T` by the driver) is just `T`
+  if name.startsWith "__tv__" then return (name.drop 6).toString
   let names ← userNamesRef.get
   -- A class-library name (`date!lib`) is compiled with both twins, so the run twin is `date'rn`
   -- in every runnable translation, `--mode run` included.

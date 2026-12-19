@@ -129,7 +129,7 @@ def shortest_gap := fun (nums : List Int) ↦
           q := PastaLean.pyPopLeftRest q
           ans := PastaLean.pyMin [ans, i -ₚ p'_popv_1]
         q := PastaLean.pyAppend q i
-      let p'_ret_1 := if ans = inf then -(1 : Int) else ans
+      let p'_ret_1 := if ans = inf then (-(1 : Int) : Int) else ans
       return p'_ret_1)
 
 attribute [simp, taste_ingr] shortest_gap
@@ -145,7 +145,7 @@ def shortest_gap'rn := fun (nums : List Int) ↦
           q := PastaLean.pyPopLeftRest q
           ans := PastaLean.pyMin [ans, i -ₚ p'_popv_1]
         q := PastaLean.pyAppend q i
-      let p'_ret_1 := if ans == inf then -(1 : Int) else ans
+      let p'_ret_1 := if ans == inf then (-(1 : Int) : Int) else ans
       return p'_ret_1)
 
 def main' :=

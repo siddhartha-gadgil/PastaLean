@@ -512,26 +512,6 @@ partial def exprKey (j : Json) : String :=
     | j => j
   (go j).compress
 
-/-- `e` when `t` tests `e is not None` (also `not (e is None)`). -/
-def notNoneTest? (t : Json) : Option Json :=
-  let isTest (op : String) (c : Json) : Option Json :=
-    if nodeTypeOf c == some "Compare" && (c.getObjValAs? String "op").toOption == some op
-        && (getField c "right").any isNoneConst then getField c "left" else none
-  match nodeTypeOf t with
-  | some "Compare" => isTest "isnot" t
-  | some "UnaryOp" => if (t.getObjValAs? String "op").toOption == some "not" then (getField t "operand").bind (isTest "is") else none
-  | _ => none
-
-/-- `e` when `t` tests `e is None` (also `not (e is not None)`). -/
-def noneTest? (t : Json) : Option Json :=
-  let isTest (op : String) (c : Json) : Option Json :=
-    if nodeTypeOf c == some "Compare" && (c.getObjValAs? String "op").toOption == some op
-        && (getField c "right").any isNoneConst then getField c "left" else none
-  match nodeTypeOf t with
-  | some "Compare" => isTest "is" t
-  | some "UnaryOp" => if (t.getObjValAs? String "op").toOption == some "not" then (getField t "operand").bind (isTest "isnot") else none
-  | _ => none
-
 /-- Stamp `_or_default` on each occurrence of the expression `key` in `j`. -/
 partial def markOccurrences (key : String) (j : Json) : Json :=
   if (nodeTypeOf j == some "Name" || nodeTypeOf j == some "Attribute") && exprKey j == key then

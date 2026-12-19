@@ -90,7 +90,8 @@ def grow_while_reading := fun (xs : List Int) ↦
       for i in (PastaLean.pyRange (PastaLean.pyLen xs)) do
         s := s +ₚ xs⦋i⦌
         xs := PastaLean.pyAppend xs s
-      return s)
+      let p'_ret_1 := (s, xs)
+      return p'_ret_1)
 
 attribute [simp, taste_ingr] grow_while_reading
 
@@ -103,7 +104,8 @@ def grow_while_reading'rn := fun (xs : List Int) ↦
       for i in (PastaLean.pyRange (PastaLean.pyLen xs)) do
         s := s +ₚ xs⦋i⦌
         xs := PastaLean.pyAppend xs s
-      return s)
+      let p'_ret_1 := (s, xs)
+      return p'_ret_1)
 
 def store_through_index := fun (xs : List Int) ↦
   Id.run
@@ -112,7 +114,8 @@ def store_through_index := fun (xs : List Int) ↦
       -- An indexed STORE also invalidates the refinement's reasoning about `xs`.
       for i in (PastaLean.pyRange (PastaLean.pyLen xs)) do
         xs := PastaLean.pySetItem xs i (xs⦋i⦌ *ₚ (2 : Int))
-      return xs)
+      let p'_ret_1 := (xs, xs)
+      return p'_ret_1)
 
 attribute [simp, taste_ingr] store_through_index
 
@@ -123,7 +126,8 @@ def store_through_index'rn := fun (xs : List Int) ↦
       -- An indexed STORE also invalidates the refinement's reasoning about `xs`.
       for i in (PastaLean.pyRange (PastaLean.pyLen xs)) do
         xs := PastaLean.pySetItem xs i (xs⦋i⦌ *ₚ (2 : Int))
-      return xs)
+      let p'_ret_1 := (xs, xs)
+      return p'_ret_1)
 
 def shifted_reads := fun (xs : List Int) ↦
   Id.run
@@ -219,8 +223,16 @@ def main' :=
       let _ ←
         PastaLean.ProofMode.pyPrintProof
             [pyPrintArg (grid_sum [[(1 : Int), (2 : Int)], [(3 : Int), (4 : Int), (5 : Int)]])]
-      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (grow_while_reading [(1 : Int), (2 : Int)])]
-      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (store_through_index [(1 : Int), (2 : Int), (3 : Int)])]
+      let p'_unpack_value_1 := grow_while_reading [(1 : Int), (2 : Int)]
+      let p'_unpack_pair_1 := p'_unpack_value_1
+      let mut __mut_1 : Int := Prod.fst p'_unpack_pair_1
+      let mut _ : List Int := Prod.snd p'_unpack_pair_1
+      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg __mut_1]
+      let p'_unpack_value_2 := store_through_index [(1 : Int), (2 : Int), (3 : Int)]
+      let p'_unpack_pair_2 := p'_unpack_value_2
+      let mut __mut_2 : List Int := Prod.fst p'_unpack_pair_2
+      _ := Prod.snd p'_unpack_pair_2
+      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg __mut_2]
       let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (shifted_reads data)]
       let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (shadowed_index data)]
       let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (aliased_len data)]
@@ -235,8 +247,16 @@ def main''rn :=
       let _ ← pyPrintIO [pyPrintArg (total'rn data)]
       let _ ← pyPrintIO [pyPrintArg (pairwise_max'rn data)]
       let _ ← pyPrintIO [pyPrintArg (grid_sum'rn [[(1 : Int), (2 : Int)], [(3 : Int), (4 : Int), (5 : Int)]])]
-      let _ ← pyPrintIO [pyPrintArg (grow_while_reading'rn [(1 : Int), (2 : Int)])]
-      let _ ← pyPrintIO [pyPrintArg (store_through_index'rn [(1 : Int), (2 : Int), (3 : Int)])]
+      let p'_unpack_value_1 := grow_while_reading'rn [(1 : Int), (2 : Int)]
+      let p'_unpack_pair_1 := p'_unpack_value_1
+      let mut __mut_1 : Int := Prod.fst p'_unpack_pair_1
+      let mut _ : List Int := Prod.snd p'_unpack_pair_1
+      let _ ← pyPrintIO [pyPrintArg __mut_1]
+      let p'_unpack_value_2 := store_through_index'rn [(1 : Int), (2 : Int), (3 : Int)]
+      let p'_unpack_pair_2 := p'_unpack_value_2
+      let mut __mut_2 : List Int := Prod.fst p'_unpack_pair_2
+      _ := Prod.snd p'_unpack_pair_2
+      let _ ← pyPrintIO [pyPrintArg __mut_2]
       let _ ← pyPrintIO [pyPrintArg (shifted_reads'rn data)]
       let _ ← pyPrintIO [pyPrintArg (shadowed_index'rn data)]
       let _ ← pyPrintIO [pyPrintArg (aliased_len'rn data)]

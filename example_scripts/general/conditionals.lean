@@ -151,7 +151,7 @@ def hoist_partial_branch := fun (c : Int) ↦
       if h_1 : c > (0 : Int) then 
         total := c *ₚ (2 : Int)
       else
-        total := -(1 : Int)
+        total := (-(1 : Int) : Int)
       return total)
 
 attribute [simp, taste_ingr] hoist_partial_branch
@@ -165,7 +165,7 @@ def hoist_partial_branch'rn := fun (c : Int) ↦
       if h_1 : c > (0 : Int) then 
         total := c *ₚ (2 : Int)
       else
-        total := -(1 : Int)
+        total := (-(1 : Int) : Int)
       return total)
 
 end PastaLean.User.Root

@@ -85,6 +85,15 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
 
 ## Libraries
 
+- **Libraries from CPython sources** (`docs/libraries.md`, `pastalean libraries vendor|build|test`):
+  `bisect` and `heapq` build from CPython 3.14.7 and pass the differential test. Next: the conversion
+  (point each `Mapping.lean` at `Generated/`, delete the hand-written definitions, keep the type
+  behaviours), then `json` (decoder/encoder/scanner, several modules), `_pydatetime`, `operator`,
+  `string`, `functools`, `collections` (pure parts). `heapq`'s `merge` (generators over `*iterables`),
+  `nsmallest`/`nlargest` (iterators, `key`) are excluded for now. C-backed libraries stay hand-written.
+- **`IndexError` as an exception in the runnable twin**: an out-of-range access records a runtime error
+  and goes on (`heappop([])` returns a default); `pastalean libraries test` reports such calls as gaps.
+
 - **`zoneinfo`**: `ZoneInfo("America/New_York")` via `Std.Time`'s tz database. Needs `datetime`'s
   time zone to become "offset at an instant" (a `tzinfo` with rules), `utcoffset(dt)`/`tzname(dt)`
   taking the datetime, `fold` for ambiguous local times, and an opaque rules value in the provable twin.

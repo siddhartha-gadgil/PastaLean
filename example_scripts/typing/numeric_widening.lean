@@ -29,7 +29,7 @@ def car_fleet := fun (target : Int) ↦ fun (position : List Int) ↦ fun (speed
         PastaLean.pySortBy (fun (i : Int) ↦ position⦋i⦌) false (PastaLean.pyRange (PastaLean.pyLen position))
       let mut ans : Int := (0 : Int)
       let mut pre := (0 : Rat)
-      for i in (PastaLean.pyIter (PastaLean.pySlice idx none none (some (-(1 : Int))))) do
+      for i in (PastaLean.pyIter (PastaLean.pySlice idx none none (some (-(1 : Int) : Int)))) do
         let mut t := (target -ₚ position⦋i⦌) /ₚ speed⦋i⦌
         if h_1 : t > pre then 
           ans := ans +ₚ (1 : Int)
@@ -45,7 +45,7 @@ def car_fleet'rn := fun (target : Int) ↦ fun (position : List Int) ↦ fun (sp
         PastaLean.pySortBy (fun (i : Int) ↦ position⦋i⦌) false (PastaLean.pyRange (PastaLean.pyLen position))
       let mut ans : Int := (0 : Int)
       let mut pre := (0 : Float)
-      for i in (PastaLean.pyIter (PastaLean.pySlice idx none none (some (-(1 : Int))))) do
+      for i in (PastaLean.pyIter (PastaLean.pySlice idx none none (some (-(1 : Int) : Int)))) do
         let mut t := PastaLean.pyTrueDiv (target -ₚ position⦋i⦌) speed⦋i⦌
         if h_1 : t > pre then 
           ans := ans +ₚ (1 : Int)

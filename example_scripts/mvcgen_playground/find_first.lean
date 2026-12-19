@@ -20,7 +20,7 @@ def find_first := fun (xs : List Int) ↦ fun (k : Int) ↦
       let _ := Libraries.passta.pyPassInvariant !(PastaLean.pyContains (PastaLean.pySlice xs none (some i) none) k)
       if h_1 : PastaLean.pyListGetProof xs i (PastaLean.pyRange_len_bound_of_eq rfl hb'i) = k then 
         return i
-    let p'_ret_1 := -(1 : Int)
+    let p'_ret_1 := (-(1 : Int) : Int)
     return p'_ret_1 : Id _)
 
 theorem find_first_spec : ⦃⌜True⌝⦄ find_first xs k ⦃⇓_ => ⌜True⌝⦄ :=
@@ -35,7 +35,7 @@ def find_first'rn := fun (xs : List Int) ↦ fun (k : Int) ↦
         let _ := Libraries.passta.pyPassInvariant !(PastaLean.pyContains (PastaLean.pySlice xs none (some i) none) k)
         if h_1 : PastaLean.pyListGetProof xs i (PastaLean.pyRange_len_bound_of_eq rfl hb'i) == k then 
           return i
-      let p'_ret_1 := -(1 : Int)
+      let p'_ret_1 := (-(1 : Int) : Int)
       return p'_ret_1)
 
 end PastaLean.User.Root

@@ -25,7 +25,8 @@ iteration — the tuple itself is never rewritten to a list.
 def neighbours := fun (i : Int) ↦ fun (j : Int) ↦
   Id.run
     (do
-      let mut dirs : Int × Int × Int × Int × Int := (-(1 : Int), ((0 : Int), ((1 : Int), ((0 : Int), -(1 : Int)))))
+      let mut dirs : Int × Int × Int × Int × Int :=
+        ((-(1 : Int) : Int), ((0 : Int), ((1 : Int), ((0 : Int), (-(1 : Int) : Int)))))
       let mut out : List (Int × Int) := []
       for p'_pair_1 in (PastaLean.pyIter (Libraries.itertools.pyPairwise dirs)) do
         let a := Prod.fst p'_pair_1
@@ -38,7 +39,8 @@ attribute [simp, taste_ingr] neighbours
 def neighbours'rn := fun (i : Int) ↦ fun (j : Int) ↦
   Id.run
     (do
-      let mut dirs : Int × Int × Int × Int × Int := (-(1 : Int), ((0 : Int), ((1 : Int), ((0 : Int), -(1 : Int)))))
+      let mut dirs : Int × Int × Int × Int × Int :=
+        ((-(1 : Int) : Int), ((0 : Int), ((1 : Int), ((0 : Int), (-(1 : Int) : Int)))))
       let mut out : List (Int × Int) := []
       for p'_pair_1 in (PastaLean.pyIter (Libraries.itertools.pyPairwise dirs)) do
         let a := Prod.fst p'_pair_1

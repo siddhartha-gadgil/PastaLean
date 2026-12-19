@@ -64,7 +64,7 @@ noncomputable def find_nearest_neighbor := fun (target : List Int) ↦ fun (data
         -- The minimum is one of the computed distances.
         let _ := Libraries.passta.pyPassAssert (PastaLean.pyContains distances min_dist)
         -- Find the index of the minimum distance with an explicit loop + break
-        let mut min_index : Int := -(1 : Int)
+        let mut min_index : Int := (-(1 : Int) : Int)
         for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate distances)) do
           let i := Prod.fst p'_pair_1
           let d := Prod.snd p'_pair_1
@@ -78,7 +78,7 @@ noncomputable def find_nearest_neighbor := fun (target : List Int) ↦ fun (data
       catch caught =>
         if PastaLean.pyExcIsA caught "ValueError" then 
           -- Fallback when a point has the wrong number of dimensions
-          let p'_ret_2 := (-(1.0 : Real), [])
+          let p'_ret_2 := ((-(1.0 : Real) : Int), [])
           return p'_ret_2
         else
           throw caught) :
@@ -98,7 +98,7 @@ def find_nearest_neighbor'rn : List Int → List (List Int) → PastaLean.PyExce
     -- The minimum is one of the computed distances.
     let _ := Libraries.passta.pyPassAssert (PastaLean.pyContains distances min_dist)
     -- Find the index of the minimum distance with an explicit loop + break
-    let mut min_index : Int := -(1 : Int)
+    let mut min_index : Int := (-(1 : Int) : Int)
     for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate distances)) do
       let i := Prod.fst p'_pair_1
       let d := Prod.snd p'_pair_1
@@ -112,7 +112,7 @@ def find_nearest_neighbor'rn : List Int → List (List Int) → PastaLean.PyExce
   catch caught =>
     if PastaLean.pyExcIsA caught "ValueError" then 
       -- Fallback when a point has the wrong number of dimensions
-      let p'_ret_2 := (-(1.0 : Float), [])
+      let p'_ret_2 := ((-(1.0 : Float) : Int), [])
       return p'_ret_2
     else
       throw caught

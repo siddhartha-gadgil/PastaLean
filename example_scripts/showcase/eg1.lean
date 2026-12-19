@@ -54,7 +54,7 @@ noncomputable def find_nearest_neighbor := fun (target : List Int) ↦ fun (data
         let mut min_dist := PastaLean.pyMin distances
         -- Find the index of the minimum distance
         -- Using a loop since index() might not be supported based on tests
-        let mut min_index : Int := -(1 : Int)
+        let mut min_index : Int := (-(1 : Int) : Int)
         for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate distances)) do
           let i := Prod.fst p'_pair_1
           let d := Prod.snd p'_pair_1
@@ -67,7 +67,7 @@ noncomputable def find_nearest_neighbor := fun (target : List Int) ↦ fun (data
         if PastaLean.pyExcIsA caught "ValueError" then 
           let e := caught
           let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "Error calculating distances: {e}"]
-          let p'_ret_2 := (-(1.0 : Real), [])
+          let p'_ret_2 := ((-(1.0 : Real) : Int), [])
           return p'_ret_2
         else
           throw caught) :
@@ -85,7 +85,7 @@ def find_nearest_neighbor'rn : List Int → List (List Int) → PastaLean.PyExce
     let mut min_dist := PastaLean.pyMin distances
     -- Find the index of the minimum distance
     -- Using a loop since index() might not be supported based on tests
-    let mut min_index : Int := -(1 : Int)
+    let mut min_index : Int := (-(1 : Int) : Int)
     for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate distances)) do
       let i := Prod.fst p'_pair_1
       let d := Prod.snd p'_pair_1
@@ -98,7 +98,7 @@ def find_nearest_neighbor'rn : List Int → List (List Int) → PastaLean.PyExce
     if PastaLean.pyExcIsA caught "ValueError" then 
       let e := caught
       let _ ← pyPrintIO [pyPrintArg s! "Error calculating distances: {e}"]
-      let p'_ret_2 := (-(1.0 : Float), [])
+      let p'_ret_2 := ((-(1.0 : Float) : Int), [])
       return p'_ret_2
     else
       throw caught

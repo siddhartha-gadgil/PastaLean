@@ -440,11 +440,40 @@ def _float_report(args) -> int:
 
 
 def cmd_libraries(args) -> int:
-    from .api import supported_libraries
+    if args.action == "list":
+        from .api import supported_libraries
 
-    for name in supported_libraries():
-        print(name)
-    return 0
+        for name in supported_libraries():
+            print(name)
+        return 0
+    from . import libbuild
+
+    if not args.lib:
+        print("error: name the library (a directory under Libraries/)", file=sys.stderr)
+        return 2
+    if args.action == "vendor":
+        print(libbuild.vendor(args.lib, args.modules or [args.lib]))
+        return 0
+    if args.action == "test":
+        problems, gaps = libbuild.test(args.lib)
+        for p in problems:
+            print("FAIL " + p)
+        for g in gaps:
+            print("gap  " + g)
+        if not problems:
+            print(f"ok   {args.lib}: the translation agrees with CPython on every test call"
+                  + (f" ({len(gaps)} known runtime-error gaps)" if gaps else ""))
+        return 1 if problems else 0
+    failed = 0
+    for r in libbuild.build(args.lib, check=not args.no_check):
+        status = "ok" if r.ok else "FAIL"
+        print(f"{status:4} {r.lib}/{r.module} -> {r.out or '-'}")
+        for u in r.unsupported:
+            print(f"     unsupported: {u}")
+        if r.error:
+            print("     " + r.error.replace("\n", "\n     ")[:4000])
+        failed += not r.ok
+    return 1 if failed else 0
 
 
 # --------------------------------------------------------------------------------------------
@@ -583,7 +612,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_daemon = sub.add_parser("refute-daemon")   # internal: the warm backend `refute` calls reuse
     p_daemon.set_defaults(func=lambda _args: __import__("pastalean.refute.daemon", fromlist=["serve"]).serve())
 
-    p_libs = sub.add_parser("libraries", help="List Python libraries with a Lean shim.")
+    p_libs = sub.add_parser("libraries", help="List Python libraries with a Lean shim; vendor and build "
+                            "libraries translated from CPython sources.")
+    p_libs.add_argument("action", nargs="?", choices=["list", "vendor", "build", "test"], default="list")
+    p_libs.add_argument("lib", nargs="?", help="library directory under Libraries/ (vendor, build)")
+    p_libs.add_argument("modules", nargs="*", help="CPython modules to vendor (`bisect`, `json.decoder`)")
+    p_libs.add_argument("--no-check", action="store_true", help="build: skip the Lean compile check")
     p_libs.set_defaults(func=cmd_libraries)
 
     return parser

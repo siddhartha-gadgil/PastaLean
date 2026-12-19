@@ -85,13 +85,13 @@ def main : IO Unit := do
   let (result, finalState) :=
     (((do
           let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (classify (5 : Int))]
-          let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (classify (-(3 : Int)))]
+          let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (classify (-(3 : Int) : Int))]
           let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg reassigned]
           let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (add (3 : Int) (4 : Int))]
           let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (add "x" "y")]
           let mut d1 := (← describe (5 : Int))
           let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg d1]
-          let mut d2 := (← describe (-(2 : Int)))
+          let mut d2 := (← describe (-(2 : Int) : Int))
           let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg d2]
           pure ()) :
         PastaLean.ProofMode.PyProofM Unit))
@@ -109,13 +109,13 @@ def main'rn : IO Unit := do
   let result ←
     (((do
             let _ ← pyPrintIO [pyPrintArg (classify'rn (5 : Int))]
-            let _ ← pyPrintIO [pyPrintArg (classify'rn (-(3 : Int)))]
+            let _ ← pyPrintIO [pyPrintArg (classify'rn (-(3 : Int) : Int))]
             let _ ← pyPrintIO [pyPrintArg reassigned'rn]
             let _ ← pyPrintIO [pyPrintArg (add'rn (3 : Int) (4 : Int))]
             let _ ← pyPrintIO [pyPrintArg (add'rn "x" "y")]
             let mut d1 := (← describe'rn (5 : Int))
             let _ ← pyPrintIO [pyPrintArg d1]
-            let mut d2 := (← describe'rn (-(2 : Int)))
+            let mut d2 := (← describe'rn (-(2 : Int) : Int))
             let _ ← pyPrintIO [pyPrintArg d2]
             pure ()) :
           PastaLean.PyExcept Unit)).run

@@ -96,6 +96,74 @@ private def constReturnBuiltins : List (String × PyType) :=
     ("any", .bool), ("all", .bool), ("isinstance", .bool), ("issubclass", .bool),
     ("callable", .bool), ("id", .int), ("repr", .str), ("ascii", .str), ("format", .str) ]
 
+private def isNoneLit (j : Json) : Bool :=
+  nodeType? j == some "Constant" && field j "value" == some Json.null
+
+private def noneCompare? (op : String) (c : Json) : Option Json :=
+  if nodeType? c == some "Compare" && (c.getObjValAs? String "op").toOption == some op
+      && (field c "right").any isNoneLit then field c "left" else none
+
+/-- `e` when `t` tests `e is not None` (also `not (e is None)`). -/
+def notNoneTest? (t : Json) : Option Json :=
+  match nodeType? t with
+  | some "Compare" => noneCompare? "isnot" t
+  | some "UnaryOp" =>
+      if (t.getObjValAs? String "op").toOption == some "not" then (field t "operand").bind (noneCompare? "is")
+      else none
+  | _ => none
+
+/-- `e` when `t` tests `e is None` (also `not (e is not None)`). -/
+def noneTest? (t : Json) : Option Json :=
+  match nodeType? t with
+  | some "Compare" => noneCompare? "is" t
+  | some "UnaryOp" =>
+      if (t.getObjValAs? String "op").toOption == some "not" then (field t "operand").bind (noneCompare? "isnot")
+      else none
+  | _ => none
+
+/-- Does `t` mention a generic type parameter (`__tv__T`, from `T = TypeVar("T")`)? -/
+partial def mentionsTypeVar : PyType → Bool
+  | .cls n => n.startsWith "__tv__"
+  | .list e | .set e | .opt e => mentionsTypeVar e
+  | .dict k v => mentionsTypeVar k || mentionsTypeVar v
+  | .tuple es => es.any mentionsTypeVar
+  | .fn as r => as.any mentionsTypeVar || mentionsTypeVar r
+  | _ => false
+
+/-- Type-parameter bindings making the pattern `p` (which mentions `__tv__T`s) match `a`, added to `m`. -/
+partial def matchTypeVars (p a : PyType) (m : Std.HashMap String PyType) : Std.HashMap String PyType :=
+  match p, a with
+  | .cls n, a =>
+      if !n.startsWith "__tv__" || a == .unknown then m
+      else m.insert n (match m.get? n with | some b => b.join a | none => a)
+  | .list p, .list a | .set p, .set a | .opt p, .opt a => matchTypeVars p a m
+  | .dict pk pv, .dict ak av => matchTypeVars pv av (matchTypeVars pk ak m)
+  | .tuple ps, .tuple as => (ps.zip as).foldl (fun m (p, a) => matchTypeVars p a m) m
+  | .fn ps pr, .fn as ar => matchTypeVars pr ar ((ps.zip as).foldl (fun m (p, a) => matchTypeVars p a m) m)
+  | _, _ => m
+
+/-- `t` with its type parameters replaced per `m`. -/
+partial def substTypeVars (m : Std.HashMap String PyType) : PyType → PyType
+  | .cls n => (m.get? n).getD (.cls n)
+  | .list e => .list (substTypeVars m e)
+  | .set e => .set (substTypeVars m e)
+  | .opt e => .opt (substTypeVars m e)
+  | .dict k v => .dict (substTypeVars m k) (substTypeVars m v)
+  | .tuple es => .tuple (es.map (substTypeVars m))
+  | .fn as r => .fn (as.map (substTypeVars m)) (substTypeVars m r)
+  | t => t
+
+/-- `env` with the variable `e` (if a name of an optional type) known not to be `None`. -/
+def narrowNotNone (env : Env) : Option Json → Env
+  | some e =>
+      if nodeType? e != some "Name" then env else
+      match (e.getObjValAs? String "id").toOption with
+      | some id => match env.get? id with
+        | some (.opt u) => env.insert id u
+        | _ => env
+      | none => env
+  | none => env
+
 mutual
 
 /-- The type of an expression under the current environment. `sigs` gives user functions' return
@@ -197,8 +265,12 @@ partial def typeOfExpr (sigs : Sigs) (env : Env) (e : Json) : PyType :=
         else ts
       PyType.joinAll ts
   | some "IfExp" =>
+      -- each branch sees a variable its test rules `None` out of at its unwrapped type
+      let test := field e "test"
       match field e "body", field e "orelse" with
-      | some b, some o => (typeOfExpr sigs env b).join (typeOfExpr sigs env o)
+      | some b, some o =>
+          (typeOfExpr sigs (narrowNotNone env (test.bind notNoneTest?)) b).join
+            (typeOfExpr sigs (narrowNotNone env (test.bind noneTest?)) o)
       | _, _ => .unknown
   | some "Subscript" =>
       match field e "value" with
@@ -319,7 +391,17 @@ partial def typeOfCall (sigs : Sigs) (env : Env) (e : Json) : PyType :=
                   | .unknown => match env.get? name with
                                 | some (.fn _ ret) => ret
                                 | _ => .unknown
-                  | t => t
+                  -- a generic callee's result type: its type parameters solved from the arguments
+                  -- (`heappop(h)` with `h : list[int]` is `int`); unsolved, left to Lean
+                  | t =>
+                    if !mentionsTypeVar t then t else
+                    match env.get? name with
+                    | some (.fn ps _) =>
+                      let sub := (ps.zip (args.map (typeOfExpr sigs env))).foldl
+                        (fun m (p, a) => matchTypeVars p a m) {}
+                      let t' := substTypeVars sub t
+                      if mentionsTypeVar t' then .unknown else t'
+                    | _ => .unknown
               | t => t
           | none => .unknown
       | some "Attribute" =>

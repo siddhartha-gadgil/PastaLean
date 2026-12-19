@@ -44,7 +44,7 @@ def evens_with_tag := fun (xs : List Int) ↦
       for x in (PastaLean.pyIter xs) do
         if h_1 : x %ₚ (2 : Int) = (0 : Int) then 
           __gen'acc := PastaLean.pyAppend __gen'acc x
-      __gen'acc := PastaLean.pyAppend __gen'acc (-(1 : Int))
+      __gen'acc := PastaLean.pyAppend __gen'acc (-(1 : Int) : Int)
       return __gen'acc)
 
 attribute [simp, taste_ingr] evens_with_tag
@@ -57,7 +57,7 @@ def evens_with_tag'rn := fun (xs : List Int) ↦
       for x in (PastaLean.pyIter xs) do
         if h_1 : x %ₚ (2 : Int) == (0 : Int) then 
           __gen'acc := PastaLean.pyAppend __gen'acc x
-      __gen'acc := PastaLean.pyAppend __gen'acc (-(1 : Int))
+      __gen'acc := PastaLean.pyAppend __gen'acc (-(1 : Int) : Int)
       return __gen'acc)
 
 def chained := fun (a : List Int) ↦ fun (b : List Int) ↦

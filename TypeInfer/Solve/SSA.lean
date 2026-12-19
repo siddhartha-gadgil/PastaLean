@@ -43,6 +43,13 @@ partial def isTypeMutation : PyType → PyType → Bool
         | .opt _, _ | _, .opt _ => false
         | _, _ => true
 
+/-- `new` is what `old`, an optional, holds once known not to be `None` (`Optional[int]` → `int`; an
+unannotated `x=None` parameter, `Optional[unknown]`, → any concrete type). -/
+def narrowsOptional (old new : PyType) : Bool :=
+  match old with
+  | .opt u => new != .unknown && new != .none && (u == new || u == .unknown)
+  | _ => false
+
 /-- Rewrite every `Name` use per `ren` (origName → curName). Skips nested `FunctionDef`s (own scope). -/
 partial def ssaRewriteUses (ren : Std.HashMap String String) (j : Json) : Json :=
   if nodeTypeOf j == some "FunctionDef" then j
@@ -85,7 +92,8 @@ private def envOf (tbl : Std.HashMap String (String × PyType)) : Env :=
 /-- SSA-rename a statement list. Threads the fresh counter `n` and the table `origName → (curName,
 type)`. Returns the rewritten statements, the table at the end, and the counter. -/
 partial def ssaStmts (sigs : Sigs) (n0 : Nat) (tbl0 : Std.HashMap String (String × PyType))
-    (stmts : Array Json) : Array Json × Std.HashMap String (String × PyType) × Nat := Id.run do
+    (stmts : Array Json) (inLoop : Bool := false) :
+    Array Json × Std.HashMap String (String × PyType) × Nat := Id.run do
   let mut n := n0
   let mut tbl := tbl0
   let mut out : Array Json := #[]
@@ -102,7 +110,8 @@ partial def ssaStmts (sigs : Sigs) (n0 : Nat) (tbl0 : Std.HashMap String (String
             match tbl.get? x with
             | none => tbl := tbl.insert x (x, t); out := out.push s
             | some (cn, t0) =>
-                if isTypeMutation t0 t then
+                -- outside a loop, `x = e if x is None else x` narrows `Optional[T]` to `T` for good
+                if isTypeMutation t0 t || (!inLoop && narrowsOptional t0 t) then
                   n := n + 1
                   let nm := s!"{x}'v{n}"
                   tbl := tbl.insert x (nm, t)
@@ -115,8 +124,8 @@ partial def ssaStmts (sigs : Sigs) (n0 : Nat) (tbl0 : Std.HashMap String (String
         let s := match getField s "test" with | some c => s.setObjVal! "test" (ssaRewriteUses ren c) | none => s
         let body := (s.getObjValAs? (Array Json) "body").toOption.getD #[]
         let orelse := (s.getObjValAs? (Array Json) "orelse").toOption.getD #[]
-        let (bodyA, tblA, nA) := ssaStmts sigs n tbl body
-        let (bodyB, tblB, nB) := ssaStmts sigs nA tbl orelse
+        let (bodyA, tblA, nA) := ssaStmts sigs n tbl body inLoop
+        let (bodyB, tblB, nB) := ssaStmts sigs nA tbl orelse inLoop
         n := nB
         let mut a := bodyA
         let mut b := bodyB
@@ -158,12 +167,12 @@ partial def ssaStmts (sigs : Sigs) (n0 : Nat) (tbl0 : Std.HashMap String (String
         let s := match getField s "iter" with | some c => s.setObjVal! "iter" (ssaRewriteUses ren c) | none => s
         let s := match getField s "target" with | some c => s.setObjVal! "target" (ssaRewriteUses ren c) | none => s
         let body := (s.getObjValAs? (Array Json) "body").toOption.getD #[]
-        let (body', _, n') := ssaStmts sigs n tbl body
+        let (body', _, n') := ssaStmts sigs n tbl body (inLoop := true)
         -- The loop `else` (`for/else`, `while/else`) runs after the loop, so SSA it with the same
         -- (pre/post-loop) table — otherwise its statements keep the un-renamed pre-loop names and a
         -- subscript-assign there (`s[-1]='z'`) reads a stale-typed `s`, wrongly widening the element.
         let orelse := (s.getObjValAs? (Array Json) "orelse").toOption.getD #[]
-        let (orelse', _, n'') := ssaStmts sigs n' tbl orelse
+        let (orelse', _, n'') := ssaStmts sigs n' tbl orelse inLoop
         n := n''
         out := out.push ((s.setObjVal! "body" (Json.arr body')).setObjVal! "orelse" (Json.arr orelse'))
     | _ =>
@@ -175,12 +184,18 @@ recursing into nested defs (each its own scope). -/
 partial def ssaFunction (sigs : Sigs) (fn : Json) : Json := Id.run do
   let body := (fn.getObjValAs? (Array Json) "body").toOption.getD #[]
   let mut tbl : Std.HashMap String (String × PyType) := {}
+  let defaults := ((fn.getObjVal? "args").toOption.bind
+    (fun a => (a.getObjValAs? (Array Json) "defaults").toOption)).getD #[]
   match (fn.getObjVal? "args").toOption.bind (fun a => (a.getObjValAs? (Array Json) "args").toOption) with
-  | some argsArr => for a in argsArr do
+  | some argsArr => for a in argsArr, i in [0:argsArr.size] do
       if let some nm := (a.getObjValAs? String "arg").toOption then
+        -- an unannotated `x=None` parameter is at least optional
+        let noneDefault := i + defaults.size ≥ argsArr.size &&
+          (defaults[i + defaults.size - argsArr.size]?).any
+            (fun d => nodeTypeOf d == some "Constant" && getField d "value" == some Json.null)
         let t := match getField a "annotation" with
-          | some ann => if ann.isNull then PyType.unknown else ofAnnotation ann
-          | none => .unknown
+          | some ann => if ann.isNull then (if noneDefault then .opt .unknown else .unknown) else ofAnnotation ann
+          | none => if noneDefault then .opt .unknown else .unknown
         tbl := tbl.insert nm (nm, t)
   | none => pure ()
   -- recurse into nested defs first (separate scopes)

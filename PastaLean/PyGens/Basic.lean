@@ -743,6 +743,11 @@ def unaryOpSyntax : (kind : SyntaxNodeKind) → Json →
     else if let some cls := (json.getObjValAs? String "_dunder_class").toOption then
       -- A class `__neg__` that raises has no `Neg` instance: call it (awaited by the consumer).
       `($(mkIdent (Name.mkStr (← suffixIfUserName cls).toName "__neg__")) $operandCode)
+    -- `-3` is one `Int` literal, `(-3 : Int)`: a bare `-(3 : Int)` against an expected `Option Int`
+    -- (an optional parameter) would look for `Neg (Option ℤ)` instead of coercing
+    else if op == "neg" && operandJson.getObjValAs? String "node_type" == .ok "Constant"
+        && (operandJson.getObjVal? "value").toOption.any (fun v => v.getInt?.isOk && !(v matches .bool _)) then
+      `((- $operandCode : Int))
     else unaryOpApplyTerm op operandCode
   | _, _ => throwError s!"Unsupported syntax category for UnaryOp node"
 

@@ -1165,8 +1165,35 @@ def memoizedRunCommand? (json : Json) (nameIdent : TSyntax `ident) (baseName : S
   let wrapperDef ← `(command| def $nameIdent : $wrapperTy := $wrapperVal)
   return some ⟨mkNullNode #[workerDef.raw, wrapperDef.raw]⟩
 
-@[pygen "FunctionDef"]
-def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
+/-- Prepend `bs` to the binders of every `def`/`theorem`/`abbrev` declaration in `stx`. -/
+partial def addDeclBinders (bs : Array Syntax) : Syntax → Syntax
+  | stx@(.node info k args) =>
+    if k == ``Lean.Parser.Command.definition || k == ``Lean.Parser.Command.theorem
+        || k == ``Lean.Parser.Command.abbrev then
+      -- the signature (`optDeclSig` / `declSig`) is the third argument; its binder list the first
+      match (args[2]? : Option Syntax) with
+      | some (Syntax.node si sk sargs) =>
+        match (sargs[0]? : Option Syntax) with
+        | some (Syntax.node bi bk bargs) =>
+          .node info k (args.set! 2 (.node si sk (sargs.set! 0 (.node bi bk (bs ++ bargs)))))
+        | _ => stx
+      | _ => stx
+    else .node info k (args.map (addDeclBinders bs))
+  | stx => stx
+
+/-- The binders of a generic function's type parameters: `{T : Type} [PyVal T]`, plus `[DecidableEq T]`
+in the provable twin (its conditions decide `=`; the runnable twin's `Float` has no `DecidableEq`). -/
+def typeParamBinders (tps : Array String) : PygenM (Array Syntax) := do
+  let exact ← numericModeIsExact
+  let mut out := #[]
+  for t in tps do
+    let ti := mkIdent t.toName
+    out := out.push (← `(Lean.Parser.Term.bracketedBinderF| {$ti : Type})).raw
+    out := out.push (← `(Lean.Parser.Term.bracketedBinderF| [PastaLean.PyVal $ti])).raw
+    if exact then out := out.push (← `(Lean.Parser.Term.bracketedBinderF| [DecidableEq $ti])).raw
+  return out
+
+def funcDefSyntaxCore : (kind : SyntaxNodeKind) → Json →
     PygenM (TSyntax kind)
     | `command, json => do
         -- A genuine (non-transparent) decorator `@d` means `f = d(f)`. Emit the raw function under a
@@ -1478,6 +1505,19 @@ def funcDefSyntax : (kind : SyntaxNodeKind) → Json →
           (retAscription := ← optionalReturnAscription? json)
         `(doElem| let $nameIdent := $valueStx)
     | kind, _ => throwError s!"Unsupported syntax category `{kind}` for FuncDef node"
+
+@[pygen "FunctionDef"]
+def funcDefSyntax : (kind : SyntaxNodeKind) → Json → PygenM (TSyntax kind)
+    | `command, json => do
+        -- a generic function (`_type_params`, from `T = TypeVar("T")`) binds its type parameters in
+        -- every declaration it emits
+        match (json.getObjValAs? (Array String) "_type_params").toOption with
+        | some tps =>
+          if tps.isEmpty then funcDefSyntaxCore `command json else
+          let out ← funcDefSyntaxCore `command (json.setObjVal! "_type_params" (Json.arr #[]))
+          return ⟨addDeclBinders (← typeParamBinders tps) out.raw⟩
+        | none => funcDefSyntaxCore `command json
+    | kind, json => funcDefSyntaxCore kind json
 
 @[pygen "Head_Assign"]
 def assignHeadSyntax : (kind : SyntaxNodeKind) → Json →

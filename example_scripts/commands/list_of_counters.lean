@@ -24,7 +24,7 @@ def beautiful := fun (s : String) ↦ fun (k : Int) ↦
         for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate s (1 : Int))) do
           let i := Prod.fst p'_pair_1
           let x := Prod.snd p'_pair_1
-          cur := cur +ₚ if PastaLean.pyContains "aeiou" x then (1 : Int) else -(1 : Int)
+          cur := cur +ₚ if PastaLean.pyContains "aeiou" x then (1 : Int) else (-(1 : Int) : Int)
           ans := ans +ₚ cc⦋i %ₚ k⦌⦋cur⦌
           let p'_setval_2 := cc⦋i %ₚ k⦌⦋cur⦌ +ₚ (1 : Int)
           cc := PastaLean.pyModifyItem cc (i %ₚ k) (fun p'_row_2 => PastaLean.pySetItem p'_row_2 cur p'_setval_2)
@@ -44,7 +44,7 @@ def beautiful'rn := fun (s : String) ↦ fun (k : Int) ↦
         for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate s (1 : Int))) do
           let i := Prod.fst p'_pair_1
           let x := Prod.snd p'_pair_1
-          cur := cur +ₚ if PastaLean.pyContains "aeiou" x then (1 : Int) else -(1 : Int)
+          cur := cur +ₚ if PastaLean.pyContains "aeiou" x then (1 : Int) else (-(1 : Int) : Int)
           ans := ans +ₚ cc⦋i %ₚ k⦌⦋cur⦌
           let p'_setval_2 := cc⦋i %ₚ k⦌⦋cur⦌ +ₚ (1 : Int)
           cc := PastaLean.pyModifyItem cc (i %ₚ k) (fun p'_row_2 => PastaLean.pySetItem p'_row_2 cur p'_setval_2)

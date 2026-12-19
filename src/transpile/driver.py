@@ -1484,9 +1484,14 @@ def rename_reserved_shadows(module_json):
         _rename_name_refs(body, old, new)
 
 
+TYPEVAR_PREFIX = "__tv__"
+
+
 def _erase_type_variables(ast_tree):
-    """Drop module-level `T = TypeVar("T")` and read `T` in annotations as `Any`: a generic function is
-    translated at the dynamic type, and TypeInfer narrows what its uses pin down."""
+    """`T = TypeVar("T")` generics. A top-level function whose annotations mention `T` keeps it as a type
+    parameter: `T` reads `__tv__T` (code generation emits `{T : Type} [PyVal T]`) and the function is
+    stamped with its type parameters (`_pl_type_params`, in order of appearance). Anywhere else (class
+    bodies, generic classes) `T` still reads as `Any`, the dynamic type."""
     def is_typevar_call(v):
         f = getattr(v, "func", None)
         return isinstance(v, ast.Call) and (getattr(f, "id", None) == "TypeVar" or getattr(f, "attr", None) == "TypeVar")
@@ -1502,21 +1507,46 @@ def _erase_type_variables(ast_tree):
         return
     ast_tree.body = kept or [ast.Pass()]
 
-    class _Erase(ast.NodeTransformer):
+    class _Rename(ast.NodeTransformer):
+        def __init__(self, to):
+            self.to, self.seen = to, []
+
+        def _use(self, name, node, ctx):
+            if name not in self.seen:
+                self.seen.append(name)
+            return ast.copy_location(ast.Name(self.to(name), ctx), node)
+
         def visit_Name(self, node):
-            return ast.copy_location(ast.Name("Any", node.ctx), node) if node.id in tvars else node
+            return self._use(node.id, node, node.ctx) if node.id in tvars else node
 
         def visit_Constant(self, node):   # a string forward reference `"T"`
-            return ast.copy_location(ast.Name("Any", ast.Load()), node) if node.value in tvars else node
+            return self._use(node.value, node, ast.Load()) if node.value in tvars else node
 
-    erase = _Erase()
-    for n in ast.walk(ast_tree):
-        if isinstance(n, ast.arg) and n.annotation is not None:
-            n.annotation = erase.visit(n.annotation)
-        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.returns is not None:
-            n.returns = erase.visit(n.returns)
-        elif isinstance(n, ast.AnnAssign):
-            n.annotation = erase.visit(n.annotation)
+    def annotations(root):
+        for n in ast.walk(root):
+            if isinstance(n, ast.arg) and n.annotation is not None:
+                yield n, "annotation"
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.returns is not None:
+                yield n, "returns"
+            elif isinstance(n, ast.AnnAssign):
+                yield n, "annotation"
+
+    generic = [fn for fn in ast_tree.body if isinstance(fn, ast.FunctionDef)]
+    for fn in generic:
+        r = _Rename(lambda t: TYPEVAR_PREFIX + t)
+        for n, attr in annotations(fn):
+            setattr(n, attr, r.visit(getattr(n, attr)))
+        if r.seen:
+            fn._pl_type_params = r.seen
+    erase = _Rename(lambda t: "Any")
+    for n, attr in annotations(ast_tree):
+        setattr(n, attr, erase.visit(getattr(n, attr)))
+    # a module-level alias of a generic function (`bisect = bisect_right`) shares its type parameters
+    generic_names = {fn.name for fn in generic if getattr(fn, "_pl_type_params", None)}
+    for stmt in ast_tree.body:
+        if (isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Name)
+                and stmt.value.id in generic_names):
+            stmt.value._pl_generic_fn = True
 
 
 TYPING_HEADS = {"Union", "Optional", "Dict", "List", "Tuple", "Set", "FrozenSet", "Callable", "Sequence", "Mapping",
@@ -1567,6 +1597,41 @@ def _inline_type_aliases(ast_tree):
             n.annotation = inline.visit(n.annotation)
 
 
+def _kwonly_as_positional(ast_tree):
+    """Keyword-only parameters (`def f(x, *, key=None)`) as trailing positional ones: Lean calls pass
+    them by name either way (`f x (key := k)`). Only when there is no `*args` and each has a default,
+    so the defaults stay a contiguous tail."""
+    for fn in ast.walk(ast_tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        a = fn.args
+        if a.kwonlyargs and a.vararg is None and all(d is not None for d in a.kw_defaults):
+            a.args += a.kwonlyargs
+            a.defaults += a.kw_defaults
+            a.kwonlyargs, a.kw_defaults = [], []
+
+
+def _fill_none_defaults(ast_tree):
+    """`if x is None: x = e` (nothing else in the `if`) as `x = e if x is None else x`: one binding whose
+    value is never `None`, so type inference narrows `x` from `Optional[T]` to `T` (the `hi=None`
+    default idiom)."""
+    class _Fill(ast.NodeTransformer):
+        def visit_If(self, node):
+            self.generic_visit(node)
+            t, body = node.test, node.body
+            if (not node.orelse and len(body) == 1 and isinstance(body[0], ast.Assign)
+                    and len(body[0].targets) == 1 and isinstance(body[0].targets[0], ast.Name)
+                    and isinstance(t, ast.Compare) and len(t.ops) == 1 and isinstance(t.ops[0], ast.Is)
+                    and isinstance(t.left, ast.Name) and t.left.id == body[0].targets[0].id
+                    and isinstance(t.comparators[0], ast.Constant) and t.comparators[0].value is None):
+                x = t.left.id
+                value = ast.IfExp(t, body[0].value, ast.Name(x, ast.Load()))
+                return ast.copy_location(ast.Assign([ast.Name(x, ast.Store())], value), node)
+            return node
+    _Fill().visit(ast_tree)
+    ast.fix_missing_locations(ast_tree)
+
+
 def _rewrite_next_iter(ast_tree):
     """`next(iter(e))` / `next(iter(e), d)`: the first element of `e` (`__pl_first`), the one iterator idiom
     that needs no iterator state; other uses of `next`/`iter` are left as they are."""
@@ -1590,6 +1655,230 @@ def _own_nodes(fn):
         yield n
         if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
             todo.extend(ast.iter_child_nodes(n))
+
+
+# In-place methods of list/dict/set/deque, and library functions mutating their first argument.
+CONTRACT_MARKER_NAMES = {"Requires", "Ensures", "Invariant", "Decreases", "Assume", "Assert"}
+_MUTATING_METHODS = {"append", "extend", "insert", "remove", "pop", "clear", "sort", "reverse", "add",
+                     "discard", "update", "setdefault", "popitem", "appendleft", "popleft", "extendleft",
+                     "rotate", "difference_update", "intersection_update", "symmetric_difference_update"}
+_MUTATING_LIBRARY_FUNCS = {"heappush", "heappop", "heapify", "heapreplace", "heappushpop", "insort",
+                           "insort_left", "insort_right", "shuffle"}
+
+
+def _thread_mutated_params(ast_tree):
+    """Value semantics for a function that mutates a list/dict/set parameter in place (`push(h, x)` doing
+    `h.append(x)`), as for a mutating method (`docs/design-choices.md` §15): the function returns the
+    parameter too (`return v` → `return v, h`; no value → `return h`) and each call writes it back
+    (`push(h, 3)` → `h = push(h, 3)`; `n = f(h)` → `n, h = f(h)`). A parameter the function rebinds is
+    left alone, as are functions with contracts, decorators or `yield`."""
+    fns = {fn.name: fn for fn in ast_tree.body if isinstance(fn, ast.FunctionDef) and not fn.decorator_list}
+
+    def params(fn):
+        return [a.arg for a in fn.args.posonlyargs + fn.args.args]
+
+    def own(fn):
+        return [n for n in _own_nodes(fn)]
+
+    def skip(fn):
+        nodes = own(fn)
+        return any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in nodes) or any(
+            isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in CONTRACT_MARKER_NAMES
+            for n in nodes)
+
+    def root(e):
+        while isinstance(e, (ast.Subscript, ast.Attribute)):
+            e = e.value
+        return e.id if isinstance(e, ast.Name) else None
+
+    def rebound(fn):
+        out = set()
+        for n in own(fn):
+            targets = (n.targets if isinstance(n, ast.Assign) else [n.target]
+                       if isinstance(n, (ast.AnnAssign, ast.For, ast.AsyncFor)) else [])
+            for t in targets:
+                for x in ast.walk(t):
+                    if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store) and x is t or (
+                            isinstance(t, (ast.Tuple, ast.List)) and isinstance(x, ast.Name) and x in t.elts):
+                        out.add(x.id)
+        return out
+
+    def callee_name(call):
+        f = call.func
+        return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
+
+    def direct(fn, mut):
+        """Parameters `fn` mutates in place, given the mutated positions `mut` of the other functions."""
+        ps = set(params(fn))
+        out = set()
+        for n in own(fn):
+            if isinstance(n, ast.Call):
+                f = n.func
+                if isinstance(f, ast.Attribute) and f.attr in _MUTATING_METHODS and root(f.value) in ps \
+                        and isinstance(f.value, ast.Name):
+                    out.add(f.value.id)
+                name = callee_name(n)
+                positions = {0} if name in _MUTATING_LIBRARY_FUNCS else mut.get(name, set()) \
+                    if isinstance(f, ast.Name) else set()
+                for i in positions:
+                    if i < len(n.args) and isinstance(n.args[i], ast.Name) and n.args[i].id in ps:
+                        out.add(n.args[i].id)
+            elif isinstance(n, (ast.Assign, ast.AugAssign, ast.Delete)):
+                targets = n.targets if isinstance(n, (ast.Assign, ast.Delete)) else [n.target]
+                for t in targets:
+                    if isinstance(t, ast.Subscript) and root(t) in ps:
+                        out.add(root(t))
+        return out
+
+    candidates = {name: fn for name, fn in fns.items() if not skip(fn)}
+    mut: dict[str, set[int]] = {}
+    changed = True
+    while changed:
+        changed = False
+        for name, fn in candidates.items():
+            ps = params(fn)
+            m = direct(fn, mut) - rebound(fn)
+            pos = {ps.index(p) for p in m}
+            if pos != mut.get(name, set()):
+                mut[name] = pos
+                changed = True
+    mut = {k: v for k, v in mut.items() if v}
+    if not mut:
+        return
+
+    def returns_value(fn):
+        return any(isinstance(n, ast.Return) and n.value is not None
+                   and not (isinstance(n.value, ast.Constant) and n.value.value is None) for n in own(fn))
+
+    has_value = {name: returns_value(candidates[name]) for name in mut}
+
+    class _Returns(ast.NodeTransformer):
+        def __init__(self, extra, value):
+            self.extra, self.value = extra, value
+
+        def visit_FunctionDef(self, node):
+            return node
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_Lambda(self, node):
+            return node
+
+        def visit_Return(self, node):
+            names = [ast.Name(p, ast.Load()) for p in self.extra]
+            if self.value:
+                v = node.value or ast.Constant(None)
+                node.value = ast.Tuple([v] + names, ast.Load())
+            else:
+                node.value = names[0] if len(names) == 1 else ast.Tuple(names, ast.Load())
+            return node
+
+    for name, positions in mut.items():
+        fn = candidates[name]
+        extra = [params(fn)[i] for i in sorted(positions)]
+        fn.body = [_Returns(extra, has_value[name]).visit(s) for s in fn.body]
+        if not isinstance(fn.body[-1], (ast.Return, ast.Raise)):
+            fn.body.append(_Returns(extra, has_value[name]).visit_Return(ast.Return(None)))
+        fn.returns = None
+
+    def writeback(call):
+        """Assignment targets receiving the mutated arguments (a non-target argument gets `_`)."""
+        out = []
+        for i in sorted(mut[call.func.id]):
+            a = call.args[i] if i < len(call.args) else None
+            if isinstance(a, (ast.Name, ast.Attribute, ast.Subscript)):
+                t = copy.deepcopy(a)
+                for x in ast.walk(t):
+                    if hasattr(x, "ctx"):
+                        x.ctx = ast.Load()
+                t.ctx = ast.Store()
+                out.append(t)
+            else:
+                out.append(ast.Name("_", ast.Store()))
+        return out
+
+    def is_mut_call(n):
+        return isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in mut
+
+    def target(ts):
+        return ts[0] if len(ts) == 1 else ast.Tuple(ts, ast.Store())
+
+    counter = [0]
+
+    class _Calls(ast.NodeTransformer):
+        def visit_FunctionDef(self, node):
+            node.body = self._block(node.body)
+            return node
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def generic_visit(self, node):
+            for field in ("body", "orelse", "finalbody"):
+                b = getattr(node, field, None)
+                if isinstance(b, list) and b and isinstance(b[0], ast.stmt):
+                    setattr(node, field, self._block(b))
+            if isinstance(node, ast.Try):
+                for h in node.handlers:
+                    h.body = self._block(h.body)
+            if hasattr(ast, "Match") and isinstance(node, ast.Match):
+                for c in node.cases:
+                    c.body = self._block(c.body)
+            return node
+
+        def _block(self, stmts):
+            out = []
+            for st in stmts:
+                out += self._stmt(st)
+            return out
+
+        def _stmt(self, st):
+            if isinstance(st, ast.Expr) and is_mut_call(st.value):
+                c = st.value
+                ts = writeback(c)
+                if has_value[c.func.id]:
+                    ts = [ast.Name("_", ast.Store())] + ts
+                return [ast.copy_location(ast.Assign([target(ts)], c), st)]
+            if (isinstance(st, ast.Assign) and len(st.targets) == 1 and is_mut_call(st.value)):
+                c = st.value
+                if has_value[c.func.id]:
+                    return [ast.copy_location(ast.Assign([target([st.targets[0]] + writeback(c))], c), st)]
+                return [ast.copy_location(ast.Assign([target(writeback(c))], c), st),
+                        ast.copy_location(ast.Assign(st.targets, ast.Constant(None)), st)]
+            pre = []
+            self._hoist(st, pre)
+            self.generic_visit(st)
+            return pre + [st]
+
+        def _hoist(self, node, pre):
+            """Lift mutating calls out of an expression into statements before it (not under `and`/`or`,
+            a conditional expression, a comprehension or a lambda, whose evaluation is conditional)."""
+            for field, value in ast.iter_fields(node):
+                if isinstance(value, list):
+                    items = value
+                else:
+                    items = [value]
+                for i, v in enumerate(items):
+                    if not isinstance(v, ast.expr):
+                        continue
+                    if isinstance(v, (ast.BoolOp, ast.IfExp, ast.ListComp, ast.SetComp, ast.DictComp,
+                                      ast.GeneratorExp, ast.Lambda)):
+                        continue
+                    self._hoist(v, pre)
+                    if is_mut_call(v):
+                        counter[0] += 1
+                        tmp = f"__mut_{counter[0]}"
+                        ts = writeback(v)
+                        if has_value[v.func.id]:
+                            ts = [ast.Name(tmp, ast.Store())] + ts
+                        pre.append(ast.Assign([target(ts)], v))
+                        repl = ast.Name(tmp, ast.Load()) if has_value[v.func.id] else ast.Constant(None)
+                        if isinstance(value, list):
+                            value[i] = repl
+                        else:
+                            setattr(node, field, repl)
+
+    ast_tree.body = _Calls()._block(ast_tree.body)
+    ast.fix_missing_locations(ast_tree)
 
 
 def _none_for_valueless_returns(ast_tree):
@@ -1843,7 +2132,10 @@ def translate_to_json(source_code, filepath=None, best_effort=False, infer_only=
     _erase_type_variables(ast_tree)
     _inline_type_aliases(ast_tree)
     _rewrite_next_iter(ast_tree)
+    _fill_none_defaults(ast_tree)
+    _kwonly_as_positional(ast_tree)
     strip_contract_decorators(ast_tree)
+    _thread_mutated_params(ast_tree)
     _none_for_valueless_returns(ast_tree)
     _mark_called_functions(ast_tree)
     if logger.isEnabledFor(logging.DEBUG):

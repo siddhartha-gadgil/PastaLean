@@ -600,7 +600,8 @@ def reset_grid := fun (grid : List (List Int)) ↦ fun (m : Int) ↦
       let mut grid := grid
       for i in (PastaLean.pyRange (PastaLean.pyLen grid)) do
         grid := PastaLean.pySetItem grid i (PastaLean.pyListRepeat [(0 : Int)] m)
-      return grid)
+      let p'_ret_1 := (grid, grid)
+      return p'_ret_1)
 
 attribute [simp, taste_ingr] reset_grid
 
@@ -610,7 +611,8 @@ def reset_grid'rn := fun (grid : List (List Int)) ↦ fun (m : Int) ↦
       let mut grid := grid
       for i in (PastaLean.pyRange (PastaLean.pyLen grid)) do
         grid := PastaLean.pySetItem grid i (PastaLean.pyListRepeat [(0 : Int)] m)
-      return grid)
+      let p'_ret_1 := (grid, grid)
+      return p'_ret_1)
 
 -- Threaded call in an `IfExp` CONDITION inside a list comprehension: `find` runs only when
 -- both endpoints are known (short-circuit `or`), lowered to a per-item guard.

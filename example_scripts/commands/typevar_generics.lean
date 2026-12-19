@@ -14,19 +14,20 @@ namespace PastaLean.User.Root
 
 -- `T = TypeVar("T")` generics are translated at the dynamic type; icontract-style contract decorators
 -- are specifications and are not translated.
-def pairs := fun (x : List PastaLean.PyAny) ↦
+def pairs {T : Type} [PastaLean.PyVal T] [DecidableEq T] := fun (x : List T) ↦
   (PastaLean.pyRange (PastaLean.pyLen x -ₚ (1 : Int))).map fun (i : Int) => (x⦋i⦌, x⦋i +ₚ (1 : Int)⦌)
 
 attribute [simp, taste_ingr] pairs
 
-def pairs'rn := fun (x : List PastaLean.PyAny) ↦
+def pairs'rn {T : Type} [PastaLean.PyVal T] := fun (x : List T) ↦
   (PastaLean.pyRange (PastaLean.pyLen x -ₚ (1 : Int))).map fun (i : Int) => (x⦋i⦌, x⦋i +ₚ (1 : Int)⦌)
 
-def to_dict := fun (s : List PastaLean.PyAny) ↦ PastaLean.pyDict (PastaLean.pyZip s s)
+def to_dict {T : Type} [PastaLean.PyVal T] [DecidableEq T] := fun (s : List T) ↦
+  PastaLean.pyDict (PastaLean.pyZip s s)
 
 attribute [simp, taste_ingr] to_dict
 
-def to_dict'rn := fun (s : List PastaLean.PyAny) ↦ PastaLean.pyDict (PastaLean.pyZip s s)
+def to_dict'rn {T : Type} [PastaLean.PyVal T] := fun (s : List T) ↦ PastaLean.pyDict (PastaLean.pyZip s s)
 
 def main' :=
   ((do

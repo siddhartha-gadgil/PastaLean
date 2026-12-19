@@ -25,11 +25,11 @@ def take := fun (counts : Std.HashMap Int Int) ↦ fun (key : Int) ↦
   Id.run
     (do
       let mut counts := counts
-      let mut hit := PastaLean.pyDictPopValue counts key (-(1 : Int))
+      let mut hit := PastaLean.pyDictPopValue counts key (-(1 : Int) : Int)
       counts := PastaLean.pyDictPopRest counts key
-      let mut miss := PastaLean.pyDictPopValue counts (999999 : Int) (-(1 : Int))
+      let mut miss := PastaLean.pyDictPopValue counts (999999 : Int) (-(1 : Int) : Int)
       counts := PastaLean.pyDictPopRest counts (999999 : Int)
-      let p'_ret_1 := hit +ₚ miss
+      let p'_ret_1 := (hit +ₚ miss, counts)
       return p'_ret_1)
 
 attribute [simp, taste_ingr] take
@@ -38,11 +38,11 @@ def take'rn := fun (counts : Std.HashMap Int Int) ↦ fun (key : Int) ↦
   Id.run
     (do
       let mut counts := counts
-      let mut hit := PastaLean.pyDictPopValue counts key (-(1 : Int))
+      let mut hit := PastaLean.pyDictPopValue counts key (-(1 : Int) : Int)
       counts := PastaLean.pyDictPopRest counts key
-      let mut miss := PastaLean.pyDictPopValue counts (999999 : Int) (-(1 : Int))
+      let mut miss := PastaLean.pyDictPopValue counts (999999 : Int) (-(1 : Int) : Int)
       counts := PastaLean.pyDictPopRest counts (999999 : Int)
-      let p'_ret_1 := hit +ₚ miss
+      let p'_ret_1 := (hit +ₚ miss, counts)
       return p'_ret_1)
 
 -- 0-/1-arg pop is a LIST pop (optional index), value + shortened list.
@@ -54,7 +54,7 @@ def drain := fun (xs : List Int) ↦
       xs := PastaLean.pyPopRest xs
       let mut first := PastaLean.pyPopValue xs (0 : Int)
       xs := PastaLean.pyPopRest xs (0 : Int)
-      let p'_ret_1 := last +ₚ first
+      let p'_ret_1 := (last +ₚ first, xs)
       return p'_ret_1)
 
 attribute [simp, taste_ingr] drain
@@ -67,7 +67,7 @@ def drain'rn := fun (xs : List Int) ↦
       xs := PastaLean.pyPopRest xs
       let mut first := PastaLean.pyPopValue xs (0 : Int)
       xs := PastaLean.pyPopRest xs (0 : Int)
-      let p'_ret_1 := last +ₚ first
+      let p'_ret_1 := (last +ₚ first, xs)
       return p'_ret_1)
 
 -- `setdefault` returns d[k]-or-default and inserts only when the key is absent.
@@ -97,10 +97,16 @@ def tally'rn := fun (nums : List Int) ↦
 
 def main' :=
   ((do
-      let _ ←
-        PastaLean.ProofMode.pyPrintProof
-            [pyPrintArg (take (Std.HashMap.ofList [((1 : Int), (10 : Int)), ((2 : Int), (20 : Int))]) (1 : Int))]
-      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (drain [(3 : Int), (4 : Int), (5 : Int)])]
+      let p'_unpack_value_1 := take (Std.HashMap.ofList [((1 : Int), (10 : Int)), ((2 : Int), (20 : Int))]) (1 : Int)
+      let p'_unpack_pair_1 := p'_unpack_value_1
+      let mut __mut_1 : Int := Prod.fst p'_unpack_pair_1
+      let mut _ : Std.HashMap Int Int := Prod.snd p'_unpack_pair_1
+      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg __mut_1]
+      let p'_unpack_value_2 := drain [(3 : Int), (4 : Int), (5 : Int)]
+      let p'_unpack_pair_2 := p'_unpack_value_2
+      let mut __mut_2 : Int := Prod.fst p'_unpack_pair_2
+      _ := Prod.snd p'_unpack_pair_2
+      let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg __mut_2]
       let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (tally [(1 : Int), (1 : Int), (2 : Int)])]) :
     PastaLean.ProofMode.PyProofM _)
 
@@ -108,10 +114,16 @@ attribute [simp] main'
 
 def main''rn :=
   ((do
-      let _ ←
-        pyPrintIO
-            [pyPrintArg (take'rn (Std.HashMap.ofList [((1 : Int), (10 : Int)), ((2 : Int), (20 : Int))]) (1 : Int))]
-      let _ ← pyPrintIO [pyPrintArg (drain'rn [(3 : Int), (4 : Int), (5 : Int)])]
+      let p'_unpack_value_1 := take'rn (Std.HashMap.ofList [((1 : Int), (10 : Int)), ((2 : Int), (20 : Int))]) (1 : Int)
+      let p'_unpack_pair_1 := p'_unpack_value_1
+      let mut __mut_1 : Int := Prod.fst p'_unpack_pair_1
+      let mut _ : Std.HashMap Int Int := Prod.snd p'_unpack_pair_1
+      let _ ← pyPrintIO [pyPrintArg __mut_1]
+      let p'_unpack_value_2 := drain'rn [(3 : Int), (4 : Int), (5 : Int)]
+      let p'_unpack_pair_2 := p'_unpack_value_2
+      let mut __mut_2 : Int := Prod.fst p'_unpack_pair_2
+      _ := Prod.snd p'_unpack_pair_2
+      let _ ← pyPrintIO [pyPrintArg __mut_2]
       let _ ← pyPrintIO [pyPrintArg (tally'rn [(1 : Int), (1 : Int), (2 : Int)])]) :
     IO _)
 

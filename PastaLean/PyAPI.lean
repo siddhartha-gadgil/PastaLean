@@ -20,3 +20,4 @@ import PastaLean.PyAPI.ProofMode.InputM
 import PastaLean.PyAPI.ProofMode.Input
 import PastaLean.PyAPI.ProofMode.PyPrint
 import PastaLean.PyAPI.RunPure
+import PastaLean.PyAPI.Generic

@@ -30,7 +30,8 @@ partial def toTypeSyntax? [Monad m] [MonadQuotation m]
   | .str => return some (mkIdent ``String)
   | .float => return some floatTy
   | .none => return some (mkIdent ``Unit)
-  | .cls n => return some (mkIdent n.toName)
+  -- a generic type parameter (`__tv__T`, from `T = TypeVar("T")`) is just `T`
+  | .cls n => return some (mkIdent (if n.startsWith "__tv__" then (n.drop 6).toString else n).toName)
   | .list e => do
       let some elem ← toTypeSyntax? floatTy e | return none
       return some (← `(List $elem))

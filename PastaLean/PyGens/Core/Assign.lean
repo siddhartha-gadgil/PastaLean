@@ -139,6 +139,9 @@ def bindOrAssignLocal (nameIdent : TSyntax `ident) (rhs : TSyntax `term)
   if ← hasVar nameIdent.getId then
     `(doElem| $nameIdent:ident := $rhs)
   else
+    -- a variable only ever `None` (no inferred type) is an `Option Unit`, which prints as `None`
+    let ty? ← if ty?.isNone && rhs.raw.isIdent && rhs.raw.getId == ``Option.none
+      then some <$> `(Option Unit) else pure ty?
     let stx ← match ty? with
       | some ty => `(doElem| let mut $nameIdent:ident : $ty := $rhs)
       | none => `(doElem| let mut $nameIdent:ident := $rhs)
@@ -600,6 +603,10 @@ def assignSyntax : (kind : SyntaxNodeKind) → Json →
               let α := mkIdent `α
               return ← applyPrivacy nameIdent.getId.toString
                 (← `(def $nameIdent {$α : Type} [$(mkIdent ``PastaLean.PyNonFinite) $α] : $α := $valueStx))
+            -- an alias of a generic function (`bisect = bisect_right`) takes its whole signature, type
+            -- parameters included: `@f` leaves them implicit instead of unsolved
+            if value.getObjValAs? Bool "_generic_fn" == .ok true then
+              return ← applyPrivacy nameIdent.getId.toString (← `(def $nameIdent := @$valueStx))
             applyPrivacy nameIdent.getId.toString (← `(def $nameIdent := $valueStx))
     | `doElem, json => withRealIfMarked json do
         let .ok target := json.getObjVal? "target" | throwError

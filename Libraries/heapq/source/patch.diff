@@ -1,0 +1,127 @@
+--- a/heapq.py	2026-11-24 14:58:45.161768695 +0530
++++ b/heapq.py	2026-11-24 14:58:58.381875014 +0530
+@@ -126,16 +126,20 @@
+ From all times, sorting has always been a Great Art! :-)
+ """
+ 
++from typing import TypeVar
++
++T = TypeVar("T")
++
+ __all__ = ['heappush', 'heappop', 'heapify', 'heapreplace', 'heappushpop',
+            'heappush_max', 'heappop_max', 'heapify_max', 'heapreplace_max',
+            'heappushpop_max', 'nlargest', 'nsmallest', 'merge']
+ 
+-def heappush(heap, item):
++def heappush(heap: list[T], item: T) -> None:
+     """Push item onto heap, maintaining the heap invariant."""
+     heap.append(item)
+     _siftdown(heap, 0, len(heap)-1)
+ 
+-def heappop(heap):
++def heappop(heap: list[T]) -> T:
+     """Pop the smallest item off the heap, maintaining the heap invariant."""
+     lastelt = heap.pop()    # raises appropriate IndexError if heap is empty
+     if heap:
+@@ -145,7 +149,7 @@
+         return returnitem
+     return lastelt
+ 
+-def heapreplace(heap, item):
++def heapreplace(heap: list[T], item: T) -> T:
+     """Pop and return the current smallest value, and add the new item.
+ 
+     This is more efficient than heappop() followed by heappush(), and can be
+@@ -161,14 +165,14 @@
+     _siftup(heap, 0)
+     return returnitem
+ 
+-def heappushpop(heap, item):
++def heappushpop(heap: list[T], item: T) -> T:
+     """Fast version of a heappush followed by a heappop."""
+     if heap and heap[0] < item:
+         item, heap[0] = heap[0], item
+         _siftup(heap, 0)
+     return item
+ 
+-def heapify(x):
++def heapify(x: list[T]) -> None:
+     """Transform list into a heap, in-place, in O(len(x)) time."""
+     n = len(x)
+     # Transform bottom-up.  The largest index there's any point to looking at
+@@ -179,7 +183,7 @@
+     for i in reversed(range(n//2)):
+         _siftup(x, i)
+ 
+-def heappop_max(heap):
++def heappop_max(heap: list[T]) -> T:
+     """Maxheap version of a heappop."""
+     lastelt = heap.pop()    # raises appropriate IndexError if heap is empty
+     if heap:
+@@ -189,26 +193,26 @@
+         return returnitem
+     return lastelt
+ 
+-def heapreplace_max(heap, item):
++def heapreplace_max(heap: list[T], item: T) -> T:
+     """Maxheap version of a heappop followed by a heappush."""
+     returnitem = heap[0]    # raises appropriate IndexError if heap is empty
+     heap[0] = item
+     _siftup_max(heap, 0)
+     return returnitem
+ 
+-def heappush_max(heap, item):
++def heappush_max(heap: list[T], item: T) -> None:
+     """Maxheap version of a heappush."""
+     heap.append(item)
+     _siftdown_max(heap, 0, len(heap)-1)
+ 
+-def heappushpop_max(heap, item):
++def heappushpop_max(heap: list[T], item: T) -> T:
+     """Maxheap fast version of a heappush followed by a heappop."""
+     if heap and item < heap[0]:
+         item, heap[0] = heap[0], item
+         _siftup_max(heap, 0)
+     return item
+ 
+-def heapify_max(x):
++def heapify_max(x: list[T]) -> None:
+     """Transform list into a maxheap, in-place, in O(len(x)) time."""
+     n = len(x)
+     for i in reversed(range(n//2)):
+@@ -218,7 +222,7 @@
+ # 'heap' is a heap at all indices >= startpos, except possibly for pos.  pos
+ # is the index of a leaf with a possibly out-of-order value.  Restore the
+ # heap invariant.
+-def _siftdown(heap, startpos, pos):
++def _siftdown(heap: list[T], startpos: int, pos: int) -> None:
+     newitem = heap[pos]
+     # Follow the path to the root, moving parents down until finding a place
+     # newitem fits.
+@@ -271,7 +275,7 @@
+ # heappop() compares):  list.sort() is (unsurprisingly!) more efficient
+ # for sorting.
+ 
+-def _siftup(heap, pos):
++def _siftup(heap: list[T], pos: int) -> None:
+     endpos = len(heap)
+     startpos = pos
+     newitem = heap[pos]
+@@ -291,7 +295,7 @@
+     heap[pos] = newitem
+     _siftdown(heap, startpos, pos)
+ 
+-def _siftdown_max(heap, startpos, pos):
++def _siftdown_max(heap: list[T], startpos: int, pos: int) -> None:
+     'Maxheap variant of _siftdown'
+     newitem = heap[pos]
+     # Follow the path to the root, moving parents down until finding a place
+@@ -306,7 +310,7 @@
+         break
+     heap[pos] = newitem
+ 
+-def _siftup_max(heap, pos):
++def _siftup_max(heap: list[T], pos: int) -> None:
+     'Maxheap variant of _siftup'
+     endpos = len(heap)
+     startpos = pos

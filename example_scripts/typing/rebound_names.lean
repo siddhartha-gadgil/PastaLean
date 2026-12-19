@@ -52,7 +52,7 @@ def appeal := fun (s : String) ↦
     (do
       let mut ans : Int := (0 : Int)
       let mut t : Int := (0 : Int)
-      let mut pos : List Int := PastaLean.pyListRepeat [-(1 : Int)] (26 : Int)
+      let mut pos : List Int := PastaLean.pyListRepeat [(-(1 : Int) : Int)] (26 : Int)
       for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate s)) do
         let i := Prod.fst p'_pair_1
         let c := Prod.snd p'_pair_1
@@ -69,7 +69,7 @@ def appeal'rn := fun (s : String) ↦
     (do
       let mut ans : Int := (0 : Int)
       let mut t : Int := (0 : Int)
-      let mut pos : Array Int := PastaLean.pyArrayRepeat #[-(1 : Int)] (26 : Int)
+      let mut pos : Array Int := PastaLean.pyArrayRepeat #[(-(1 : Int) : Int)] (26 : Int)
       for p'_pair_1 in (PastaLean.pyIter (PastaLean.pyEnumerate s)) do
         let i := Prod.fst p'_pair_1
         let c := Prod.snd p'_pair_1

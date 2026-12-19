@@ -608,7 +608,8 @@ class ASTToJsonLeanVisitorBase:
         """Translates ast.Name (e.g., variable names) to a JSON IR node."""
         return {
             "node_type": "Name",
-            "id": node.id
+            "id": node.id,
+            **({"_generic_fn": True} if getattr(node, "_pl_generic_fn", False) else {}),
         }
     def visit_Call(self, node):
         """Translates ast.Call (e.g., function calls) to a JSON IR node."""
@@ -938,6 +939,7 @@ class ASTToJsonLeanVisitorBase:
             "type_comment": node.type_comment,
             "type_params": [self.visit(type_param) for type_param in getattr(node, "type_params", [])],
             **({"_called": True} if getattr(node, "_pl_called", False) else {}),
+            **({"_type_params": node._pl_type_params} if getattr(node, "_pl_type_params", None) else {}),
         }
     def _self_attr_name(self, target):
         """If `target` is the AST for `self.X`, return the attribute name `X`, else None."""

@@ -17,7 +17,7 @@ def classify := fun (a : Int) ↦ fun (b : Int) ↦
   (do
     if h_1 : a > (1000 : Int) then 
       if h_2 : b = (3 : Int) then 
-        let p'_ret_1 := -(1 : Int)
+        let p'_ret_1 := (-(1 : Int) : Int)
         return p'_ret_1
     return (1 : Int) : Id _)
 
@@ -42,7 +42,7 @@ def classify'rn := fun (a : Int) ↦ fun (b : Int) ↦
     (do
       if h_1 : a > (1000 : Int) then 
         if h_2 : b == (3 : Int) then 
-          let p'_ret_1 := -(1 : Int)
+          let p'_ret_1 := (-(1 : Int) : Int)
           return p'_ret_1
       return (1 : Int))
 

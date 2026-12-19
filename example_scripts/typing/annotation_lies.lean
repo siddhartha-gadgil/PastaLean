@@ -168,7 +168,7 @@ def dp_sentinel_return := fun (cost : List Int) ↦
       dp := PastaLean.pySetItem dp (0 : Int) (0 : Int)
       for i in (PastaLean.pyRange (n +ₚ (1 : Int)) (1 : Int)) do
         dp := PastaLean.pySetItem dp i (PastaLean.pyMin [dp⦋i -ₚ (1 : Int)⦌ +ₚ cost⦋i -ₚ (1 : Int)⦌, dp⦋i⦌])
-      let p'_ret_1 := if dp⦋n⦌ ≥ inf then -(1 : Int) else dp⦋n⦌
+      let p'_ret_1 := if dp⦋n⦌ ≥ inf then (-(1 : Int) : Int) else dp⦋n⦌
       return p'_ret_1)
 
 attribute [simp, taste_ingr] dp_sentinel_return
@@ -184,7 +184,7 @@ def dp_sentinel_return'rn := fun (cost : List Int) ↦
       dp := PastaLean.pySetItem dp (0 : Int) (0 : Int)
       for i in (PastaLean.pyRange (n +ₚ (1 : Int)) (1 : Int)) do
         dp := PastaLean.pySetItem dp i (PastaLean.pyMin [dp⦋i -ₚ (1 : Int)⦌ +ₚ cost⦋i -ₚ (1 : Int)⦌, dp⦋i⦌])
-      let p'_ret_1 := if dp⦋n⦌ ≥ inf then -(1 : Int) else dp⦋n⦌
+      let p'_ret_1 := if dp⦋n⦌ ≥ inf then (-(1 : Int) : Int) else dp⦋n⦌
       return p'_ret_1)
 
 def coin_change := fun (coins : List Int) ↦ fun (amount : Int) ↦
@@ -206,7 +206,7 @@ def coin_change := fun (coins : List Int) ↦ fun (amount : Int) ↦
           if h_1 : j ≥ x then 
             let p'_setval_3 := PastaLean.pyMin [f⦋i⦌⦋j⦌, f⦋i⦌⦋j -ₚ x⦌ +ₚ (1 : Int)]
             f := PastaLean.pyModifyItem f i (fun p'_row_3 => PastaLean.pySetItem p'_row_3 j p'_setval_3)
-      let p'_ret_1 := if f⦋m⦌⦋n⦌ ≥ inf then -(1 : Int) else f⦋m⦌⦋n⦌
+      let p'_ret_1 := if f⦋m⦌⦋n⦌ ≥ inf then (-(1 : Int) : Int) else f⦋m⦌⦋n⦌
       return p'_ret_1)
 
 attribute [simp, taste_ingr] coin_change
@@ -231,7 +231,7 @@ def coin_change'rn := fun (coins : List Int) ↦ fun (amount : Int) ↦
           if h_1 : j ≥ x then 
             let p'_setval_3 := PastaLean.pyMin [f⦋i⦌⦋j⦌, f⦋i⦌⦋j -ₚ x⦌ +ₚ (1 : Int)]
             f := PastaLean.pyModifyItem f i (fun p'_row_3 => PastaLean.pySetItem p'_row_3 j p'_setval_3)
-      let p'_ret_1 := if f⦋m⦌⦋n⦌ ≥ inf then -(1 : Int) else f⦋m⦌⦋n⦌
+      let p'_ret_1 := if f⦋m⦌⦋n⦌ ≥ inf then (-(1 : Int) : Int) else f⦋m⦌⦋n⦌
       return p'_ret_1)
 
 def main' :=
