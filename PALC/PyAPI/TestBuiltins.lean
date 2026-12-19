@@ -72,3 +72,14 @@ open PastaLean
 /-- info: ["a", "b"] -/
 #guard_msgs in
 #eval pyMap (fun s : String => s) (Std.HashMap.ofList [("b", 1), ("a", 2)] : Std.HashMap String Int) |>.mergeSort (fun a b => compare a b != Ordering.gt)
+
+/-! `max`/`min` over a tuple of strings route through the `PyIterable` tuple flatten, so they shared
+issue #48's substring bug: `max(("ab", "cd", "ef"))` answered `"f"`. -/
+
+/-- info: "ef" -/
+#guard_msgs in
+#eval pyMax ("ab", "cd", "ef")
+
+/-- info: "ab" -/
+#guard_msgs in
+#eval pyMin ("ab", "cd", "ef")

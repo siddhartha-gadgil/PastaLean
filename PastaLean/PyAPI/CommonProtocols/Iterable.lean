@@ -75,8 +75,10 @@ the head to the iterated tail. With the 2-tuple base above this flattens any all
 `List α`, so `for x in (1, 2, 3)`, `pairwise((-1, 0, 1, 0, -1))`, etc. work without turning the tuple
 into a list. A heterogeneous tuple (`(int, str)`) has no `PyIterable` for its tail, so it is left
 un-iterable — matching that Python only iterates a tuple element-by-element when the caller expects
-one type. -/
-instance [inst : PyIterable β α] : PyIterable (α × β) α where
+one type. The tail must be a PRODUCT: an unconstrained `β` also matches `String`, whose own
+`PyIterable` then splits the last element into characters (`("ab", "cd")` iterating as
+`["ab", "c", "d"]`). -/
+instance [inst : PyIterable (β × γ) α] : PyIterable (α × (β × γ)) α where
   toPyList p := p.1 :: inst.toPyList p.2
 
 end PastaLean

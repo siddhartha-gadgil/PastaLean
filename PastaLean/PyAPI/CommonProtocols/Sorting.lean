@@ -144,4 +144,10 @@ This matches `sorted((a, b))` rather than preserving tuple shape.
 instance [Ord α] : PySort (α × α) α where
   pySort p := [p.1, p.2].mergeSort pyOrdLe
 
+/-- Sorting a longer homogeneous tuple reuses the `PyIterable` flatten. The tail must be a PRODUCT
+for the same reason that flatten requires it: an unconstrained tail also matches `String`, which
+would sort the last element's characters instead of the element. -/
+instance [Ord α] [PyIterable (β × γ) α] : PySort (α × (β × γ)) α where
+  pySort p := (p.1 :: pyIter p.2).mergeSort pyOrdLe
+
 end PastaLean
