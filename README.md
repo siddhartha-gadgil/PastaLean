@@ -7,10 +7,15 @@
 
 PastaLean transpiles Python code into Lean 4 and verifies it there. As the name suggests, it is not meant for one small use-case but for all Python code (well, as much of it as possible) and its behaviours. Modelling Python in Lean 4 is hard: Python is dynamically typed and, well, Python, making life easy for everyday users and harder for us.
 
-
 > PastaLean originates from "PyAstLean" (which means Python to Lean via AST). Who doesn't love Pasta. It's Pasta for all, which if you didn't yet guess, comes from the Lean's "for all" logo.
 
-**Blog:** [PastaLean: proving Python correct](https://anirudhg07.github.io/blogs/pastalean-proving-python-correct/) · **Paper:** [OpenReview](https://openreview.net/forum?id=7vrdqmHlL1)
+**Blog:** [PastaLean: proving Python correct](https://anirudhg07.github.io/blogs/pastalean-proving-python-correct/) · **Paper:** [OpenReview](https://openreview.net/forum?id=7vrdqmHlL1) [arXiv](https://arxiv.org/abs/2610.34205) ·
+
+PastaLean was awarded the **Best Poster Award(1st position)** at the [RHPL workshop](https://fmindia.cmi.ac.in/rhpl2026/) at [FSTTCS](https://www.fsttcs.org.in/2026/) Conference 2026.
+
+> [!NOTE]
+> PastaLean is under heavy development, and bugs are being fixed to improve the quality of our conversion.
+> Contributions are very welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Please open an issue for discussing before making a PR. Thanks!
 
 ## Table of Contents
 
@@ -45,20 +50,20 @@ PastaLean transpiles Python code into Lean 4 and verifies it there. As the name 
 <tr>
 <td valign="top">
 
-| Dataset | Elaborated | Tests passed |
-|---|---|---|
-| HumanEval⁺ | **151/164 (92.1%)** | **7,007/7,007 (100%)** |
-| LeetCode | **2,391/2,589 (92.4%)** | **208,736/215,126 (97.0%)** |
-| LiveCodeBench | **469/476 (98.5%)** | **10,213/10,213 (100%)** |
+| Dataset       | Elaborated              | Tests passed                |
+| ------------- | ----------------------- | --------------------------- |
+| HumanEval⁺    | **151/164 (92.1%)**     | **7,007/7,007 (100%)**      |
+| LeetCode      | **2,391/2,589 (92.4%)** | **208,736/215,126 (97.0%)** |
+| LiveCodeBench | **469/476 (98.5%)**     | **10,213/10,213 (100%)**    |
 
 </td>
 <td valign="top">
 
-| | HumanEval⁺ | LiveCodeBench |
-|---|---|---|
-| LLM writes Lean, pass@1 | 75.4% | 52.5% |
-| LLM writes Lean, pass⁵ (all 5 work) | 62.8% | 31.4% |
-| **PastaLean, Lean compiles** | **92.1%** | **98.5%** |
+|                                     | HumanEval⁺ | LiveCodeBench |
+| ----------------------------------- | ---------- | ------------- |
+| LLM writes Lean, pass@1             | 75.4%      | 52.5%         |
+| LLM writes Lean, pass⁵ (all 5 work) | 62.8%      | 31.4%         |
+| **PastaLean, Lean compiles**        | **92.1%**  | **98.5%**     |
 
 </td>
 </tr>
@@ -70,7 +75,7 @@ PastaLean transpiles Python code into Lean 4 and verifies it there. As the name 
   <img src="./docs/images/typecheck.svg" alt="Type checking, 195 seeded errors: caught / errors on originals / time — TypeInfer 95.9%/0.0%/0.56 s, pyright 95.4%/5.5%/2.23 s, zuban 95.4%/11.0%/0.13 s, pyrefly 94.9%/6.8%/0.28 s, ty 94.9%/4.1%/0.07 s, mypy 92.8%/19.2%/0.96 s" width="38%"/>
 </p>
 
-*Elaborated* means the generated Lean type-checks. *Tests passed* means the runnable twin gives
+_Elaborated_ means the generated Lean type-checks. _Tests passed_ means the runnable twin gives
 CPython's answer on every one of that problem's test cases. The type checker's precision on
 mypy_primer and the per-category numbers are under [Type checking](#type-checking) and in
 [TypeInfer](#type-inference-typeinfer).
@@ -394,13 +399,13 @@ pastalean typeinfer my_project/               # repo mode: annotate a whole proj
 
 **On benchmarks.** On the file-level TypeEvalPy benchmark, TypeInfer is the top-scoring static tool on the micro set and leads on return and parameter facts on the autogen set. On the repository-level TypyBench benchmark (50 real projects with their annotations stripped) it leads every accuracy metric against the other inference-capable tools (pyrefly, pyre, pytype), while being the fastest at repository scale and using less memory than every tool except hityper. As a checker (`--check`) it catches the most seeded errors of the six tools compared, with no error on the unmodified programs ([Type checking](#type-checking)). On the TypeEvalPy autogen set (5,453 snippets, 77,268 facts, exact match):
 
-| Tool | Return | Param | Var | Matched | Match |
-|---|---|---|---|---|---|
+| Tool          | Return     | Param   | Var        | Matched    | Match     |
+| ------------- | ---------- | ------- | ---------- | ---------- | --------- |
 | **TypeInfer** | **16,220** | **404** | **39,560** | **56,184** | **72.7%** |
-| HeaderGen | 14,086 | 346 | 36,370 | 50,802 | 65.7% |
-| Jedi | 13,160 | 0 | 15,403 | 28,563 | 37.0% |
-| Scalpel | 15,383 | 171 | 18 | 15,572 | 20.2% |
-| Type4Py | 3,143 | 38 | 2,243 | 5,424 | 7.0% |
+| HeaderGen     | 14,086     | 346     | 36,370     | 50,802     | 65.7%     |
+| Jedi          | 13,160     | 0       | 15,403     | 28,563     | 37.0%     |
+| Scalpel       | 15,383     | 171     | 18         | 15,572     | 20.2%     |
+| Type4Py       | 3,143      | 38      | 2,243      | 5,424      | 7.0%      |
 
 pyrefly takes the overall total there (78.6% to 72.7%) on the strength of variable types, while
 TypeInfer leads on returns and parameters — the two a transpiler needs. The TypyBench numbers are
@@ -448,12 +453,11 @@ Two lessons:
    `Ensures(Result() == number_of_pairs(i, j) with i < j and words[i] == reverse(words[j]))` is true
    but needs a bespoke inductive proof; `taste?`/`mvcgen` will leave a `sorry`, and that is expected.
 
-
 ### Finding counterexamples
 
 A false contract cannot be proved, so PastaLean looks for a counterexample before it tries: `taste?`
 first runs a short search on every obligation, and `pastalean refute f.py` (MCP: `find_counterexample`)
-searches properly. It covers contracts and *property functions*, which is how equivalences are written —
+searches properly. It covers contracts and _property functions_, which is how equivalences are written —
 brute force against an optimized version:
 
 ```python
@@ -479,16 +483,16 @@ checks `brute(x) == fast(x)` under `brute`'s `Requires`. Every witness Lean find
 CPython and is then judged in **all three worlds** — the provable twin (exact ℚ), the runnable twin (IEEE floats)
 and CPython — so a counterexample is classified, not just reported:
 
-| Verdict | Meaning |
-|---|---|
-| `REFUTED` | false everywhere; comes with a kernel-checked `refute_at` proof of the negation (no `native_decide`) |
-| `FLOAT_ONLY` | true over exact ℚ, false in IEEE floats — a ℚ proof would hide a real float bug |
-| `ROUNDING_SENSITIVE` | as `FLOAT_ONLY`, and the IEEE error enclosure shows the flip is rounding (`x / 49 * 49 == x` at `x = 1.0`) |
-| `TWIN_DIVERGENCE_PROVABLE` | fails only in the exact model, which is stricter than Python |
-| `FIDELITY_BUG` | the Lean twins disagree with CPython: a translation bug (e.g. dict iteration order) |
-| `PARTIALITY_GAP` | Python raises, the exact model returns a default (`sum(xs) // len(xs)` on `[]`): provable yet crashing |
-| `NONTERMINATION` | the input made some world run past its deadline |
-| `PROGRAM_DIFF` | (stdin, `--against`) the program and the reference print differently |
+| Verdict                    | Meaning                                                                                                    |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `REFUTED`                  | false everywhere; comes with a kernel-checked `refute_at` proof of the negation (no `native_decide`)       |
+| `FLOAT_ONLY`               | true over exact ℚ, false in IEEE floats — a ℚ proof would hide a real float bug                            |
+| `ROUNDING_SENSITIVE`       | as `FLOAT_ONLY`, and the IEEE error enclosure shows the flip is rounding (`x / 49 * 49 == x` at `x = 1.0`) |
+| `TWIN_DIVERGENCE_PROVABLE` | fails only in the exact model, which is stricter than Python                                               |
+| `FIDELITY_BUG`             | the Lean twins disagree with CPython: a translation bug (e.g. dict iteration order)                        |
+| `PARTIALITY_GAP`           | Python raises, the exact model returns a default (`sum(xs) // len(xs)` on `[]`): provable yet crashing     |
+| `NONTERMINATION`           | the input made some world run past its deadline                                                            |
+| `PROGRAM_DIFF`             | (stdin, `--against`) the program and the reference print differently                                       |
 
 Float inputs are dyadic rationals (`k / 2^e`), so the same input is the same number in all three worlds.
 
@@ -517,7 +521,7 @@ mutates given inputs instead of generating them.
 **IEEE enclosures.** A float witness is also re-run with every float an interval that provably contains
 the IEEE double ([`PyAPI/FloatInterval.lean`](PastaLean/PyAPI/FloatInterval.lean): round-to-nearest
 error `max(2⁻⁵³|z|, 2⁻¹⁰⁷⁵)`, soundness of `+ − × ÷ abs` and of decided comparisons proved over ℚ). If
-the intervals decide the property, it holds or fails for *every* rounding (`a + b / 2` as a midpoint fails
+the intervals decide the property, it holds or fails for _every_ rounding (`a + b / 2` as a midpoint fails
 robustly); if they cannot, the failure is a rounding effect (`ROUNDING_SENSITIVE`). Anything outside the
 modelled operations (`math.*`, `**`, float `//`) is reported as unmodelled rather than guessed.
 `pastalean refute --float-report f.py` (MCP: `float_model_report`) measures each `-> float` function's
@@ -525,14 +529,14 @@ twins against the enclosure on sampled inputs:
 
 Over the 27 top-level `-> float` functions in `example_scripts/` that run without scipy (up to 100 dyadic inputs each):
 
-| Measure | Result |
-|---|---|
-| CPython inside the enclosure (validates the enclosure) | 2233 / 2233 |
-| runnable twin (`Float`) bit-identical to CPython | 2277 / 2277 |
-| runnable twin / provable twin (exact ℚ) inside the enclosure | 2196 / 2196 each |
-| enclosure width, median / 99th percentile | 2.4 / 76 ulps |
-| CPython raised (306 inputs): runnable twin raised too | 306 / 306 |
-| … provable twin's total model gave a default instead | 131 (`IndexError`, `ZeroDivisionError`; a proof there says nothing about the crash) |
+| Measure                                                      | Result                                                                              |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| CPython inside the enclosure (validates the enclosure)       | 2233 / 2233                                                                         |
+| runnable twin (`Float`) bit-identical to CPython             | 2277 / 2277                                                                         |
+| runnable twin / provable twin (exact ℚ) inside the enclosure | 2196 / 2196 each                                                                    |
+| enclosure width, median / 99th percentile                    | 2.4 / 76 ulps                                                                       |
+| CPython raised (306 inputs): runnable twin raised too        | 306 / 306                                                                           |
+| … provable twin's total model gave a default instead         | 131 (`IndexError`, `ZeroDivisionError`; a proof there says nothing about the crash) |
 
 ### Float fidelity
 
@@ -544,12 +548,12 @@ reproduces what Python adds on top (`//` and `%` via CPython's `fmod`-based algo
 small dyadics, short decimals, arbitrary doubles and IEEE edge values (`±0.0`, `±inf`, `nan`,
 subnormals) in CPython and both twins:
 
-| 93,198 cases (1000 per operation and input class) | Result |
-|---|---|
-| runnable twin bit-identical to CPython (value, or the same exception) | 93,198 / 93,198 |
-| provable twin (exact ℚ) equal to CPython's double | 51,250 / 68,707 |
-| … otherwise within | 0.5 ulp (one rounding), except one `//` edge case where CPython's own `float_divmod` is 1 ulp from the exact floor |
-| Python raises, the total ℚ model gives a value | 925 (division by zero, overflow) |
+| 93,198 cases (1000 per operation and input class)                     | Result                                                                                                             |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| runnable twin bit-identical to CPython (value, or the same exception) | 93,198 / 93,198                                                                                                    |
+| provable twin (exact ℚ) equal to CPython's double                     | 51,250 / 68,707                                                                                                    |
+| … otherwise within                                                    | 0.5 ulp (one rounding), except one `//` edge case where CPython's own `float_divmod` is 1 ulp from the exact floor |
+| Python raises, the total ℚ model gives a value                        | 925 (division by zero, overflow)                                                                                   |
 
 Before these runtime fixes the runnable twin matched on 91.9% of a 6,359-case run: `//`/`%` used
 `floor(a / b)`, `int()`/`round()`/`math.floor` saturated at 2⁶⁴, int→float and int `/` int were not
@@ -675,7 +679,7 @@ but is expected to have type
 Four judgments feed it: a parameter annotation against its body's uses, a return annotation against
 the body re-inferred with every return type stripped, a local `x: T = e` (or a declared class field)
 against the value written to it, and each call argument against the parameter it is passed to — for
-functions, constructors and methods alike. On top of inference, an *exact* layer
+functions, constructors and methods alike. On top of inference, an _exact_ layer
 (`TypeInfer/Diagnostics/Exact.lean`) adds what Python's builtin types decide outright: `str + int`,
 `str > int`, `int.pop()`, `xs["k"]` on a list, `range(s)` on a `str`, `itertools.accumulate`/
 `functools.reduce` over an `operator` function. It only reasons about parameters whose concrete
@@ -687,14 +691,14 @@ On a seeded-error benchmark — 195 mechanical annotation flips (`int` → `str`
 `example_scripts/` programs whose imports resolve in isolation, a mutant counting as caught when it
 gets a `(line, rule)` diagnostic its untouched original does not:
 
-| Tool | Caught | Errors on originals | Time |
-|---|---|---|---|
-| **TypeInfer** | **187 (95.9%)** | **0/73 (0.0%)** | 0.56 s |
-| pyright 1.1.414 | 186 (95.4%) | 4/73 (5.5%) | 2.23 s |
-| zuban 0.10.1 | 186 (95.4%) | 8/73 (11.0%) | 0.13 s |
-| pyrefly 0.64.1 | 185 (94.9%) | 5/73 (6.8%) | 0.28 s |
-| ty 0.0.90 | 185 (94.9%) | 3/73 (4.1%) | 0.07 s |
-| mypy 2.4.0 | 181 (92.8%) | 14/73 (19.2%) | 0.96 s |
+| Tool            | Caught          | Errors on originals | Time   |
+| --------------- | --------------- | ------------------- | ------ |
+| **TypeInfer**   | **187 (95.9%)** | **0/73 (0.0%)**     | 0.56 s |
+| pyright 1.1.414 | 186 (95.4%)     | 4/73 (5.5%)         | 2.23 s |
+| zuban 0.10.1    | 186 (95.4%)     | 8/73 (11.0%)        | 0.13 s |
+| pyrefly 0.64.1  | 185 (94.9%)     | 5/73 (6.8%)         | 0.28 s |
+| ty 0.0.90       | 185 (94.9%)     | 3/73 (4.1%)         | 0.07 s |
+| mypy 2.4.0      | 181 (92.8%)     | 14/73 (19.2%)       | 0.96 s |
 
 Of TypeInfer's 8 misses, 7 are not type errors at run time (a `str` used only for truthiness, `set.union`
 of a string, `x in list` for any `x`, string unpacking), and no tool flags them; the eighth needs
@@ -753,7 +757,7 @@ committed scalars, and a `yield` function's `-> None` is not contradicted by the
 materialisation builds. Together those took the corpus from 860 diagnostics to 234 (under the older
 accounting) at no cost to recall on the seeded-error benchmark as it was then scored.
 
-What the corpus does *not* give us is a scoreboard. The published one is the
+What the corpus does _not_ give us is a scoreboard. The published one is the
 [typing conformance suite](https://github.com/python/typing/tree/main/conformance), scored by exact
 per-line agreement with inline `# E:` markers. Diagnostics now carry `line:col`, so that rule is no
 longer the blocker; what still is, is coverage — the suite tests `Protocol`, `ParamSpec`,
@@ -827,15 +831,15 @@ so an LLM client can verify Python logic itself. It writes contracts, translates
 theorems, and gets a verdict it cannot game. Install the extra with `uv pip install -e '.[mcp]'`.
 The repo's `.mcp.json` registers the server for Claude Code automatically.
 
-| Tool | What it does |
-|---|---|
-| `translate_python` | Python → Lean (both twins). Returns an editable `lean_path`, the proof obligations, and whether anything degraded to `pyUnsupported` |
-| `check_lean` | Elaborate Lean and return diagnostics, for iterating on a proof |
-| `verify_theorems` | **The verdict.** Compiles, audits each theorem with `#print axioms` (no `sorry`, `native_decide` or extra axioms), and checks every `def` and theorem statement is still exactly what was translated. Only theorems and lemmas may be added |
-| `run_differential` | Runs CPython and the runnable twin on a `__main__` and compares their output |
-| `typecheck_python` | The TypeInfer type checker |
-| `find_definition`, `search_lemmas`, `grep_source`, `read_source` | Explore the runtime: what `pyAppend` computes, which lemmas exist about it |
-| `get_guide`, `list_proved_examples`, `get_example` | The contract guide, the proving guide (`docs/proving-with-pastalean.md`), and the fully proved PastaBench examples |
+| Tool                                                             | What it does                                                                                                                                                                                                                                |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `translate_python`                                               | Python → Lean (both twins). Returns an editable `lean_path`, the proof obligations, and whether anything degraded to `pyUnsupported`                                                                                                        |
+| `check_lean`                                                     | Elaborate Lean and return diagnostics, for iterating on a proof                                                                                                                                                                             |
+| `verify_theorems`                                                | **The verdict.** Compiles, audits each theorem with `#print axioms` (no `sorry`, `native_decide` or extra axioms), and checks every `def` and theorem statement is still exactly what was translated. Only theorems and lemmas may be added |
+| `run_differential`                                               | Runs CPython and the runnable twin on a `__main__` and compares their output                                                                                                                                                                |
+| `typecheck_python`                                               | The TypeInfer type checker                                                                                                                                                                                                                  |
+| `find_definition`, `search_lemmas`, `grep_source`, `read_source` | Explore the runtime: what `pyAppend` computes, which lemmas exist about it                                                                                                                                                                  |
+| `get_guide`, `list_proved_examples`, `get_example`               | The contract guide, the proving guide (`docs/proving-with-pastalean.md`), and the fully proved PastaBench examples                                                                                                                          |
 
 The matching skill, `.claude/skills/verify-python/SKILL.md`, gives the workflow: contracts →
 translate → prove only the proofs → `verify_theorems` → differential check → an honest report
@@ -889,4 +893,3 @@ python3 PastaBench/typybench_bench/score.py <dataset_dir> --tool pastalean
 ```
 
 See [`REPRODUCE.md`](./REPRODUCE.md) for dataset setup, exact flags, the LLM baseline, and the contracts/proofs.
-
