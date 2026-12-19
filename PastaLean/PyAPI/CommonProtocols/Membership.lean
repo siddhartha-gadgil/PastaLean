@@ -46,11 +46,13 @@ instance {β : Type} [BEq α] [Hashable α] : PyContains (Std.HashMap α β) α 
 
 /-- `x in (a, b)` on a homogeneous 2-tuple. A homogeneous n-tuple is the nested product
 `α × (α × …)`, so the recursive instance below flattens the tail, matching the `PyIterable` tuple
-design; `x in (a, b, c)` therefore also resolves. -/
+design; `x in (a, b, c)` therefore also resolves. The recursive instance's tail must be a PRODUCT:
+an unconstrained `β` also matches `String`, turning the last element into a SUBSTRING test
+(`"" in ("ALLOW", "DENY")` answering true). -/
 instance [BEq α] : PyContains (α × α) α where
   contains p x := p.1 == x || p.2 == x
 
-instance [BEq α] [PyContains β α] : PyContains (α × β) α where
+instance [BEq α] [PyContains (β × γ) α] : PyContains (α × (β × γ)) α where
   contains p x := p.1 == x || pyContains p.2 x
 
 end PastaLean

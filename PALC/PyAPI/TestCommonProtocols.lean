@@ -150,3 +150,37 @@ private def sortStrings (xs : List String) : List String :=
   let sorted := pySort ([5, 1, 3] : List Int)
   let size := pyLen sorted
   pure (s!"size={size}", sorted)
+
+/-! ### Tuples of strings (issue #48)
+
+A tuple's recursive instances must require a PRODUCT tail. With an unconstrained tail `String`
+satisfies it, so the last element is consumed by `String`'s own instance: membership becomes a
+SUBSTRING test and iteration splits it into characters. This hits arity 2 as much as 3. -/
+
+/-- info: false -/
+#guard_msgs in
+#eval pyContains ("ALLOW", "DENY") ""
+
+/-- info: false -/
+#guard_msgs in
+#eval pyContains ("ALLOW", "DENY") "EN"
+
+/-- info: false -/
+#guard_msgs in
+#eval pyContains ("ALLOW", "DENY", "ESCALATE") "LATE"
+
+/-- info: true -/
+#guard_msgs in
+#eval pyContains ("ALLOW", "DENY", "ESCALATE") "ESCALATE"
+
+/-- info: ["ab", "cd"] -/
+#guard_msgs in
+#eval pyIter ("ab", "cd")
+
+/-- info: ["ab", "cd", "ef"] -/
+#guard_msgs in
+#eval pyIter ("ab", "cd", "ef")
+
+/-- info: "ef" -/
+#guard_msgs in
+#eval (("ab", "cd", "ef") : String × String × String)⦋(-1 : Int)⦌
