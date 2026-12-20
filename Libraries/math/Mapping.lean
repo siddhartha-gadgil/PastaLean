@@ -79,6 +79,12 @@ def pythonMathMemberMapExact? (member : String) : Option Lean.Name :=
   | "pow" => some ``pyMathPowExact
   | _ => none
 
+/-- Members whose function depends on the positional argument count (`math.log(x, base)`); `real` is exact mode. -/
+def pythonMathMemberMapArity? (member : String) (nargs : Nat) (real : Bool) : Option Lean.Name :=
+  match member, nargs with
+  | "log", 2 => some (if real then ``pyMathLogBaseR else ``pyMathLogBase)
+  | _, _ => none
+
 -- `mathBehaviour?` (type-inference return shapes) moved to `Libraries/TypeBehaviour.lean` — the
 -- Mathlib-free half consumed by the type engine.
 

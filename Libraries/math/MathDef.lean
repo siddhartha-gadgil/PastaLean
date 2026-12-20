@@ -86,10 +86,47 @@ def pyMathTan {α : Type} [PyMathFloatArg α] (x : α) : Float :=
   let xf := toFloat x
   pyMathDomain xf.isInf (Float.tan xf)
 
+/-- `f x` for a float argument of `math.log`, `log2` or `log10`, or `none` where CPython raises `ValueError` (`x ≤ 0`, so `-0.0` and `-inf` too); `nan` passes through. -/
+def pyMathLogOfFloat? (f : Float → Float) (x : Float) : Option Float :=
+  if x ≤ 0.0 then none else some (f x)
+
+/-- `f n` for an int argument as CPython's `loghelper` computes it: from the double when `n` fits one, else from `n = m · 2^e` as `f m + f 2 · e`; `none` for `n ≤ 0`. -/
+def pyMathLogOfInt? (f : Float → Float) (n : Int) : Option Float :=
+  if n ≤ 0 then none else
+  let r := PastaLean.roundToFloat false n.natAbs 0
+  if r.isFinite then some (f r) else
+  let bits := n.natAbs.log2 + 1
+  let m := PastaLean.roundToFloat false n.natAbs (-(bits : Int))
+  -- A mantissa that rounds up to 1.0 is renormalized, as `_PyLong_Frexp` does.
+  let (m, e) := if m == 1.0 then ((0.5 : Float), bits + 1) else (m, bits)
+  some (f m + f 2.0 * Float.ofNat e)
+
+/-- Arguments of `math.log`, `log2` and `log10`: CPython takes the log of an int itself, so unlike `float(n)` it never overflows. -/
+class PyMathLogArg (α : Type) where
+  logOf? : (Float → Float) → α → Option Float
+
+instance : PyMathLogArg Float := ⟨pyMathLogOfFloat?⟩
+instance : PyMathLogArg Int := ⟨pyMathLogOfInt?⟩
+instance : PyMathLogArg Nat := ⟨fun f n => pyMathLogOfInt? f n⟩
+instance : PyMathLogArg Bool := ⟨fun f b => pyMathLogOfInt? f (if b then 1 else 0)⟩
+instance : PyMathLogArg Rat := ⟨fun f q => pyMathLogOfFloat? f (PastaLean.ratToFloatRound q)⟩
+
+/-- `log x`, or `none` where `math.log(x)` raises `ValueError`; `nan` passes through. -/
+def pyMathLog? {α : Type} [PyMathLogArg α] (x : α) : Option Float :=
+  PyMathLogArg.logOf? Float.log x
+
 /-- Python `math.log`, using Lean's computable floating-point natural logarithm. -/
-def pyMathLog {α : Type} [PyMathFloatArg α] (x : α) : Float :=
-  let xf := toFloat x
-  pyMathDomain (xf ≤ 0.0) (Float.log xf)
+def pyMathLog {α : Type} [PyMathLogArg α] (x : α) : Float :=
+  match pyMathLog? x with
+  | some r => r
+  | none => PastaLean.pyPanic "ValueError: math domain error"
+
+/-- Python `math.log(x, base)`: `log x / log base`; `x` then `base` ≤ 0 is a `ValueError`, then `base == 1` a `ZeroDivisionError`. -/
+def pyMathLogBase {α β : Type} [PyMathLogArg α] [PyMathLogArg β] (x : α) (base : β) : Float :=
+  match pyMathLog? x, pyMathLog? base with
+  | some num, some den =>
+      if den == 0.0 then PastaLean.pyPanic "ZeroDivisionError: float division by zero" else num / den
+  | _, _ => PastaLean.pyPanic "ValueError: math domain error"
 
 /-- Python `math.exp`, using Lean's computable floating-point exponential. -/
 def pyMathExp {α : Type} [PyMathFloatArg α] (x : α) : Float :=
@@ -209,15 +246,17 @@ def pyMathHypot {α β : Type} [PyMathFloatArg α] [PyMathFloatArg β] (x : α) 
 
 /-- Python `math.log2`, via libm's `log2` (correctly rounded — exact on powers of 2). The naive
 `log x / log 2` is NOT: e.g. `log2(1024)` comes out just below 10, so `int(log2(1024))` = 9. -/
-def pyMathLog2 {α : Type} [PyMathFloatArg α] (x : α) : Float :=
-  let xf := toFloat x
-  pyMathDomain (xf ≤ 0.0) (Float.log2 xf)
+def pyMathLog2 {α : Type} [PyMathLogArg α] (x : α) : Float :=
+  match PyMathLogArg.logOf? Float.log2 x with
+  | some r => r
+  | none => PastaLean.pyPanic "ValueError: math domain error"
 
 /-- Python `math.log10`, via libm's `log10` (correctly rounded — exact on powers of 10). The naive
 `log x / log 10` is NOT: `log10(1e6)` comes out just below 6, so `int(log10(1e6))` = 5. -/
-def pyMathLog10 {α : Type} [PyMathFloatArg α] (x : α) : Float :=
-  let xf := toFloat x
-  pyMathDomain (xf ≤ 0.0) (Float.log10 xf)
+def pyMathLog10 {α : Type} [PyMathLogArg α] (x : α) : Float :=
+  match PyMathLogArg.logOf? Float.log10 x with
+  | some r => r
+  | none => PastaLean.pyPanic "ValueError: math domain error"
 
 /-- Python `math.radians`, converting degrees to radians. -/
 def pyMathRadians {α : Type} [PyMathFloatArg α] (deg : α) : Float :=
@@ -281,6 +320,9 @@ noncomputable instance : PyMathRealArg Nat := ⟨fun n => (n : ℝ)⟩
 noncomputable def pyMathSqrtR {α : Type} [PyMathRealArg α] (x : α) : ℝ := Real.sqrt (PyMathRealArg.toReal x)
 noncomputable def pyMathExpR {α : Type} [PyMathRealArg α] (x : α) : ℝ := Real.exp (PyMathRealArg.toReal x)
 noncomputable def pyMathLogR {α : Type} [PyMathRealArg α] (x : α) : ℝ := Real.log (PyMathRealArg.toReal x)
+/-- `math.log(x, base)` over `ℝ`: `log x / log base`, that is `Real.logb base x`; total, like `pyMathLogR`. -/
+noncomputable def pyMathLogBaseR {α β : Type} [PyMathRealArg α] [PyMathRealArg β] (x : α) (base : β) : ℝ :=
+  Real.log (PyMathRealArg.toReal x) / Real.log (PyMathRealArg.toReal base)
 noncomputable def pyMathSinR {α : Type} [PyMathRealArg α] (x : α) : ℝ := Real.sin (PyMathRealArg.toReal x)
 noncomputable def pyMathCosR {α : Type} [PyMathRealArg α] (x : α) : ℝ := Real.cos (PyMathRealArg.toReal x)
 noncomputable def pyMathTanR {α : Type} [PyMathRealArg α] (x : α) : ℝ := Real.tan (PyMathRealArg.toReal x)

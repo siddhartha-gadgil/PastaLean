@@ -533,7 +533,7 @@ def callSyntaxTerm (json : Json) : PygenM (TSyntax `term) := do
     | some lowered => return lowered
     | none => pure ()
 
-    match ← jsonLibraryMappedName? funcJson with
+    match ← jsonLibraryMappedName? funcJson (nargs := some argsArray.size) with
     | some leanName =>
         funcIdent := (mkIdent leanName : TSyntax `term)
     | none =>
@@ -990,7 +990,7 @@ def callSyntaxDoElem (json : Json) : PygenM (TSyntax `doElem) := do
     | some lowered => return lowered
     | none => pure ()
 
-    match ← jsonLibraryMappedName? funcJson with
+    match ← jsonLibraryMappedName? funcJson (nargs := some argsArray.size) with
     | some leanName =>
         funcIdent := (mkIdent leanName : TSyntax `term)
     | none =>
