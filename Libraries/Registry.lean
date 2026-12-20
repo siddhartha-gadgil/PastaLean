@@ -92,6 +92,12 @@ def pythonLibraryMapExact? (moduleName member : String) : Option Lean.Name :=
   | "numpy" => numpy.pythonNumpyMemberMapExact? member
   | _ => none
 
+/-- Arity-dependent members (`math.log(x, base)`), consulted before the real and regular maps when the call's argument count is known; `real` is exact mode. -/
+def pythonLibraryMapArity? (moduleName member : String) (nargs : Nat) (real : Bool) : Option Lean.Name :=
+  match moduleName with
+  | "math" => math.pythonMathMemberMapArity? member nargs real
+  | _ => none
+
 /-- Every library's full `Behaviour` declarations — the codegen view, so a record carrying a checked
 `Lean.Name` (`mutator`, `keyedVariant`) is read from the library's own `Mapping.lean` and the rest
 from the Mathlib-free `TypeBehaviour.lean`. A list, so `libraryMutatorMembers` and the drift guards
