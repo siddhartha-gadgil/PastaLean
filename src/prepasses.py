@@ -1,7 +1,7 @@
 """LLM source-to-source passes that run *before* translation.
 
 `--redesign` restructures a program to maximise its provable surface (per
-`docs/verifiable-python-design.md`); `--contracts` annotates it with Requires/Ensures/Invariant
+`docs/resources/verifiable-python-design.md`); `--contracts` annotates it with Requires/Ensures/Invariant
 so the emitted Lean carries Hoare-triple obligations. Both rewrite the user's Python, so they are
 a workflow around the transpiler rather than part of it.
 

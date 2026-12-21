@@ -60,8 +60,8 @@ PROVIDER_BASE_URLS = {
     "deepinfra": "https://api.deepinfra.com/v1/openai",
 }
 
-# The pre-pass prompts are checked-in documents, read from docs/ at the repo root.
-DOCS_DIR = os.path.join(REPO_ROOT, "docs")
+# The pre-pass prompts are checked-in documents, read from docs/resources/ at the repo root.
+DOCS_DIR = os.path.join(REPO_ROOT, "docs", "resources")
 CONTRACT_PROMPT_SYSTEM= os.path.join(DOCS_DIR, "contract-prompt-system.md")
 VERIFIABLE_DESIGN_PROMPT = os.path.join(DOCS_DIR, "verifiable-python-design.md")
 

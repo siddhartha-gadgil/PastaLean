@@ -20,7 +20,7 @@ Subcommands
     select      choose the problems from a dataset and write manifest.json
     materialize create the per-problem directories from the manifest (seeds Proofs.lean stubs)
     contracts   write + verify solution_contracts.py per unit — generate → verify → repair,
-                gated deterministically (docs/contract-qa.md). Resumable; nothing that fails a
+                gated deterministically (docs/resources/contract-qa.md). Resumable; nothing that fails a
                 gate is ever written.
     regen       re-translate the Python → Generated.lean (Proofs.lean untouched)
     status      report proof coverage: how many units have contracts / sorry-free proofs
@@ -416,7 +416,7 @@ def contracts(args) -> int:
     One command, one loop: every candidate — whether freshly generated or already on disk — goes
     through the deterministic gates (static / behaviour identity / contract truth / mutation score),
     and a file that fails one is never written. `--attempts 0` is a pure verification sweep and
-    makes no LLM calls at all. See `docs/contract-qa.md`; the implementation is
+    makes no LLM calls at all. See `docs/resources/contract-qa.md`; the implementation is
     `pastalean.transpile.contract_qa`."""
     # Prefer the installed package: repair reaches `pastalean.transpile.llm` through it.
     try:

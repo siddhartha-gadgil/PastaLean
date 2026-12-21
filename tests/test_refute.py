@@ -77,7 +77,7 @@ def main() -> int:
         has_solver = os.environ.get("PASTALEAN_SMT") or any(
             shutil.which(e) or (Path.home() / ".local/bin" / e).exists() for e in ("z3", "cvc5"))
         if not has_solver:
-            print("skip SMT cases (no z3/cvc5: see docs/smt.md)")
+            print("skip SMT cases (no z3/cvc5: see docs/resources/smt.md)")
         for file, expected in (SMT_CASES if has_solver else {}).items():
             report = refute_file(ROOT / "example_scripts" / "refute" / file, session=session, smt=True)
             got = {o.name: (o.verdict, bool(o.kernel_proof)) for o in report.obligations}

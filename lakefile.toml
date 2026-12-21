@@ -47,11 +47,11 @@ name = "PastaBench"
 
 [[lean_lib]]
 name = "Slides"
-srcDir = "docs/ppt"
+srcDir = "docs/resources/ppt"
 
 [[lean_exe]]
 name = "slides"
-srcDir = "docs/ppt"
+srcDir = "docs/resources/ppt"
 root = "SlidesMain"
 supportInterpreter = true
 

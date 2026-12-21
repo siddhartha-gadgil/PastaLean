@@ -44,3 +44,4 @@ PastaBench/llm_bench
 
 # scratch module written by verso-snippets (lean-snippet) when rendering a snippet
 /Snippet.lean
+docbuild/.lake

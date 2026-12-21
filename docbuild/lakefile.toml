@@ -1,0 +1,15 @@
+# Nested project that builds the generated API reference, kept out of the main
+# package so a normal `lake build` never fetches doc-gen4.
+name = "docbuild"
+reservoir = false
+version = "0.1.0"
+packagesDir = "../.lake/packages"
+
+[[require]]
+scope = "leanprover"
+name = "doc-gen4"
+rev = "v4.37.0-rc2"
+
+[[require]]
+name = "PastaLean"
+path = "../"

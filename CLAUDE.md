@@ -84,13 +84,13 @@ case-insensitive filesystems.) Install it with `uv pip install -e '.[server]'`.
 - `pyexec.py` — runs the _original_ Python, so the UI can diff it against the Lean twin.
 - `mcp_server.py` — `pastalean mcp`: MCP server for LLM-driven verification (translate, prove,
   `verify_theorems` axiom + fidelity audit, differential run, source browsing). Paired skill:
-  `.claude/skills/verify-python/`; proving guide: `docs/proving-with-pastalean.md`.
+  `.claude/skills/verify-python/`; proving guide: `docs/resources/proving-with-pastalean.md`.
 - `backend/` — everything that talks to Lean: `client.py` (the persistent `py2lean --server`
   process) and `lean.py` (`compile_check` / `run_program` via `lake env lean`).
 - `transpile/` — everything that manipulates Python AST/IR (the stages above, plus
   `stateful_iter.py`, `contract_passta.py`, `llm.py`, `contract_qa/`).
 - `prepasses.py` — the optional LLM source rewrites (`--contracts`, `--redesign`).
-- `refute/` — `pastalean refute` (user guide: `docs/refute.md`): Python supplies the program and contracts only. The search is in Lean
+- `refute/` — `pastalean refute` (user guide: `docs/resources/refute.md`): Python supplies the program and contracts only. The search is in Lean
   (`PastaLean/PyVerify/Refute/`): **Plausible is the primary engine** (`Obligation.lean`,
   `runPlausible`: the obligation as `∀ x : Lit τ, guard = true → body = true`, sampled through `PyArb`
   over a literal pool mined from the program and the libraries it calls — strings, integers, members of

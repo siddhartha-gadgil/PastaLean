@@ -12,7 +12,7 @@ Two modes, because a checker is only as good as BOTH its numbers:
     uv run PastaBench/typecheck_bench/check_corpus.py PastaBench/typecheck_bench/negative --expect error
 
 With `--certs DIR` every verdict is written out with the CERTIFICATE behind it — the slots judged,
-the evidence weighed, the verdict reached (`docs/typeinfer-certificates.md`) — plus a run manifest.
+the evidence weighed, the verdict reached (`docs/resources/typeinfer-certificates.md`) — plus a run manifest.
 `--verify` then re-checks each of those certificates against its source, which runs no inference at
 all: a rejection there is a statement about the certificate, not about the Python. That pass is the
 one worth having in CI, because a validator that accepted everything would pass every other check in

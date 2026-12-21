@@ -19,7 +19,7 @@ from typing import Callable, Protocol
 from .unit import Unit
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SYSTEM_PROMPT = REPO_ROOT / "docs" / "contract-prompt-system.md"
+SYSTEM_PROMPT = REPO_ROOT / "docs" / "resources" / "contract-prompt-system.md"
 
 
 class Generator(Protocol):
