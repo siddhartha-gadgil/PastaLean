@@ -25,7 +25,8 @@ popped item and the rebuilt heap. -/
 def heapqBehaviours : List (String × Behaviour) :=
   open Behaviour in
   [ ("heapify",     { mutator := some { stmtFn := ``Converted.heapify } }),
-    ("heappush",    { push 0 1 with mutator := some { stmtFn := ``Converted.heappush } }),
+    ("heappush",    { push 0 1 with
+                      mutator := some { stmtFn := ``Converted.heappush, grows := true } }),
     ("heappop",     { elementOf 0 with
                       mutator := some { stmtFn := ``Converted.heappop, paired := true } }),
     ("heapreplace", { elementOf 0 with

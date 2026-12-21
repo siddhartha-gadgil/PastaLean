@@ -21,9 +21,9 @@ def pythonBisectMemberMap? (member : String) : Option Lean.Name := bisectMembers
 argument in place (`mutator`, read by the code generator). CPython exports `insort` as an alias of
 `insort_right`. -/
 def bisectBehaviours : List (String × Behaviour) :=
-  [ ("insort",       { mutator := some { stmtFn := ``pyInsortRight } }),
-    ("insort_right", { mutator := some { stmtFn := ``pyInsortRight } }),
-    ("insort_left",  { mutator := some { stmtFn := ``pyInsortLeft } }),
+  [ ("insort",       { mutator := some { stmtFn := ``pyInsortRight, grows := true } }),
+    ("insort_right", { mutator := some { stmtFn := ``pyInsortRight, grows := true } }),
+    ("insort_left",  { mutator := some { stmtFn := ``pyInsortLeft, grows := true } }),
     -- With a `key=` callback, route to the keyed shim variant (binary-search-on-answer).
     ("bisect_left",  { keyedVariant := some ``pyBisectLeftKey }),
     ("bisect",       { keyedVariant := some ``pyBisectRightKey }),

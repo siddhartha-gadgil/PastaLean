@@ -4,18 +4,33 @@ namespace Libraries.re
 
 open PastaLean
 
-/-- `pattern.match(s)`: a match anchored at the start of `s`. -/
-def Pattern.match (p : Pattern) (s : String) : Option Match :=
-  (runAt p s.toList.toArray 0 false).map (toMatch p s 0)
-
-/-- `pattern.fullmatch(s)`: a match of the whole of `s`. -/
-def Pattern.fullmatch (p : Pattern) (s : String) : Option Match :=
-  (runAt p s.toList.toArray 0 true).map (toMatch p s 0)
-
-/-- `pattern.search(s)`: the leftmost match anywhere in `s`. -/
-def Pattern.search (p : Pattern) (s : String) : Option Match :=
+/-- The subject `pos`/`endpos` select: Python clamps each into `[0, len(s)]` INDEPENDENTLY, so a
+negative one is 0 rather than an index from the end, and `pos` is not clamped to `endpos`. Cutting
+the subject at `endpos` is what makes `$` and `\Z` match there; starting at `pos` without cutting the
+front is what stops `^` matching there. -/
+private def subject (s : String) (pos endpos : Int) : Array Char × Nat :=
   let cs := s.toList.toArray
-  (List.range (cs.size + 1)).findSome? fun i => (runAt p cs i false).map (toMatch p s i)
+  let clamp (i : Int) : Nat := if i < 0 then 0 else if (cs.size : Int) < i then cs.size else i.toNat
+  (cs.extract 0 (clamp endpos), clamp pos)
+
+/-- `pattern.match(s, pos, endpos)`: a match anchored at `pos`. -/
+def Pattern.match (p : Pattern) (s : String) (pos : Int := 0) (endpos : Int := s.length) :
+    Option Match :=
+  let (cs, i) := subject s pos endpos
+  (runAt p cs i false).map (toMatch p s i)
+
+/-- `pattern.fullmatch(s, pos, endpos)`: a match of the whole of `s[pos:endpos]`. -/
+def Pattern.fullmatch (p : Pattern) (s : String) (pos : Int := 0) (endpos : Int := s.length) :
+    Option Match :=
+  let (cs, i) := subject s pos endpos
+  (runAt p cs i true).map (toMatch p s i)
+
+/-- `pattern.search(s, pos, endpos)`: the leftmost match in `s[pos:endpos]`. -/
+def Pattern.search (p : Pattern) (s : String) (pos : Int := 0) (endpos : Int := s.length) :
+    Option Match :=
+  let (cs, i) := subject s pos endpos
+  (List.range (cs.size + 1 - i)).findSome? fun d =>
+    (runAt p cs (i + d) false).map (toMatch p s (i + d))
 
 /-- Non-overlapping matches, left to right (an empty match advances one character). -/
 def allMatches (p : Pattern) (s : String) : List Match := Id.run do
@@ -134,15 +149,24 @@ def expandRepl (m : Match) (repl : String) : String := Id.run do
     else out := out.push c; i := i + 1
   return out
 
-/-- `pattern.sub(repl, s, count=0)` with a string replacement (`\1`, `\g<name>`). -/
-def Pattern.sub (p : Pattern) (repl : String) (s : String) (count : Int := 0) : String := Id.run do
+/-- What `sub`'s `repl` may be, as in CPython: a template string (`\1`, `\g<name>`) or a function
+of the match object. -/
+class Repl (α : Type) where
+  expand : α → Match → String
+
+instance : Repl String := ⟨fun r m => expandRepl m r⟩
+instance : Repl (Match → String) := ⟨fun f m => f m⟩
+instance : Repl (Match → Group) := ⟨fun f m => (f m).str⟩
+
+/-- `pattern.sub(repl, s, count=0)`; `repl` is a template string or a function of the match. -/
+def Pattern.sub {α : Type} [Repl α] (p : Pattern) (repl : α) (s : String) (count : Int := 0) : String := Id.run do
   let ms := allMatches p s
   let ms := if count > 0 then ms.take count.toNat else ms
   let mut out := ""
   let mut last := 0
   for m in ms do
     let a := (m.start 0).toNat
-    out := out ++ substr s last a ++ expandRepl m repl
+    out := out ++ substr s last a ++ Repl.expand repl m
     last := (m.«end» 0).toNat
   return out ++ substr s last s.length
 
@@ -163,7 +187,7 @@ def «match» (pattern s : String) (flags : Int := 0) : Option Match := (compile
 def fullmatch (pattern s : String) (flags : Int := 0) : Option Match := (compile pattern flags).fullmatch s
 def search (pattern s : String) (flags : Int := 0) : Option Match := (compile pattern flags).search s
 def findall (pattern s : String) (flags : Int := 0) : List Groups := (compile pattern flags).findall s
-def sub (pattern repl s : String) (count : Int := 0) (flags : Int := 0) : String :=
+def sub {α : Type} [Repl α] (pattern : String) (repl : α) (s : String) (count : Int := 0) (flags : Int := 0) : String :=
   (compile pattern flags).sub repl s count
 def split (pattern s : String) (maxsplit : Int := 0) (flags : Int := 0) : List String :=
   (compile pattern flags).split s maxsplit
@@ -191,5 +215,9 @@ def _root_.Option.groups (m : Option Match) : Groups :=
   match m with | some m => m.groups | none => pyPanic "AttributeError: 'NoneType' object has no attribute 'groups'"
 def _root_.Option.span (m : Option Match) (n : Int := 0) : Int × Int :=
   match m with | some m => m.span n | none => pyPanic "AttributeError: 'NoneType' object has no attribute 'span'"
+def _root_.Option.start (m : Option Match) (n : Int := 0) : Int :=
+  match m with | some m => m.start n | none => pyPanic "AttributeError: 'NoneType' object has no attribute 'start'"
+def _root_.Option.«end» (m : Option Match) (n : Int := 0) : Int :=
+  match m with | some m => m.«end» n | none => pyPanic "AttributeError: 'NoneType' object has no attribute 'end'"
 
 end Libraries.re

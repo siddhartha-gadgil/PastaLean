@@ -54,7 +54,7 @@ def ofArg0 (f : TypeInfer.PyType → TypeInfer.PyType) : Libraries.Behaviour :=
 shims are polymorphic over the field (`np.dot` of `ℚ` vectors gives `ℚ`). Absent = let Lean infer it.
 Reductions/elementwise/creators always return `Float` (never the caller's `ℚ`), so they are omitted
 and left for Lean to infer — forcing `ℚ` in exact mode would clash with the shim. -/
-def numpyBehaviours : List (String × Libraries.Behaviour) :=
+def numpyTypeBehaviours : List (String × Libraries.Behaviour) :=
   -- `dot` is the one field-scalar reduction (`… → γ`): result = the arg's scalar field.
   [("dot", ofArg0 scalarField)] ++
   -- Field-preserving matrix ops (`… → List (List α)`): result has the arg's shape and field.
@@ -63,8 +63,9 @@ def numpyBehaviours : List (String × Libraries.Behaviour) :=
   (["argsort", "nonzero", "shape"].map (·, ofArg0 fun _ => .list .int)) ++
   (["any", "all"].map (·, ofArg0 fun _ => .bool))
 
-/-- Lookup over `numpyBehaviours`, the enumerable source of truth. -/
-def numpyBehaviour? (member : String) : Option Libraries.Behaviour := numpyBehaviours.lookup member
+/-- Lookup over `numpyTypeBehaviours`, the enumerable source of truth. -/
+def numpyTypeBehaviour? (member : String) : Option Libraries.Behaviour :=
+  numpyTypeBehaviours.lookup member
 
 end Libraries.numpy
 
@@ -229,7 +230,7 @@ def typeBehaviourTable : List (String × List (String × Behaviour)) :=
     ("json",        json.jsonBehaviours),
     ("math",        math.mathBehaviours),
     ("scipy",       scipy.scipyBehaviours),
-    ("numpy",       numpy.numpyBehaviours),
+    ("numpy",       numpy.numpyTypeBehaviours),
     ("sortedcontainers", sortedcontainers.sortedcontainersBehaviours)
   ]
 
