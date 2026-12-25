@@ -164,12 +164,46 @@ def runInferTypesTask (jsonTask : Json) : IO Json := do
   -- walrus, nested for-targets) BEFORE inferring — otherwise inference sees the un-split
   -- `a = b = expr` (a multi-`targets` node it can't learn per-target from) and later desugaring
   -- strips the stamps it would have produced. Codegen skips both passes when `_inferred` is set.
-  match PastaLean.lowerGenerators ast with
+  -- The order itself lives in `PastaLean.PyIR.pipeline`, which the `ir` task also observes.
+  match PastaLean.PyIR.runUpTo none ast with
   | .error message => pure <| errorResponse message
-  | .ok ast =>
-    match PastaLean.desugarAst ast with
-    | .error message => pure <| errorResponse message
-    | .ok ast => pure <| Json.mkObj [("result", Json.bool true), ("ast", TypeInfer.inferModule (TypeInfer.ssaModule ast))]
+  | .ok ast => pure <| Json.mkObj [("result", Json.bool true), ("ast", ast)]
+
+/-- Observe the Lean-side IR pipeline: run it up to `stage` (missing or `null` = the final IR) and
+return the IR there, optionally unparsed back to Python and/or with one entry per stage boundary.
+`stages` is always reported, failures included, so a caller can list the stages from any response. -/
+def runIrTask (jsonTask : Json) : IO Json := do
+  PastaLean.resetCodegenRegistries
+  let stages := Json.mkObj [("stages", Json.arr (PastaLean.PyIR.stageNames.map Json.str))]
+  let fail (message : String) : Json := stages.mergeObj (errorResponse message)
+  let .ok ast := jsonTask.getObjVal? "ast"
+    | return fail "ir: missing 'ast' field"
+  let stage := match jsonTask.getObjVal? "stage" with
+    | .ok (.str s) => some s
+    | _ => none
+  let emitPython := (jsonTask.getObjValAs? String "emit" |>.toOption.getD "json") == "python"
+  let wantTrace := jsonTask.getObjValAs? Bool "trace" |>.toOption.getD false
+  match PastaLean.PyIR.runPipeline stage ast with
+  | .error message => return fail message
+  | .ok (ir, traced) =>
+    let mut fields := [("result", Json.bool true)]
+    if emitPython then
+      match PastaLean.PyIR.unparseModule ir with
+      | .error message => return fail s!"ir: {message}"
+      | .ok src => fields := fields ++ [("ast", ir), ("python", Json.str src)]
+    else
+      fields := fields ++ [("ast", ir)]
+    if wantTrace then
+      let entry (stageName : String) (j : Json) : Json :=
+        let base := Json.mkObj [("stage", Json.str stageName), ("ast", j)]
+        -- Best-effort per stage: a stage the unparser cannot render keeps only its JSON IR.
+        if emitPython then
+          match PastaLean.PyIR.unparseModule j with
+          | .ok src => base.mergeObj (Json.mkObj [("python", Json.str src)])
+          | .error _ => base
+        else base
+      fields := fields ++ [("trace", Json.arr (traced.map fun (n, j) => entry n j))]
+    return stages.mergeObj (Json.mkObj fields)
 
 def handleTaskJson (jsonTask : Json) (ctx : Core.Context) (env : Environment) : IO Json := do
   let .ok task := jsonTask.getObjValAs? String "task"
@@ -177,6 +211,7 @@ def handleTaskJson (jsonTask : Json) (ctx : Core.Context) (env : Environment) : 
   match task with
   | "translate" => runTranslateTask jsonTask ctx env
   | "inferTypes" => runInferTypesTask jsonTask
+  | "ir" => runIrTask jsonTask
   | "proveFile" => runProveFileTask jsonTask env
   | "refute" => runRefuteTask jsonTask env
   -- Library facts the Python driver needs but that must not be duplicated there.

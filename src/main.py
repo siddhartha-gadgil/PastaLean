@@ -3,6 +3,7 @@
     pastalean translate prog.py -o prog.lean    # + compile-check; --no-check to skip
     pastalean run prog.py < input.txt
     pastalean json prog.py
+    pastalean ir prog.py --stage desugar.fullSliceAssign --python
     pastalean batch example_scripts/commands -o out/
     pastalean serve --port 6789
     pastalean mcp                               # MCP server for LLM-driven verification
@@ -357,6 +358,41 @@ def cmd_json(args) -> int:
     return 0
 
 
+def _ir_stage_text(entry: dict, python: bool, indent: int | None) -> str:
+    """One stage's IR, rendered as the requested form."""
+    if python and entry.get("python") is not None:
+        return entry["python"]
+    return json.dumps(entry.get("ast"), indent=indent)
+
+
+def cmd_ir(args) -> int:
+    """The Lean-side IR: what the backend's passes leave behind, as JSON or as Python."""
+    emit = "python" if args.python else "json"
+    with _session_from(args) as session:
+        ir = session.to_json_ir_file(args.file)
+        # --list-stages only needs the stage list, which every response carries.
+        resp = session.client.ir(ir, stage=None if args.list_stages else args.stage,
+                                 emit=emit, trace=args.trace and not args.list_stages)
+    if not isinstance(resp, dict) or not resp.get("result"):
+        error = resp.get("error", "the ir task failed") if isinstance(resp, dict) else str(resp)
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    indent = 2 if args.indent else None
+    if args.list_stages:
+        _emit("\n".join(resp.get("stages") or []), args.output)
+        return 0
+    if args.trace:
+        trace = resp.get("trace") or []
+        if args.python:
+            blocks = [f"# after {e.get('stage')}:\n{_ir_stage_text(e, True, indent)}" for e in trace]
+            _emit("\n\n".join(blocks), args.output)
+        else:
+            _emit(json.dumps(trace, indent=indent), args.output)
+        return 0
+    _emit(_ir_stage_text(resp, args.python, indent), args.output)
+    return 0
+
+
 def cmd_run(args) -> int:
     # Execution only needs the runnable Float twin: the prove twin adds noncomputable declarations
     # and the prove-mode PyAny linter (whose warnings would pollute the program's stdout).
@@ -690,6 +726,27 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Pretty-print the JSON. Default: on.")
     _add_translation_flags(p_json)
     p_json.set_defaults(func=cmd_json)
+
+    p_ir = sub.add_parser(
+        "ir",
+        help="Dump the Lean-side IR, after the backend's passes.",
+        description="`json` dumps the IR the Python front end builds; this dumps what the Lean "
+                    "backend makes of it — generator lowering, the desugarings, SSA renaming and "
+                    "type stamping. Prints the final IR by default, or the IR after one pass with "
+                    "--stage. Needs a warm backend, because the passes run in Lean.",
+    )
+    p_ir.add_argument("file", help="Python source file.")
+    p_ir.add_argument("-o", "--output", help="Write here instead of stdout.")
+    p_ir.add_argument("--stage", help="The IR after this pass. Default: the final IR.")
+    p_ir.add_argument("--list-stages", action="store_true",
+                      help="Print the pass names, in order, and exit.")
+    p_ir.add_argument("--python", action="store_true",
+                      help="Render the IR as Python source instead of JSON.")
+    p_ir.add_argument("--trace", action="store_true", help="Every stage, in order.")
+    p_ir.add_argument("--indent", action=argparse.BooleanOptionalAction, default=True,
+                      help="Pretty-print the JSON. Default: on.")
+    _add_translation_flags(p_ir)
+    p_ir.set_defaults(func=cmd_ir)
 
     p_batch = sub.add_parser("batch", help="Translate many files through one warm backend.")
     p_batch.add_argument("paths", nargs="+", help="Python files and/or directories.")
