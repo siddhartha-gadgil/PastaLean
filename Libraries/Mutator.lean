@@ -19,6 +19,9 @@ structure LibraryMutator where
   the shape PastaLean's own mutation threading gives a converted mutator, so a library whose
   implementation is a translation needs no wrappers; `valueRest?` is then unused. -/
   paired : Bool := false
+  /-- The member GROWS the argument it mutates, so `for x in q` over it must re-read the list as it
+  goes (the BFS idiom) instead of iterating a snapshot — the `BuiltinMutator.grows` analogue. -/
+  grows : Bool := false
 
 /-- The `(value, rest)` functions to lower `y = f(x, …)` with, if the member yields a value at all.
 A `paired` mutator names one function for both halves — the caller projects. -/

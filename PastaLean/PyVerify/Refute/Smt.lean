@@ -8,7 +8,7 @@ import PastaLean.PyVerify.Refute.Solve
 
 * `sat`: its model becomes a witness that `runTarget` judges in both worlds and certifies with
   `refute_at`, exactly like a `grind` model;
-* `unsat`: reported, never counted as a proof (that needs reconstruction, see `docs/smt.md`).
+* `unsat`: reported, never counted as a proof (that needs reconstruction, see `docs/resources/smt.md`).
 
 The translation over-approximates: a subterm outside the fragment (linear and nonlinear `Int`/`Nat`/`ℚ`
 arithmetic with Lean's and Python's division conventions, `Bool`/`Prop` connectives, `if`, and `String`

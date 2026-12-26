@@ -73,7 +73,7 @@ An extensible protocol in `PyAPI/CommonProtocols/` carries a varying result type
 
 Generated files are not hand-edited. A converted library's `Converted.lean` is the output of `pastalean library`, and the only hand-written part of such a library is the proof scripts under its `proofs/` directory.
 
-`README.md` and `docs/` describe the architecture in more detail. `docs/proving-with-pastalean.md` covers writing contracts and proofs, and `docs/refute.md` covers counterexample search.
+`README.md` and `docs/` describe the architecture in more detail. `docs/resources/proving-with-pastalean.md` covers writing contracts and proofs, and `docs/resources/refute.md` covers counterexample search.
 
 ## Fidelity and provability pull against each other
 

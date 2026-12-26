@@ -304,29 +304,29 @@ def pyNumpyExtract {α} [PyNumpyScalar α] (cond : List Bool) (xs : List α) : L
   else
     PastaLean.pyPanic "ValueError: extract() expects equal-length lists"
 
-/-- Take elements at a list of indices. -/
-def pyNumpyTake {α} [PyNumpyScalar α] (xs : List α) (indices : List Nat) : List Float :=
-  let vals := pyNumpyToFloats xs
-  indices.map (fun i => vals.getD i 0.0)
+/-- Resolve a numpy index against a length: negative counts from the end, out of range raises. -/
+private def numpyIndex? (n : Nat) (i : Int) : Option Nat :=
+  let j := if i < 0 then i + (n : Int) else i
+  if 0 ≤ j && j < (n : Int) then some j.toNat else none
 
-/-- Put values at a list of indices. -/
-def pyNumpyPut {α} [PyNumpyScalar α] (xs : List α) (indices : List Nat) (values : List α) : List Float :=
+/-- Take elements at a list of indices. -/
+def pyNumpyTake {α} [PyNumpyScalar α] (xs : List α) (indices : List Int) : List Float :=
   let vals := pyNumpyToFloats xs
-  let reps := pyNumpyToFloats values
-  if indices.length = reps.length then
-    let rec go : List Float -> List Nat -> List Float -> List Float
-      | [], [], _ => []
-      | [], _ :: _, _ => []
-      | x :: rest, idxs, repls =>
-          match idxs, repls with
-          | [], [] => x :: go rest [] []
-          | i :: is, v :: vs =>
-              if i = 0 then
-                v :: go rest is vs
-              else
-                x :: go rest ((i - 1) :: is) (v :: vs)
-          | _, _ => x :: go rest idxs repls
-      go vals indices reps
+  indices.map fun i =>
+    match numpyIndex? vals.length i with
+    | some j => vals.getD j 0.0
+    | none => PastaLean.pyPanic "IndexError: take() index out of range"
+
+/-- Put values at a list of indices. Indices need not be sorted; a repeated index keeps the LAST
+value written there, as `np.put` does. -/
+def pyNumpyPut {α} [PyNumpyScalar α] [Inhabited α] (xs : List α) (indices : List Int)
+    (values : List α) : List α :=
+  if indices.length = values.length then
+    match indices.mapM (numpyIndex? xs.length) with
+    | none => PastaLean.pyPanic "IndexError: put() index out of range"
+    | some idxs =>
+      let writes := (idxs.zip values).reverse
+      xs.zipIdx.map fun (x, i) => (writes.lookup i).getD x
   else
     PastaLean.pyPanic "ValueError: put() expects equal numbers of indices and values"
 

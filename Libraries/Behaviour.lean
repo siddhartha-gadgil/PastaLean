@@ -8,7 +8,7 @@ import Libraries.Mutator
 the transpiler also needs the **translation-relevant behaviour** a name→function map can't express —
 
 * what type it *returns*, as a function of its argument types (so a binder can be typed by the join
-  of its writes — see `docs/design-choices.md` §27), and
+  of its writes — see `docs/resources/design-choices.md` §27), and
 * whether it *teaches* one of its arguments a new element type by mutating it in place (`heappush(h,
   x)` makes `h` hold `x`), which drives the same widening chain.
 
@@ -211,6 +211,9 @@ def builtinMethodReceiver? (attr : String) : TypeInfer.PyType :=
   else if ["add", "discard", "issubset", "issuperset", "isdisjoint", "symmetric_difference",
            "symmetric_difference_update", "difference_update", "intersection_update"].contains attr
     then .set .unknown
+  -- `re.Match`-only: a `sub` replacement callback is never called by name, so its parameter has no
+  -- other signal.
+  else if ["group", "groups", "groupdict"].contains attr then .cls "re.Match"
   else .unknown
 
 end Libraries

@@ -1,0 +1,98 @@
+name: Documentation
+
+# The site is built from the Verso sources on every change and deployed to Pages
+# from master only; a pull request builds it without deploying.
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "docs/**"
+      - "docbuild/**"
+      - "lakefile.toml"
+      - "lean-toolchain"
+      - "PastaLean/**"
+      - "Libraries/**"
+      - "TypeInfer/**"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "docbuild/**"
+      - "lakefile.toml"
+      - "lean-toolchain"
+      - "PastaLean/**"
+      - "Libraries/**"
+      - "TypeInfer/**"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  # Supersede a pull request's build, but never interrupt a deployment in flight.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Cache Python virtualenv
+        id: cache-venv
+        uses: actions/cache@v4
+        with:
+          path: .venv
+          key: ${{ runner.os }}-venv-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+
+      - name: Install Python dependencies
+        run: uv sync --frozen
+
+      # Builds the default targets and brings Mathlib in as a cache download, the
+      # same way the main CI job does. `docs/docs.sh` then drives Lake itself.
+      - name: Build Lean project
+        uses: leanprover/lean-action@v1
+        with:
+          test: false
+          use-mathlib-cache: true
+
+      # doc-gen4 lives in the nested docbuild/ project and is not part of the
+      # Mathlib cache, so keep its build tree between runs.
+      - name: Cache doc-gen4 build
+        uses: actions/cache@v4
+        with:
+          path: docbuild/.lake
+          key: ${{ runner.os }}-docbuild-${{ hashFiles('docbuild/lake-manifest.json', 'lean-toolchain') }}
+          restore-keys: ${{ runner.os }}-docbuild-
+
+      - name: Build the documentation site
+        run: docs/docs.sh build
+
+      - name: Upload the Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -56,7 +56,7 @@ def configOfJson (j : Json) (base : RefuteConfig) : RefuteConfig :=
 /-- A program constant with its universe parameters (if any) set to `0`, ready to evaluate. -/
 def constZ (n : Name) : MetaM Expr := do
   let info ← getConstInfo n
-  return mkConst n (info.levelParams.map fun _ => levelZero)
+  return mkConst n (info.levelParams.map fun _ => Level.zero)
 
 /-- A checker's verdict as a `Bool`: a checker of a function that can raise is monadic, and runs from an
 empty state (`PyRunPure`); an exception it does not catch (not one its contract's `raises:` allows) is a

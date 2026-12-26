@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 190" width="340" height="190" role="img" style="font-family:ui-sans-serif,system-ui,sans-serif">
+  <title>Type inference: wall-clock time over 50 real projects</title>
+  <rect width="340" height="190" rx="8" fill="#ffffff"/>
+  <text x="14" y="24" font-size="13" font-weight="600" fill="#1c1917">Type inference (50 real projects)</text>
+  <text x="14" y="40" font-size="10" fill="#78716c">wall-clock seconds &#183; log scale &#183; lower is better</text>
+  <text x="73" y="68" font-size="10" text-anchor="end" fill="#1c1917" font-weight="600">TypeInfer</text>
+  <rect x="78" y="59" width="9.5" height="12" rx="2" fill="#a16207"/>
+  <text x="91.5" y="68" font-size="9.5" fill="#1c1917" font-weight="600">135 s</text>
+  <text x="73" y="88" font-size="10" text-anchor="end" fill="#78716c" font-weight="400">pyrefly</text>
+  <rect x="78" y="79" width="26.0" height="12" rx="2" fill="#c7c2bc"/>
+  <text x="108.0" y="88" font-size="9.5" fill="#78716c" font-weight="400">228 s</text>
+  <text x="73" y="108" font-size="10" text-anchor="end" fill="#78716c" font-weight="400">pyre</text>
+  <rect x="78" y="99" width="30.0" height="12" rx="2" fill="#c7c2bc"/>
+  <text x="112.0" y="108" font-size="9.5" fill="#78716c" font-weight="400">259 s</text>
+  <text x="73" y="128" font-size="10" text-anchor="end" fill="#78716c" font-weight="400">pytype</text>
+  <rect x="78" y="119" width="94.7" height="12" rx="2" fill="#c7c2bc"/>
+  <text x="176.7" y="128" font-size="9.5" fill="#78716c" font-weight="400">2,015 s</text>
+  <text x="73" y="148" font-size="10" text-anchor="end" fill="#78716c" font-weight="400">hityper</text>
+  <rect x="78" y="139" width="150.0" height="12" rx="2" fill="#c7c2bc"/>
+  <text x="232.0" y="148" font-size="9.5" fill="#78716c" font-weight="400">11,652 s</text>
+  <text x="14" y="178" font-size="9.5" fill="#78716c">fastest of the five, and the most accurate</text>
+</svg>

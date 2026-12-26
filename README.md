@@ -9,7 +9,7 @@ PastaLean transpiles Python code into Lean 4 and verifies it there. As the name 
 
 > PastaLean originates from "PyAstLean" (which means Python to Lean via AST). Who doesn't love Pasta. It's Pasta for all, which if you didn't yet guess, comes from the Lean's "for all" logo.
 
-**Blog:** [PastaLean: proving Python correct](https://anirudhg07.github.io/blogs/pastalean-proving-python-correct/) · **Paper:** [OpenReview](https://openreview.net/forum?id=7vrdqmHlL1) [arXiv](https://arxiv.org/abs/2610.34205) ·
+**Blog:** [PastaLean: proving Python correct](https://anirudhg07.github.io/blogs/pastalean-proving-python-correct/) · **Paper:** [arXiv](https://arxiv.org/abs/2610.34205) ·
 
 PastaLean was awarded the **Best Poster Award(1st position)** at the [RHPL workshop](https://fmindia.cmi.ac.in/rhpl2026/) at [FSTTCS](https://www.fsttcs.org.in/2026/) Conference 2026.
 
@@ -35,6 +35,7 @@ PastaLean was awarded the **Best Poster Award(1st position)** at the [RHPL works
   - [MCP server and skill](#mcp-server-and-skill-llm-driven-verification)
 - [Testing](#testing)
 - [Reproducing the paper results](#reproducing-the-paper-results)
+- [Contributing](#contributing)
 
 ## Features
 
@@ -70,9 +71,9 @@ PastaLean was awarded the **Best Poster Award(1st position)** at the [RHPL works
 </table>
 
 <p align="center">
-  <img src="./docs/images/typeevalpy.svg" alt="TypeEvalPy autogen: TypeInfer 72.7% exact match vs HeaderGen 65.7%, Jedi 37.0%, Scalpel 20.2%, Type4Py 7.0%" width="29%"/>
-  <img src="./docs/images/typybench.svg" alt="TypyBench: TypeInfer TypeSim 0.284 vs pyrefly 0.243, pyre 0.239, pytype 0.158, hityper 0.105" width="29%"/>
-  <img src="./docs/images/typecheck.svg" alt="Type checking, 195 seeded errors: caught / errors on originals / time — TypeInfer 95.9%/0.0%/0.56 s, pyright 95.4%/5.5%/2.23 s, zuban 95.4%/11.0%/0.13 s, pyrefly 94.9%/6.8%/0.28 s, ty 94.9%/4.1%/0.07 s, mypy 92.8%/19.2%/0.96 s" width="38%"/>
+  <img src="./docs/resources/images/typeevalpy.svg" alt="TypeEvalPy autogen: TypeInfer 72.7% exact match vs HeaderGen 65.7%, Jedi 37.0%, Scalpel 20.2%, Type4Py 7.0%" width="29%"/>
+  <img src="./docs/resources/images/typybench.svg" alt="TypyBench: TypeInfer TypeSim 0.284 vs pyrefly 0.243, pyre 0.239, pytype 0.158, hityper 0.105" width="29%"/>
+  <img src="./docs/resources/images/typecheck.svg" alt="Type checking, 195 seeded errors: caught / errors on originals / time — TypeInfer 95.9%/0.0%/0.56 s, pyright 95.4%/5.5%/2.23 s, zuban 95.4%/11.0%/0.13 s, pyrefly 94.9%/6.8%/0.28 s, ty 94.9%/4.1%/0.07 s, mypy 92.8%/19.2%/0.96 s" width="38%"/>
 </p>
 
 _Elaborated_ means the generated Lean type-checks. _Tests passed_ means the runnable twin gives
@@ -84,14 +85,14 @@ mypy_primer and the per-category numbers are under [Type checking](#type-checkin
 
 Let's give a brief overview of how PastaLean works here.
 
-<p align="center"><img src="./docs/images/pipeline.svg" alt="The PastaLean pipeline: Python source → AST/JSON IR → TypeInfer + codegen → Lean 4 (provable and runnable twins) → proof, if contracts" width="80%"/></p>
+<p align="center"><img src="./docs/resources/images/pipeline.svg" alt="The PastaLean pipeline: Python source → AST/JSON IR → TypeInfer + codegen → Lean 4 (provable and runnable twins) → proof, if contracts" width="80%"/></p>
 
 1. **Parse.** Python's own `ast` module parses the source, and [`node_visitor.py`](./src/transpile/node_visitor.py) turns the tree into a JSON IR, one object per node. A few Python-side passes tag it (IO/exception effects, library imports, top-level state).
 2. **Annotate.** [`TypeInfer`](./TypeInfer/) infers a type for every binder it can and stamps it on the IR — it rewrites nothing else.
 3. **Generate.** One persistent Lean backend (`py2lean`, booting Mathlib once) receives the IR a statement at a time; each node type has one `@[pygen "Node"]` generator in [`PastaLean/PyGens/`](./PastaLean/PyGens/) that emits typed Lean syntax calling the runtime in [`PastaLean/PyAPI/`](./PastaLean/PyAPI/).
 4. **Elaborate.** The result is checked by Lean's elaborator — the oracle for whether a translation makes sense — and, if the Python carries contracts, the emitted spec theorems are proved with `taste?`/`mvcgen`.
 
-The design rationale for each of these choices is in [`docs/design-choices.md`](./docs/design-choices.md).
+The design rationale for each of these choices is in [`docs/resources/design-choices.md`](./docs/resources/design-choices.md).
 
 ### Some Unique Python Features and How we handle them
 
@@ -378,7 +379,7 @@ Recursive self-calls in the body are lowered to `(← fib'memo'rn …)`, so the 
 
 </details>
 
-...and many, many more small annoying features. [`docs/design-choices.md`](./docs/design-choices.md) walks through all of them.
+...and many, many more small annoying features. [`docs/resources/design-choices.md`](./docs/resources/design-choices.md) walks through all of them.
 
 ## Type Inference (TypeInfer)
 
@@ -397,74 +398,31 @@ pastalean typeinfer script.py --check         # type-check it: Lean-style errors
 pastalean typeinfer my_project/               # repo mode: annotate a whole project
 ```
 
-**On benchmarks.** On the file-level TypeEvalPy benchmark, TypeInfer is the top-scoring static tool on the micro set and leads on return and parameter facts on the autogen set. On the repository-level TypyBench benchmark (50 real projects with their annotations stripped) it leads every accuracy metric against the other inference-capable tools (pyrefly, pyre, pytype), while being the fastest at repository scale and using less memory than every tool except hityper. As a checker (`--check`) it catches the most seeded errors of the six tools compared, with no error on the unmodified programs ([Type checking](#type-checking)). On the TypeEvalPy autogen set (5,453 snippets, 77,268 facts, exact match):
-
-| Tool          | Return     | Param   | Var        | Matched    | Match     |
-| ------------- | ---------- | ------- | ---------- | ---------- | --------- |
-| **TypeInfer** | **16,220** | **404** | **39,560** | **56,184** | **72.7%** |
-| HeaderGen     | 14,086     | 346     | 36,370     | 50,802     | 65.7%     |
-| Jedi          | 13,160     | 0       | 15,403     | 28,563     | 37.0%     |
-| Scalpel       | 15,383     | 171     | 18         | 15,572     | 20.2%     |
-| Type4Py       | 3,143      | 38      | 2,243      | 5,424      | 7.0%      |
-
-pyrefly takes the overall total there (78.6% to 72.7%) on the strength of variable types, while
-TypeInfer leads on returns and parameters — the two a transpiler needs. The TypyBench numbers are
-charted in [Results](#results); to regenerate any of them, see [Reproducing the paper results](#reproducing-the-paper-results).
+On TypeEvalPy it is the top-scoring static tool on the micro set and leads on return and parameter facts on the autogen set; on the repository-level TypyBench it leads every accuracy metric against the other inference-capable tools while being the fastest at repository scale. The lattice, the inference algorithm and the theorems proved about it are documented at [TypeInfer](https://siddhartha-gadgil.github.io/PastaLean/typeinfer/); the full tables are under [Benchmarks](https://siddhartha-gadgil.github.io/PastaLean/benchmarks/).
 
 ## Verifying with contracts (and how postcondition proving can fail)
 
-You annotate a Python function with `Requires`/`Ensures` (plus `Invariant`/`Decreases`/`Assert`), and
-PastaLean turns it into a Hoare-triple spec on the provable twin:
+Annotate a Python function with `Requires`/`Ensures` (plus `Invariant`/`Decreases`/`Assert`) and PastaLean turns it into a Hoare-triple spec on the provable twin, then tries to discharge it with `taste?`/`mvcgen`.
 
-- **precondition** = the conjunction of every `Requires`/`Assume`,
-- **postcondition** = the conjunction of every `Ensures` (and every `Result()`-bearing `Assert`),
-- a bare `Assert(...)` about _intermediate_ state stays an in-body checkpoint (a no-op), and
-  `Invariant`/`Decreases` drive the loop's `mvcgen` proof,
-- the postcondition is `True` **only** when the function declares no `Ensures`/`Result`-`Assert` at all
-  — and a `True` postcondition asserts _nothing_, so it proves trivially and verifies nothing.
-- `Ensures`/`Result`-`Assert` must sit at the start/end of the body, never sandwiched _between loops_
-  (that would be a program-point checkpoint, not a postcondition) — PastaLean rejects that.
-
-The transpiler emits the spec and tries to discharge it automatically (`taste?`/`mvcgen`). **But a
-compiling spec is not a proved spec** — and worse, **a postcondition can be flat-out false**, in which
-case no proof exists. This is the single biggest way verification "fails miserably":
+**A compiling spec is not a proved spec, and a postcondition can be flat-out false** — in which case no proof exists:
 
 ```python
 def missingNumber(arr: list[int]) -> int:
     Requires(len(arr) >= 1)
     Requires((arr[-1] - arr[0]) % len(arr) == 0)
     # ⚠️ FALSE as a postcondition. It only holds when `arr` is a genuine arithmetic
-    #    progression missing exactly one term — a property the two Requires do NOT capture.
+    #    progression missing exactly one term — which the two Requires do NOT capture.
     Ensures(min(arr[0], arr[-1]) <= Result() <= max(arr[0], arr[-1]))
     return (arr[0] + arr[-1]) * (len(arr) + 1) // 2 - sum(arr)
 ```
 
-For `arr = [0, 50, -99]` both `Requires` hold (`len == 3`, `(-99 - 0) % 3 == 0`), but the function
-returns **-149**, while `min(0, -99) == -99` — so `-99 <= -149` is false. The postcondition is
-unprovable because it is _not true_. PastaLean will happily generate the `_spec` theorem and it will
-sit there with a `sorry` forever: **the contract, not the prover, is the bug.**
+At `arr = [0, 50, -99]` both `Requires` hold and the function returns `-149`, below `min(0, -99)`. The `_spec` theorem will sit there with a `sorry` forever: the contract, not the prover, is the bug. The fix is to strengthen the precondition or weaken the postcondition to something true. A _true_ postcondition can also be out of automated reach, which is a different thing and expected.
 
-Two lessons:
-
-1. **Strengthen the precondition** to the domain where the property holds ("`arr` is an arithmetic
-   progression"), or **weaken the postcondition** to something true (e.g. the direct
-   `Ensures(Result() == (arr[0] + arr[-1]) * (len(arr) + 1) // 2 - sum(arr))`).
-2. Even a _true_ postcondition can be out of automated reach — a functional characterization like
-   `Ensures(Result() == number_of_pairs(i, j) with i < j and words[i] == reverse(words[j]))` is true
-   but needs a bespoke inductive proof; `taste?`/`mvcgen` will leave a `sorry`, and that is expected.
+The contract vocabulary, where to place each marker and how to write a provable function are at [Proving](https://siddhartha-gadgil.github.io/PastaLean/proving/); the failure modes above, worked through, are at [When a proof fails](https://siddhartha-gadgil.github.io/PastaLean/proving/failures/).
 
 ### Finding counterexamples
 
-A false contract cannot be proved, so PastaLean looks for a counterexample before it tries: `taste?`
-first runs a short search on every obligation, and `pastalean refute f.py` (MCP: `find_counterexample`)
-searches properly. It covers contracts and _property functions_, which is how equivalences are written —
-brute force against an optimized version:
-
-```python
-def agree(xs: list[int]):
-    if len(xs) >= 1:
-        assert max_sub_brute(xs) == max_sub_fast(xs)   # Kadane seeded with 0: wrong on all-negative lists
-```
+A false contract cannot be proved, so PastaLean looks for a counterexample before it tries: `taste?` runs a short search on every obligation, and `pastalean refute f.py` searches properly. It covers contracts and _property functions_, which is how equivalences are written — brute force against an optimized version:
 
 ```
 $ pastalean refute max_subarray.py
@@ -473,104 +431,23 @@ agree                        REFUTED                  xs = [-1]
                              kernel-checked: theorem agree_counterexample : ¬ type_of% @agree := by refute_at ([-1] : List ℤ)
 ```
 
-All searching happens in Lean, over the translated program (the `refute?` machinery): small-scope
-exhaustive enumeration and random draws in both twins, with generators that aim at the literals in the
-program's own definitions (a `"sx250ab" in s` precondition needs that substring). Python only supplies
-the program and its contracts; a program PastaLean cannot translate is reported as such. A contract
-witness also says what the function returned and which `Ensures` it broke — either the code is wrong
-there or that `Ensures` is too strong. Equivalences need no property function: `--equiv brute=fast`
-checks `brute(x) == fast(x)` under `brute`'s `Requires`. Every witness Lean finds is executed once under
-CPython and is then judged in **all three worlds** — the provable twin (exact ℚ), the runnable twin (IEEE floats)
-and CPython — so a counterexample is classified, not just reported:
+All searching happens in Lean, over the translated program; CPython only executes the witnesses Lean finds. Every witness is judged in all three worlds — the provable twin (exact ℚ), the runnable twin (IEEE floats) and CPython — so a counterexample is classified rather than merely reported: `REFUTED`, `FLOAT_ONLY`, `ROUNDING_SENSITIVE`, `TWIN_DIVERGENCE_*`, `FIDELITY_BUG`, `PARTIALITY_GAP`, `NONTERMINATION`, `PROGRAM_DIFF`. Stdin programs with no contracts are differentially compared instead, optionally against a reference implementation.
 
-| Verdict                    | Meaning                                                                                                    |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `REFUTED`                  | false everywhere; comes with a kernel-checked `refute_at` proof of the negation (no `native_decide`)       |
-| `FLOAT_ONLY`               | true over exact ℚ, false in IEEE floats — a ℚ proof would hide a real float bug                            |
-| `ROUNDING_SENSITIVE`       | as `FLOAT_ONLY`, and the IEEE error enclosure shows the flip is rounding (`x / 49 * 49 == x` at `x = 1.0`) |
-| `TWIN_DIVERGENCE_PROVABLE` | fails only in the exact model, which is stricter than Python                                               |
-| `FIDELITY_BUG`             | the Lean twins disagree with CPython: a translation bug (e.g. dict iteration order)                        |
-| `PARTIALITY_GAP`           | Python raises, the exact model returns a default (`sum(xs) // len(xs)` on `[]`): provable yet crashing     |
-| `NONTERMINATION`           | the input made some world run past its deadline                                                            |
-| `PROGRAM_DIFF`             | (stdin, `--against`) the program and the reference print differently                                       |
-
-Float inputs are dyadic rationals (`k / 2^e`), so the same input is the same number in all three worlds.
-
-**Stdin programs.** A program that reads `input()` and has no contracts is compared across worlds on
-generated inputs. A line is written only when the program reads it, shaped by how that call site
-consumes it (`int(input())` one integer, `a, b = map(int, input().split())` two, `list(map(int, …))` as
-many as the last count read), and an input counts only if CPython runs it cleanly. With `--against` a
-reference program (brute force), differing outputs are shrunk and confirmed in both Lean worlds:
-
-```
-$ pastalean refute stdin_kadane_fast.py --against stdin_kadane_brute.py --negative
-PROGRAM_DIFF: the program and the reference print differently on this input (confirmed in runnable and provable twins)
-  input:
-    1
-    1
-    -1
-  cpython:             '0\n'
-  reference cpython:   '-1\n'
-  ...
-```
-
-Without a reference it reports inputs where a twin prints something other than CPython — e.g.
-`stdin_word_order.py`, where PastaLean's `HashMap` does not keep dict insertion order. `--stdin-examples`
-mutates given inputs instead of generating them.
-
-**IEEE enclosures.** A float witness is also re-run with every float an interval that provably contains
-the IEEE double ([`PyAPI/FloatInterval.lean`](PastaLean/PyAPI/FloatInterval.lean): round-to-nearest
-error `max(2⁻⁵³|z|, 2⁻¹⁰⁷⁵)`, soundness of `+ − × ÷ abs` and of decided comparisons proved over ℚ). If
-the intervals decide the property, it holds or fails for _every_ rounding (`a + b / 2` as a midpoint fails
-robustly); if they cannot, the failure is a rounding effect (`ROUNDING_SENSITIVE`). Anything outside the
-modelled operations (`math.*`, `**`, float `//`) is reported as unmodelled rather than guessed.
-`pastalean refute --float-report f.py` (MCP: `float_model_report`) measures each `-> float` function's
-twins against the enclosure on sampled inputs:
-
-Over the 27 top-level `-> float` functions in `example_scripts/` that run without scipy (up to 100 dyadic inputs each):
-
-| Measure                                                      | Result                                                                              |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
-| CPython inside the enclosure (validates the enclosure)       | 2233 / 2233                                                                         |
-| runnable twin (`Float`) bit-identical to CPython             | 2277 / 2277                                                                         |
-| runnable twin / provable twin (exact ℚ) inside the enclosure | 2196 / 2196 each                                                                    |
-| enclosure width, median / 99th percentile                    | 2.4 / 76 ulps                                                                       |
-| CPython raised (306 inputs): runnable twin raised too        | 306 / 306                                                                           |
-| … provable twin's total model gave a default instead         | 131 (`IndexError`, `ZeroDivisionError`; a proof there says nothing about the crash) |
+Every verdict, the search strategies, the IEEE interval enclosures behind `--float-report` and the stdin mode are at [Refute](https://siddhartha-gadgil.github.io/PastaLean/refute/).
 
 ### Float fidelity
 
-The runnable twin computes in Lean's `Float`, IEEE binary64 like a CPython `float`; the runtime then
-reproduces what Python adds on top (`//` and `%` via CPython's `fmod`-based algorithm, exact
-`int()`/`round()`/`math.floor` for any magnitude, correctly rounded int→float, int `/` int,
-`round(x, n)`, `hypot` and `float(str)`, and the `ZeroDivisionError`/`OverflowError`/`ValueError` rules).
-[`PastaBench/float_fidelity/bench.py`](PastaBench/float_fidelity/bench.py) evaluates 33 operations on
-small dyadics, short decimals, arbitrary doubles and IEEE edge values (`±0.0`, `±inf`, `nan`,
-subnormals) in CPython and both twins:
+The runnable twin computes in Lean's `Float`, IEEE binary64 like a CPython `float`, and the runtime reproduces what Python layers on top of IEEE. Across 93,198 benchmark cases the runnable twin is bit-identical to CPython — same value, or the same exception — on every one. The provable twin's exact ℚ is a different number system by design, which is what the three-world classification above exists to surface.
 
-| 93,198 cases (1000 per operation and input class)                     | Result                                                                                                             |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| runnable twin bit-identical to CPython (value, or the same exception) | 93,198 / 93,198                                                                                                    |
-| provable twin (exact ℚ) equal to CPython's double                     | 51,250 / 68,707                                                                                                    |
-| … otherwise within                                                    | 0.5 ulp (one rounding), except one `//` edge case where CPython's own `float_divmod` is 1 ulp from the exact floor |
-| Python raises, the total ℚ model gives a value                        | 925 (division by zero, overflow)                                                                                   |
-
-Before these runtime fixes the runnable twin matched on 91.9% of a 6,359-case run: `//`/`%` used
-`floor(a / b)`, `int()`/`round()`/`math.floor` saturated at 2⁶⁴, int→float and int `/` int were not
-correctly rounded, and `abs(-0.0)`, `hypot`, `float(str)` and the error rules differed. The ℚ
-comparison also exposed that the provable twin's `int(x)` floored instead of truncating (`int(-2.5)`).
+What the twins guarantee, where exact ℚ and IEEE part company, and what that means for a proof are at [What a proof covers](https://siddhartha-gadgil.github.io/PastaLean/proving/trust/).
 
 ## Libraries
 
-Python libraries are supported by writing Lean definitions for the library's API, plus a `Mapping.lean` that maps each Python member name to its Lean definition, plus a behaviour record saying what each member returns and whether it mutates its argument. No library names live in the code generator, except in the special-call layer. Shims currently ship for `bisect`, `collections`, `datetime`, `functools`, `hashlib`, `heapq`, `itertools`, `json`, `math`, `numpy`, `operator`, `pandas`, `random`, `re`, `scipy`, `sortedcontainers` and `string` (`pastalean libraries` lists them).
-
-For example, see the [math](./Libraries/math/) library, which uses Mathlib to implement Python's `math` module.
+A Python library is supported by writing Lean definitions for its API, a `Mapping.lean` from each Python member name to its Lean definition, and a behaviour record saying what each member returns and whether it mutates its argument. No library names live in the code generator, except in the special-call layer. Shims ship for `bisect`, `collections`, `datetime`, `functools`, `hashlib`, `heapq`, `itertools`, `json`, `math`, `numpy`, `operator`, `pandas`, `random`, `re`, `scipy`, `sortedcontainers` and `string` (`pastalean libraries` lists them).
 
 ### How to add your own library
 
-You have two options, either download a premade Lean library for that Python library(from GitHub) or write your own Lean definitions for the Python library and create Mappings for the functions you want to support.
-
-See [Libraries/README.md](./Libraries/README.md) for the six library layouts, the registration checklist, the `TypeBehaviour.lean` / `Mapping.lean` split rule, and what tests a new library is expected to carry.
+Either download a premade Lean library for that Python library, or write the Lean definitions and the mappings yourself. [Libraries/README.md](./Libraries/README.md) has the six library layouts, the registration checklist and the tests a new library is expected to carry; the design and the converted-library story are at [Libraries](https://siddhartha-gadgil.github.io/PastaLean/libraries/).
 
 ## Install
 
@@ -591,9 +468,11 @@ git = "https://github.com/siddhartha-gadgil/PastaLean"
 rev = "master"
 ```
 
+Troubleshooting, platform notes and a first translation to check the install: [Installation](https://siddhartha-gadgil.github.io/PastaLean/installation/) and [Getting started](https://siddhartha-gadgil.github.io/PastaLean/getting-started/).
+
 ## Using PastaLean everyday
 
-We give a Python API for developers to run a backend server and translate Python to Lean on the fly. We use `uv` for Python environment management. It creates `.venv/` and installs the project and its console script on first use, so there is no separate install step:
+`uv` creates `.venv/` and installs the project and its console script on first use, so there is no separate install step:
 
 ```bash
 uv sync
@@ -614,58 +493,17 @@ pastalean translate prog.py              # Python -> Lean on stdout, then compil
 pastalean run       prog.py < input.txt  # translate, compile, execute
 pastalean json      prog.py              # dump the intermediate JSON IR
 pastalean typeinfer prog.py              # infer Python types (no Lean compile)
+pastalean refute    prog.py              # search for a counterexample to its contracts
 pastalean batch     example_scripts/commands -o out/ --check   # many files, one warm backend
 pastalean serve                          # web playground + HTTP API
 pastalean libraries                      # Python libs with a Lean shim
 ```
 
-`translate` and `run` also accept the LLM source rewrites `-r/--redesign` (restructure for
-provability) and `-c/--contracts` (insert Requires/Ensures/Invariant). Both write the transformed
-program to a sibling `.py` so you can read what the model produced.
-
-`typeinfer` runs the standalone TypeInfer engine (a compiled Lean binary, no Mathlib boot) over a
-file and infers types for parameters, returns, local variables, and class fields — inference only,
-no code generation. By default it prints the source back with PEP 484 annotations injected (bare
-`Any` included, with `from typing import Any` added); `--format` switches the output shape:
-
-```bash
-pastalean typeinfer prog.py                    # annotated Python on stdout (default)
-pastalean typeinfer prog.py --no-any           # ...but skip bare `Any` (list[Any] etc. kept)
-pastalean typeinfer prog.py --format json      # machine-readable type map
-pastalean typeinfer prog.py --format list      # human-readable listing grouped by scope
-pastalean typeinfer prog.py -r                 # + a summary: counts per dimension and time taken
-```
-
-Give it a **directory** and it infers the whole repository in one Lean fixpoint — resolving imports
-so types flow across files — and writes an annotated copy (default `<dir>_typed`, or `-o <dir>`):
-
-```bash
-pastalean typeinfer myrepo/ -o myrepo_typed -r
-```
-
-Inference is parallel inside the engine: a batch or a repo fans out across the machine's cores in a
-single process (no per-file backend boot).
+`translate` and `run` also accept the LLM source rewrites `-r/--redesign` (restructure for provability) and `-c/--contracts` (insert Requires/Ensures/Invariant); both write the transformed program to a sibling `.py` so you can read what the model produced. Every subcommand with every flag is at [CLI](https://siddhartha-gadgil.github.io/PastaLean/cli/).
 
 #### Type checking
 
-`--check` **type-checks** instead of inferring: the Lean checker (`TypeInfer/Diagnostics/`) reports
-every annotation the body contradicts and every slot whose uses no single type satisfies, prints
-nothing when the file is clean, and exits non-zero when it is not. Errors read like Lean's, because
-what is really being checked is the Lean the transpiler would emit — the Python type rides along as
-a line comment:
-
-```bash
-pastalean typeinfer prog.py --check            # type errors, Lean-style; exit 1 if any
-pastalean typeinfer myrepo/ --check            # every file under the directory
-pastalean typeinfer prog.py --check --format list    # one line per error
-pastalean typeinfer prog.py --check --format github  # or sarif, for CI
-pastalean typeinfer prog.py --unresolved       # the other CI mode: slots left untyped
-```
-
-A directory runs full throttle by default, the same way inference does: the front-end builds every
-IR across a process pool, then the `checkBatch` task fans the modules across the machine's cores
-inside the exe (sharded over several exe processes past one process's ceiling). `-j/--jobs` caps it.
-One file is ~45 ms end-to-end, and all 165 `example_scripts/` programs check in under 0.4 s.
+`pastalean typeinfer --check` type-checks instead of inferring: the Lean checker reports every annotation the body contradicts and every slot whose uses no single type satisfies, and exits non-zero when the file is not clean. Errors read like Lean's, because what is really being checked is the Lean the transpiler would emit — the Python type rides along as a line comment:
 
 ```
 prog.py:4:11: error: type mismatch
@@ -676,137 +514,25 @@ but is expected to have type
   Int     -- python: int
 ```
 
-Four judgments feed it: a parameter annotation against its body's uses, a return annotation against
-the body re-inferred with every return type stripped, a local `x: T = e` (or a declared class field)
-against the value written to it, and each call argument against the parameter it is passed to — for
-functions, constructors and methods alike. On top of inference, an _exact_ layer
-(`TypeInfer/Diagnostics/Exact.lean`) adds what Python's builtin types decide outright: `str + int`,
-`str > int`, `int.pop()`, `xs["k"]` on a list, `range(s)` on a `str`, `itertools.accumulate`/
-`functools.reduce` over an `operator` function. It only reasons about parameters whose concrete
-annotation is never rebound or `isinstance`-tested, locals every binding of which has one exact type,
-and loop/comprehension variables over those — so it accuses only what fails at run time for every
-value of the declared type. It honours `# type: ignore` and `@no_type_check` (PEP 484).
-
-On a seeded-error benchmark — 195 mechanical annotation flips (`int` → `str`, …) over the 73 annotated
-`example_scripts/` programs whose imports resolve in isolation, a mutant counting as caught when it
-gets a `(line, rule)` diagnostic its untouched original does not:
-
-| Tool            | Caught          | Errors on originals | Time   |
-| --------------- | --------------- | ------------------- | ------ |
-| **TypeInfer**   | **187 (95.9%)** | **0/73 (0.0%)**     | 0.56 s |
-| pyright 1.1.414 | 186 (95.4%)     | 4/73 (5.5%)         | 2.23 s |
-| zuban 0.10.1    | 186 (95.4%)     | 8/73 (11.0%)        | 0.13 s |
-| pyrefly 0.64.1  | 185 (94.9%)     | 5/73 (6.8%)         | 0.28 s |
-| ty 0.0.90       | 185 (94.9%)     | 3/73 (4.1%)         | 0.07 s |
-| mypy 2.4.0      | 181 (92.8%)     | 14/73 (19.2%)       | 0.96 s |
-
-Of TypeInfer's 8 misses, 7 are not type errors at run time (a `str` used only for truthiness, `set.union`
-of a string, `x in list` for any `x`, string unpacking), and no tool flags them; the eighth needs
-typeshed's convention that `Counter` values are `int`. Two catches are TypeInfer's alone, both
-confirmed under CPython (`accumulate(s, xor, initial=0)` with `s: str`, and a `-> str` function its
-callers make return an `int`). "Errors on originals" is not a false-positive
-rate: what remains there is checker strictness (`Optional` narrowing through a subscript, mypy's
-empty-container and rebinding rules, possibly-unbound loop variables) and a few checker bugs
-(pyrefly on `lambda n=n: …`, mypy on a forward `nonlocal`). The originals are also the corpus
-TypeInfer's filters were written against, so its zero has home advantage. Files that are deliberately
-ill-typed are marked with a PEP 484 file-level `# type: ignore` and excluded. Reproduce with
-`PastaBench/typecheck_bench/mutate.py` and `bench_checkers.py` (24 cores).
-
-#### False positives on the mypy_primer corpus
-
-The seeded-error benchmark is a recall test on our own examples, not a precision test. For that we use
-[mypy_primer](https://github.com/hauntsaninja/mypy_primer)'s project list — the corpus mypy,
-pyright, ty and pyrefly all run their own regressions against. Its selection rule is what makes it
-useful: a project is on the list only if it already type-checks in its own CI, so **every diagnostic
-PastaLean emits on it is a candidate false positive**.
-
-```
-mypy_primer corpus: 160 projects, 69,857 .py files CHECKED
-  diagnostics       245 (3.51 per 1000 files)
-  front-end failed  6,450 (IR could not be built; excluded from the rate above)
-  timed out         8 files (> 90s, bisected)
-  wall              792s (88 files/s, 24 cores)
-```
-
-One diagnostic per ~285 files, on 10M lines nobody here wrote, with nothing skipped for size. The rate
-is over files whose IR was actually built. Against the checker before the exact layer, on the same
-fetch, that is 297 → 245: the 17 new diagnostics were each read by hand and are real (deliberately
-ill-typed test fixtures in `beartype`, `pylint` and `jax`, a `str` passed where `dict[str, str]` is
-declared, a `tuple` where `List[int]` is), and the 69 dropped are 49 false positives of the old call-site
-check (protocol annotations such as `Sequence`/`Iterable` read as `list`, a bare `tuple` read as the
-empty tuple), 13 calls into decorated functions, 3 `None` arguments and 4 `@no_type_check` fixtures. An
-earlier harness counted unparsed files in the denominator (238 / 72,923), so its numbers are not
-comparable — see [`docs/typeinfer-certificates.md`](./docs/typeinfer-certificates.md#precision-at-scale-mypy_primer).
-The 8 timeouts are a known recursion in local-import inlining, not in the checker. The largest module in the corpus is a 4.1 MB
-generated test (`manticore/tests/native/test_x86.py`) at 12.8 s; the 33k-line GraphQL schema dump
-that used to run for minutes is 3.7 s. Both were the same bug: the signature fixpoint propagated
-inherited members by rescanning the whole table for every subclass/base pair on every pass, which is
-cubic in the class count. Indexing by owning class made it linear. Of the survivors a visible share are
-genuine: `beartype` and `black` ship deliberately ill-typed fixtures, and Home Assistant really does
-`return 0` from a `-> None` function. Reproduce with
-
-```bash
-uv run PastaBench/typecheck_bench/primer.py fetch     /tmp/primer   # ~3.5 GB, shallow
-uv run PastaBench/typecheck_bench/primer.py precision /tmp/primer
-```
-
-The sweep is what the current filters were written against: a class must be in a method's scope path
-(two `__exit__`s in one module are not one slot), a judgment may not name a class the module does not
-define (a `TypeVar` is a binder, not a nominal type), a use-conflict is reported only between two
-committed scalars, and a `yield` function's `-> None` is not contradicted by the list its
-materialisation builds. Together those took the corpus from 860 diagnostics to 234 (under the older
-accounting) at no cost to recall on the seeded-error benchmark as it was then scored.
-
-What the corpus does _not_ give us is a scoreboard. The published one is the
-[typing conformance suite](https://github.com/python/typing/tree/main/conformance), scored by exact
-per-line agreement with inline `# E:` markers. Diagnostics now carry `line:col`, so that rule is no
-longer the blocker; what still is, is coverage — the suite tests `Protocol`, `ParamSpec`,
-`TypedDict`, `overload` and variance, and only a third of its files survive a subset transpiler's
-front end.
+`--format github|list|sarif` for CI, and `--unresolved` for the other CI mode (slots left untyped). On a 195-mutant seeded-error benchmark it catches the most of the six checkers compared with no error on the unmodified programs, and on the mypy_primer project list it emits one diagnostic per ~285 files. The rules it applies, the exact layer and the precision measurements are at [Type checking](https://siddhartha-gadgil.github.io/PastaLean/typeinfer/type-checking/).
 
 ### HTTP API
-
-We provide an HTTP API on default port `6789`:
 
 ```bash
 pastalean serve                 # reachable from the LAN; prints this machine's URL
 pastalean serve --no-ip         # localhost only
 ```
 
-This provides the below features for you to use PastaLean -
-
-_Web UI_:
-
-- Paste Python and press **Translate** to see generated Lean with syntax highlighting and compile errors, if any.
-- **Insert contracts** runs the `--contracts` LLM pre-pass and shows the annotated Python in its own box, ready to use as the source.
-- Provide an API key and select model to use for contracts. You can also write a custom prompt as a goal for LLM for what you want the contracts to achieve. The settings are available under **Settings**.
-- You can see the generated Lean code and the contracts in their own boxes, with syntax highlighting and compile errors, if any.
-
-_HTTP API_:
-In one shell, you can run:
-
-```bash
-uv run pastalean serve
-```
-
-In another shell you can test the API with `curl`:
+This serves a web playground — paste Python, press **Translate**, see the generated Lean with highlighting and any compile errors; **Insert contracts** runs the LLM pre-pass and shows the annotated Python in its own box — and an HTTP API on port `6789`:
 
 ```bash
 curl -s localhost:6789/translate -H 'content-type: application/json' \
      -d '{"source": "def f(x: int) -> int:\n    return x + 1\n"}'
-
-curl -s localhost:6789/run -H 'content-type: application/json' \
-     -d '{"source": "def main():\n    print(int(input()) + 10)\n\nif __name__ == \"__main__\":\n    main()\n",
-          "stdin": "32\n", "mode": "run"}'      # -> {"stdout": "42\n", "exit_code": 0, ...}
 ```
 
-Invalid Python returns HTTP 400. One Lean backend serves every request and translation drives
-process-wide state, so requests are serialised behind a lock — this is a single-worker service by
-construction.
+Invalid Python returns HTTP 400. One Lean backend serves every request and translation drives process-wide state, so requests are serialised behind a lock: this is a single-worker service by construction.
 
 ### Python API
-
-You can also use PastaLean from Python once the package is installed in your virtual environment (the Lean side must be built too, see [Install](#install)):
 
 ```python
 import pastalean
@@ -821,75 +547,56 @@ with pastalean.Session(target="command", mode="run") as session:
         ...
 ```
 
-Booting the backend imports Mathlib (the first run is slow, later ones are faster), so a `Session` is much faster than one process per file. `pastalean.compile_check` and `pastalean.run_program` take Lean text
-and shell out to `lake env lean`.
+Booting the backend imports Mathlib, so a `Session` is much faster than one process per file. `pastalean.compile_check` and `pastalean.run_program` take Lean text and shell out to `lake env lean`.
 
 ### MCP server and skill (LLM-driven verification)
 
-`pastalean mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio,
-so an LLM client can verify Python logic itself. It writes contracts, translates, proves the emitted
-theorems, and gets a verdict it cannot game. Install the extra with `uv pip install -e '.[mcp]'`.
-The repo's `.mcp.json` registers the server for Claude Code automatically.
+`pastalean mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio, so an LLM client can verify Python logic itself: write contracts, translate, prove the emitted theorems, and get a verdict it cannot game. `verify_theorems` is that verdict — it compiles, audits each theorem with `#print axioms` (no `sorry`, no `native_decide`, no extra axioms) and checks every `def` and theorem statement is still exactly what was translated, so only proofs may be added. Install with `uv pip install -e '.[mcp]'`; the repo's `.mcp.json` registers the server automatically.
 
-| Tool                                                             | What it does                                                                                                                                                                                                                                |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `translate_python`                                               | Python → Lean (both twins). Returns an editable `lean_path`, the proof obligations, and whether anything degraded to `pyUnsupported`                                                                                                        |
-| `check_lean`                                                     | Elaborate Lean and return diagnostics, for iterating on a proof                                                                                                                                                                             |
-| `verify_theorems`                                                | **The verdict.** Compiles, audits each theorem with `#print axioms` (no `sorry`, `native_decide` or extra axioms), and checks every `def` and theorem statement is still exactly what was translated. Only theorems and lemmas may be added |
-| `run_differential`                                               | Runs CPython and the runnable twin on a `__main__` and compares their output                                                                                                                                                                |
-| `typecheck_python`                                               | The TypeInfer type checker                                                                                                                                                                                                                  |
-| `find_definition`, `search_lemmas`, `grep_source`, `read_source` | Explore the runtime: what `pyAppend` computes, which lemmas exist about it                                                                                                                                                                  |
-| `get_guide`, `list_proved_examples`, `get_example`               | The contract guide, the proving guide (`docs/proving-with-pastalean.md`), and the fully proved PastaBench examples                                                                                                                          |
-
-The matching skill, `.claude/skills/verify-python/SKILL.md`, gives the workflow: contracts →
-translate → prove only the proofs → `verify_theorems` → differential check → an honest report
-(proved / false with a counterexample / not yet proved).
+The matching skill, `.claude/skills/verify-python/SKILL.md`, gives the workflow: contracts → translate → prove only the proofs → `verify_theorems` → differential check → an honest report. Every tool, with its arguments and what it returns, is at [MCP server](https://siddhartha-gadgil.github.io/PastaLean/mcp/).
 
 ## Testing
 
-PastaLeanCheck (PALC) (pronounced "pal" + "ack", like PAL Acknowledge) is the testing framework for PastaLean. It translates every Python program under `example_scripts/` in one warm pass and compile-checks the generated Lean in-process. Each file gets a verdict (`OK`, `CONVERT_FAIL`, `COMPILE_FAIL` or `UNSUPPORTED`), and any non-`OK` fails the run. There are no golden files: the Lean elaborator is the oracle. Runtime unit checks (`#guard`s under `PALC/PyAPI/` and `PALC/Libraries/`) are built along with it.
-
-To run all tests:
+PastaLeanCheck (PALC) (pronounced "pal" + "ack", like PAL Acknowledge) is the testing framework. It translates every Python program under `example_scripts/` in one warm pass and compile-checks the generated Lean in-process. Each file gets a verdict (`OK`, `CONVERT_FAIL`, `COMPILE_FAIL` or `UNSUPPORTED`), and any non-`OK` fails the run. There are no golden files: the Lean elaborator is the oracle.
 
 ```bash
-lake test
-```
-
-To run PALC on a single file or directory:
-
-```bash
-lake exe palc <file.py | dir>
+lake test                       # everything
+lake exe palc <file.py | dir>   # one file or directory
 ```
 
 To add coverage, drop a representative `.py` into the matching `example_scripts/` subdirectory.
 
 ## Reproducing the paper results
 
-Every table and figure in the paper can be regenerated from this repo. [`REPRODUCE.md`](./REPRODUCE.md) has the full guide: one command per experiment, each naming the paper artifact it produces and the file it writes.
+Every table and figure in the paper can be regenerated from this repo. [`REPRODUCE.md`](./REPRODUCE.md) is the full guide: one command per experiment, each naming the paper artifact it produces and the file it writes, along with dataset setup, exact flags, the LLM baseline and the contracts/proofs. The harnesses themselves live under `PastaBench/`.
 
-After the setup in [Install](#install), build the Lean targets the harnesses need:
+## Contributing
 
-```bash
-lake build py2lean      # transpiler backend
-lake build typeinfer    # standalone Mathlib-free inference binary
-lake build PastaBench   # verification library (proving experiment)
+PastaLean is under heavy development, and contributions are very welcome. [`CONTRIBUTING.md`](./CONTRIBUTING.md) covers how to report a bug, what makes a reviewable pull request, and how to build and test.
+
+The short version: keep an issue to one bug, report it as a differential (the Python program, what CPython prints, what PastaLean prints), and talk to us before writing a large multi-commit branch — those get closed, though their findings are recorded as issues and worked through afterwards.
+
+## Documentation
+
+The full documentation is at **<https://siddhartha-gadgil.github.io/PastaLean/>** — every Python construct and the Lean it becomes, the pipeline, TypeInfer, proving and refutation, the libraries, the CLI and the MCP server, plus a generated [API reference](https://siddhartha-gadgil.github.io/PastaLean/api/) for the whole Lean source. The pages are themselves Lean, so every example in them is elaborated against the real runtime when the site is built.
+
+Known limitations, with what each would take to fix, are at [Known gaps](https://siddhartha-gadgil.github.io/PastaLean/known-gaps/).
+
+## Citation
+
+If you use PastaLean in your work, please cite the paper:
+
+```bibtex
+@misc{gupta2026pastalean,
+  title  = {PastaLean: Deterministic transpilation from Python to Lean for Verification},
+  author = {Anirudh Gupta and Petros Markopoulos and Siddhartha Gadgil},
+  year   = {2026},
+  eprint = {2610.34205},
+  archivePrefix = {arXiv},
+  url    = {https://arxiv.org/abs/2610.34205}
+}
 ```
 
-Then the main experiments:
-
-```bash
-# Code generation and execution (HumanEval / LeetCode / LiveCodeBench)
-python3 PastaBench/pastaeval.py humaneval --run
-python3 PastaBench/pastaeval.py cp --source leetcode --num max
-
-# Type inference (TypeEvalPy micro + autogen, and the production checkers)
-python3 PastaBench/pastaeval.py typeinfer
-bash PastaBench/typeinfer_bench/run_autogen.sh
-uv run python PastaBench/typeinfer_bench/bench_checkers.py
-
-# Repository-level type inference (TypyBench, vs pyrefly/pyre/pytype)
-python3 PastaBench/typybench_bench/score.py <dataset_dir> --tool pastalean
-#   swap --tool for pyrefly | pyre | pytype to score the baselines
-```
-
-See [`REPRODUCE.md`](./REPRODUCE.md) for dataset setup, exact flags, the LLM baseline, and the contracts/proofs.
+Questions, feature requests, or integrating PastaLean into a larger system: open an
+[issue](https://github.com/siddhartha-gadgil/PastaLean/issues) or a
+[discussion](https://github.com/siddhartha-gadgil/PastaLean/discussions).

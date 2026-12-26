@@ -65,10 +65,10 @@ private def noBehaviourAllowed : List String :=
   ["scipy.odeint"]
 
 /-- Mapped members that mutate their argument in Python and declare NO `mutator`, so codegen lowers
-the call to a discarded `let _ := …` and the mutation is lost (audit §1.2, §1.3; `random.shuffle` is
+the call to a discarded `let _ := …` and the mutation is lost (audit §1.2, §1.3;
 differential-verified). Each is a BUG, not an exemption: fixing one must delete its entry, and the
 guard below fails if the entry goes stale. -/
-def knownMissingMutators : List String := ["random.shuffle", "numpy.put"]
+def knownMissingMutators : List String := ["random.shuffle"]
 
 end PALC.BehaviourSync
 
