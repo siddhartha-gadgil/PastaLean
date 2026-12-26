@@ -4,12 +4,12 @@ import Slides
 
 open VersoSlides
 
-/-- Find the deck's asset dir (`docs/ppt`) whether the exe is run from the repo
-root or from `docs/ppt` — it's the directory that contains `lean.css`. -/
+/-- Find the deck's asset dir (`docs/resources/ppt`) whether the exe is run from the repo
+root or from `docs/resources/ppt` — it's the directory that contains `lean.css`. -/
 def findBase : IO System.FilePath := do
-  for d in [("docs/ppt" : System.FilePath), "."] do
+  for d in [("docs/resources/ppt" : System.FilePath), "."] do
     if ← (d / "lean.css").pathExists then return d
-  throw <| IO.userError "lean.css not found — run `lake exe slides` from the repo root (or from docs/ppt)"
+  throw <| IO.userError "lean.css not found — run `lake exe slides` from the repo root (or from docs/resources/ppt)"
 
 /-- Load the CSS theme fresh at RUNTIME from `lean.css`, and bundle the deck's
 images as theme assets (written verbatim to `<outputDir>/assets/…`).

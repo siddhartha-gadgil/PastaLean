@@ -193,12 +193,12 @@ The lesson: a careful, partial correctness argument plus an explicit list of wha
 |---|---|---|
 | Key enabler | Ownership makes a pure model possible | Type inference, functional threading of mutation, heap tier for aliasing |
 | Models | One (`Result`, machine integers) | Two twins (exact `ℚ`/`List` vs `Float`/`Array`), plus CPython |
-| Twin agreement | n/a | Checked per program in Lean (`PastaLean/PyVerify/Twin/`, `docs/trust.md`) |
+| Twin agreement | n/a | Checked per program in Lean (`PastaLean/PyVerify/Twin/`, `docs/resources/trust.md`) |
 | Effects | None yet (groundwork) | Exceptions and IO (stream model) |
 | Floats | None | IEEE enclosures, `FLOAT_ONLY` / `ROUNDING_SENSITIVE` verdicts |
 | Bug finding | External (Leanstral, Aegis refutation labels) | Built in: `pastalean refute`, kernel-checked counterexamples, 32/32 on CrossHair's benchmark |
 | Proof automation | `step`, `scalar_tac`, curated simp sets | `taste?` portfolio, `mvcgen` for loops |
-| Soundness argument | ICFP 2024 (borrow checking); translation trusted | `docs/trust.md` (in progress) |
+| Soundness argument | ICFP 2024 (borrow checking); translation trusted | `docs/resources/trust.md` (in progress) |
 | Flagship application | SymCrypt in Windows | None yet |
 | AI workflow | Skills, campaign rules, dashboards | MCP server, `verify-python` skill |
 

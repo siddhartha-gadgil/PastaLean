@@ -1,7 +1,7 @@
 # Proving the Lean that PastaLean emits
 
 How to discharge the obligations `translate_python` (or `pastalean translate`) leaves open. Write
-the contracts first (`docs/contract-prompt-system.md`); this file covers what comes after.
+the contracts first (`docs/resources/contract-prompt-system.md`); this file covers what comes after.
 
 ## What a translated file contains
 

@@ -125,6 +125,34 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
 
 ## Translator
 
+- **A `finally` clause that assigns a hoisted `let mut` emits Lean that does not elaborate.** The
+  block body and handlers are spliced so they can reassign the hoisted variable, but the `finally`
+  becomes a nested Lean `finally`, from which Lean forbids mutating an outer `let mut`:
+  "A `finally` block cannot reassign the `mut` variable `seen`". Reproduce: a `try`/`finally` whose
+  `finally` assigns a name that is also read after the block.
+
+- **An exception- or IO-effectful helper called in a plain assignment is emitted without its `←`.**
+  A call to a `PyProofM`-returning helper in `let mut total := announce(...)` binds the monadic
+  value rather than awaiting it, so the result does not elaborate. The same call in a `return` or
+  an expression statement is awaited correctly.
+
+- **Container dunders on a user class emit no instance, so `len(obj)` / `obj[i]` / `x in obj` do not
+  elaborate.** `isInstanceDunder` (`PastaLean/PyGens/UseCases/ClassDef.lean`) covers `__abs__`,
+  `__bool__`, `__eq__`, `__hash__`, `__le__`, `__lt__` and `__neg__`; `__len__`, `__getitem__`,
+  `__setitem__`, `__contains__` and `__iter__` are absent, so a class defining them gets no `PyLen` /
+  `PyGetItem` / `PySetItem` / `PyContains` / `PyIterable` instance and the use site fails with
+  "failed to synthesize instance of type class". `binaryDunderClass?` likewise has no `__pow__`, so
+  `__pow__` yields no `PyHPow` instance. The method bodies themselves translate; only the instances
+  are missing.
+
+- **`--heap` does not allocate a cell for a mutated closure capture, so the emitted Lean does not
+  elaborate.** A `nonlocal` counter lowers the sibling correctly — `_make_counter'bump` takes
+  `count : PastaLean.Ref Int` and uses `readRefM`/`writeRefM` — but the enclosing function binds
+  `let count := (0 : Int)` and passes that `Int` straight in, with no `allocRef`, so both twins fail
+  with "Application type mismatch". Reproduce: `nonlocal` counter returned from its enclosing
+  function, translated with `--heap`; the value-mode translation of the same program emits
+  `pyUnsupported` instead, which is why nothing caught this.
+
 - **A boxed (`PyAny`) receiver with a concrete needle fails for `PyContains` only.** `2 in xs` where
   `xs` is boxed reports "failed to synthesize `PyContains PyAny ℤ`": the needle keeps its ascribed
   type, so no coercion fires, and `PyContains`'s `β` is an `outParam` (deliberately, to pin an

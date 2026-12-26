@@ -55,6 +55,17 @@ srcDir = "docs/resources/ppt"
 root = "SlidesMain"
 supportInterpreter = true
 
+[[lean_lib]]
+name = "Site"
+srcDir = "docs"
+globs = ["Docs.+"]
+
+[[lean_exe]]
+name = "site"
+srcDir = "docs"
+root = "Docs.Main"
+supportInterpreter = true
+
 [[lean_exe]]
 name="py2lean"
 supportInterpreter = true

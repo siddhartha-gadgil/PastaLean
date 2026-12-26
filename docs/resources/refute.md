@@ -75,7 +75,7 @@ pool to their `--jobs`, so they run warm.
    integer leaves; **`taste?`** proves what no input breaks.
 4. With `--smt` (off by default): the same query to z3/cvc5 (`Refute/Smt.lean`); its model is one more
    witness, judged and certified like the others, and its `unsat` proves nothing. Nonlinear integer and
-   string constraints (`a*a + b*b == c*c`) are where it adds over `grind`; see `docs/smt.md`.
+   string constraints (`a*a + b*b == c*c`) are where it adds over `grind`; see `docs/resources/smt.md`.
 
 Configuration (`refute? (config := { … })`, or the CLI's `--time`/`--tests`/`--seed`): `timeMs`
 (budget, default 1000), `numInst` (test cap), `seed`, `plausible`, `instrument`, `solver`, `smt`, `intCap`. For

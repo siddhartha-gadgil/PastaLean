@@ -76,9 +76,9 @@ def passSyntax : (kind : SyntaxNodeKind) → Json →
         `(doElem| let _ := ())
     | _, _ => throwError s!"Unsupported syntax category for Pass node"
 
-/-- `global x` is a codegen no-op: a read-only or in-place-mutated module global already resolves to
-its top-level Lean def, so the declaration adds nothing (a *rebinding* global is refused upstream in
-the visitor). Lowered like `Pass`. -/
+/-- `global x` is a codegen no-op: a read-only module global already resolves to its top-level Lean
+def, so the declaration adds nothing. Any write to it — a rebind, an in-place write (`g[i] = v`,
+`g.append(x)`), or `del` — is refused upstream in the visitor. Lowered like `Pass`. -/
 @[pygen "Global"]
 def globalSyntax : (kind : SyntaxNodeKind) → Json →
     PygenM (TSyntax kind)

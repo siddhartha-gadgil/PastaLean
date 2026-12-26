@@ -1,6 +1,6 @@
 # Contract QA — a generate → verify → repair pipeline
 
-`docs/contract-prompt-system.md` tells a model how to write contracts. This document is about what
+`docs/resources/contract-prompt-system.md` tells a model how to write contracts. This document is about what
 happens **after** it does: how a candidate `solution_contracts.py` is proved fit to ship, and what
 happens when it is not.
 

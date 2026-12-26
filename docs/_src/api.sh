@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the generated API reference and stage it at docs/api/.
+# Build the generated API reference into the directory given as $1.
 #
 # doc-gen4 documents the whole import closure, so the raw build is ~1.4 GB and
 # mostly Mathlib. This script keeps only PastaLean, Libraries and TypeInfer,
@@ -7,9 +7,10 @@
 # dropped modules so they point at the hosted Mathlib docs instead of 404ing.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SRC/../.." && pwd)"
 BUILD="$ROOT/docbuild/.lake/build/doc"
-OUT="$ROOT/docs/api"
+OUT="${1:?usage: api.sh <output-dir>}"
 MEM_GB="${PASTALEAN_MEM_GB:-64}"
 EXTERNAL="https://leanprover-community.github.io/mathlib4_docs"
 
@@ -43,8 +44,8 @@ KEEP="$(IFS='|'; echo "${OURS[*]}")"
 find "$OUT" -maxdepth 1 -name '[A-Z]*.html' -regextype posix-extended \
   -not -regex ".*/($KEEP)\.html" -delete
 
-python3 "$ROOT/scripts/prune-navbar.py" "$OUT/navbar.html" "${OURS[@]}"
-python3 "$ROOT/scripts/prune-declaration-data.py" \
+python3 "$SRC/prune_navbar.py" "$OUT/navbar.html" "${OURS[@]}"
+python3 "$SRC/prune_declaration_data.py" \
   "$OUT/declarations/declaration-data.bmp" "${OURS[@]}"
 
 # Point links at modules we did not publish to the hosted Mathlib docs. doc-gen4
@@ -52,5 +53,4 @@ python3 "$ROOT/scripts/prune-declaration-data.py" \
 find "$OUT" -name '*.html' -print0 | xargs -0 perl -pi -e \
   "s{\"(?:\\.\\.?/)+(?!(?:$KEEP)/)([A-Z][A-Za-z0-9_]*(?:/[^\"]*)?\\.html)}{\"$EXTERNAL/\$1}g"
 
-touch "$ROOT/docs/.nojekyll"
-echo "staged $(find "$OUT" -type f | wc -l) files, $(du -sh "$OUT" | cut -f1), at docs/api/"
+echo "staged $(find "$OUT" -type f | wc -l) files, $(du -sh "$OUT" | cut -f1), at $OUT"

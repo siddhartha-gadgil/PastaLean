@@ -19,7 +19,7 @@ walrus `:=`, `global`/`nonlocal`, monkey-patching, `eval`, most of the runtime s
 `os`/`random`/`threading`) is **out of scope by design**. Anything unsupported degrades to a
 single `pyUnsupported("<original source>")` placeholder (`PyAPI/Core.lean`), flagged by a linter,
 so the rest of the file still compiles. `--strict` turns those degradations into hard errors
-instead. The catalogue lives in `docs/syntax-gaps.md`.
+instead. The catalogue lives in `docs/resources/syntax-gaps.md`.
 
 **Why.** Lean 4 is a total, statically-typed language with no top-level mutation and no
 untyped "any". The whole value proposition is that the output *type-checks* and, where pure, is
@@ -309,7 +309,7 @@ from outside, so it genuinely has to be `IO` in both modes.
 **Why hoist/inline IO rather than let it leak.** An expression like `int(input()) + 5` has an `IO`
 sub-term sitting in a pure position. Rather than smear `IO` across the whole surrounding
 expression, we hoist the `← input()` await to where it's bound and inline the pure remainder
-(`inlineIOTerm`, guarded by the `jsonUsesIOEffect` predicates). The effect is *localised* to the
+(`inlineEffectfulTerm` and `hoistIOTerm`, guarded by the `jsonUsesIOEffect` predicates). The effect is *localised* to the
 one spot that truly needs it, so the surrounding code stays as pure as possible — the same
 "climb only as far as needed" principle as §7, applied inside a single expression.
 

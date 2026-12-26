@@ -222,7 +222,7 @@ def pyStringGetItem (s : String) (idx : Int) : Option Char :=
 /-- Python-style string indexing, returning a one-character string. Python has no separate
 character type — `s[i]` is a length-1 `str` — so string element access yields `String`, keeping
 it interoperable with string literals (`s[i] == 'x'`), `ord`, and string methods. An
-out-of-range index yields the empty string. -/
+out-of-range index raises `IndexError`, as in CPython. -/
 def pyStringGetItemStr (s : String) (idx : Int) : String :=
   match pyStringGetItem s idx with
   | some c => c.toString

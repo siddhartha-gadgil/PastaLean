@@ -169,11 +169,12 @@ implementing _what a Python operation does_, it goes here.
 JSON-IR-node → Lean `Syntax`. If you are deciding _how a Python AST node emits Lean syntax_,
 it goes here. Each generator is a function tagged `@[pygen "NodeType"]` returning
 `PygenM (TSyntax kind)`; `getCode json kind` dispatches to the registered generator by
-`node_type`. The monad `PygenM` (`Codegen.lean`) is `StateT PyGen.State TermElabM` and carries
+`node_type`. The monad `PygenM` (`PastaLean/Codegen.lean`) is `StateT PyGen.State TermElabM` and carries
 codegen state — notably `varNames` (which names are in scope / declared `let mut`).
 
-- `Codegen.lean` — the `@[pygen ...]` attribute machinery, `getCode`, and state combinators:
-  `withFixedVariables` (scope a block's var registrations), `hasVar`/`addVar`, `freshName`.
+- `PastaLean/Codegen.lean` (one level up, not in `PyGens/`) — the `@[pygen ...]` attribute
+  machinery, `getCode`, and state combinators: `withFixedVariables` (scope a block's var
+  registrations), `hasVar`/`addVar`. `freshName` is in `PyGens/Core/Utils.lean`.
 - `Basic.lean` — leaf/expression nodes: `Constant`, `Name`, `List`, `Tuple`, `BinOp`,
   `UnaryOp`, `BoolOp`, `Compare`, `IfExp`. Operator/compare lowering lives here.
 - `Core/` — `Assign.lean` (assignment, return, tuple-unpack), `Subscript.lean` (`x[i]` reads),
@@ -183,17 +184,20 @@ codegen state — notably `varNames` (which names are in scope / declared `let m
   `ListComp.lean`, `Match.lean`, `Exceptions.lean` (`Try`/`Raise`), `Imports.lean`,
   `Comments.lean`.
 - `Calls/` — call lowering. `CallExpr.lean` is the main path; `CallEffects.lean` handles
-  IO-effectful calls and `inlineIOTerm` (inlining `← input()` awaits into pure positions);
+  IO-effectful calls, `inlineEffectfulTerm` (inlining `← input()` awaits into value positions,
+  effect-agnostic) and `hoistIOTerm` (binding IO subterms in the surrounding `do` block);
   `SpecialCalls/` for special-cased builtins.
-- `Attributes.lean` — **dispatch glue only.** Maps Python method names (`"split"`, `"append"`)
-  to runtime functions (`pyStringSplit`, `pyAppend`) via `pythonMethodMap`. No implementations.
+- `Attributes.lean` — a re-export wrapper kept for the older import path. The table itself is
+  `PastaLean/Attributes.lean`: **dispatch glue only**, mapping Python method names (`"split"`,
+  `"append"`) to runtime functions (`pyStringSplit`, `pyAppend`) via `pythonMethodMap`. No
+  implementations.
 
 ### Effects / IO model
 
 A Lean program's entry point is `IO Unit`. `input()`/`print()` are `IO`. Pure expressions that
 contain an IO sub-term (e.g. `int(input()) + 5`) are handled by hoisting/inlining the `←`
-await into the pure position rather than letting a raw `IO _` leak — see `inlineIOTerm` and the
-`jsonUsesIOEffect` / `basicJsonUsesMonadicEffect` predicates.
+await into the pure position rather than letting a raw `IO _` leak — see `inlineEffectfulTerm`,
+`hoistIOTerm` and the `jsonUsesIOEffect` / `basicJsonUsesMonadicEffect` predicates.
 
 ---
 
@@ -268,7 +272,7 @@ lake exe palc <dir|file>    # run PALC directly on a dir/file
 ## Conventions worth knowing
 
 - **Runtime vs codegen split is load-bearing.** New Python _behavior_ → `PyAPI/`. New decision
-  about _which syntax a node emits_ → `PyGens/`. Method-name→function mapping → `Attributes.lean`
+  about _which syntax a node emits_ → `PyGens/`. Method-name→function mapping → `PastaLean/Attributes.lean`
   (glue) + the implementation in `PyAPI/`.
 - **Extensible protocols use `outParam`, not associated types** (see `CommonProtocols/`).
 - **A Python runtime error in pure runtime code is `PastaLean.pyPanic "IndexError: …"`**, not `panic!`:

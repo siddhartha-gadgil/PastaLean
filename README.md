@@ -9,7 +9,7 @@ PastaLean transpiles Python code into Lean 4 and verifies it there. As the name 
 
 > PastaLean originates from "PyAstLean" (which means Python to Lean via AST). Who doesn't love Pasta. It's Pasta for all, which if you didn't yet guess, comes from the Lean's "for all" logo.
 
-**Blog:** [PastaLean: proving Python correct](https://anirudhg07.github.io/blogs/pastalean-proving-python-correct/) · **Paper:** [OpenReview](https://openreview.net/forum?id=7vrdqmHlL1) [arXiv](https://arxiv.org/abs/2610.34205) ·
+**Blog:** [PastaLean: proving Python correct](https://anirudhg07.github.io/blogs/pastalean-proving-python-correct/) · **Paper:** [arXiv](https://arxiv.org/abs/2610.34205) ·
 
 PastaLean was awarded the **Best Poster Award(1st position)** at the [RHPL workshop](https://fmindia.cmi.ac.in/rhpl2026/) at [FSTTCS](https://www.fsttcs.org.in/2026/) Conference 2026.
 
@@ -769,3 +769,22 @@ Every table and figure in the paper can be regenerated from this repo. [`REPRODU
 PastaLean is under heavy development, and contributions are very welcome. [`CONTRIBUTING.md`](./CONTRIBUTING.md) covers how to report a bug, what makes a reviewable pull request, and how to build and test.
 
 The short version: keep an issue to one bug, report it as a differential (the Python program, what CPython prints, what PastaLean prints), and talk to us before writing a large multi-commit branch — those get closed, though their findings are recorded as issues and worked through afterwards.
+
+## Citation
+
+If you use PastaLean in your work, please cite the paper:
+
+```bibtex
+@misc{gupta2026pastalean,
+  title  = {PastaLean: Deterministic transpilation from Python to Lean for Verification},
+  author = {Anirudh Gupta and Petros Markopoulos and Siddhartha Gadgil},
+  year   = {2026},
+  eprint = {2610.34205},
+  archivePrefix = {arXiv},
+  url    = {https://arxiv.org/abs/2610.34205}
+}
+```
+
+Questions, feature requests, or integrating PastaLean into a larger system: open an
+[issue](https://github.com/siddhartha-gadgil/PastaLean/issues) or a
+[discussion](https://github.com/siddhartha-gadgil/PastaLean/discussions).
