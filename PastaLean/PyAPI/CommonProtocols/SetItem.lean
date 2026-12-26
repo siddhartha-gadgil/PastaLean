@@ -95,15 +95,17 @@ def pyDelItem {α ι : Type} [PyDelItem α ι] (c : α) (i : ι) : α :=
   PyDelItem.delItem c i
 
 /-- `del xs[i]` removes the element at `i` (Python negative-index semantics); an out-of-range
-index leaves the list unchanged. -/
+index raises `IndexError`, as in CPython. -/
 instance {β : Type} : PyDelItem (List β) Int where
   delItem xs idx :=
     let len := xs.length
     let trueIdx := if idx < 0 then (len : Int) + idx else idx
-    if 0 ≤ trueIdx && trueIdx < len then xs.eraseIdx trueIdx.toNat else xs
+    if 0 ≤ trueIdx && trueIdx < len then xs.eraseIdx trueIdx.toNat
+    else PastaLean.pyPanic "IndexError: list assignment index out of range"
 
-/-- `del d[k]` removes the key from a dictionary. -/
+/-- `del d[k]` removes the key from a dictionary; a missing key raises `KeyError`, as in
+CPython. -/
 instance {κ ν : Type} [BEq κ] [Hashable κ] : PyDelItem (Std.HashMap κ ν) κ where
-  delItem m k := m.erase k
+  delItem m k := if m.contains k then m.erase k else PastaLean.pyPanic "KeyError"
 
 end PastaLean

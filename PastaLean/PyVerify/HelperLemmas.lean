@@ -169,4 +169,36 @@ them so index-dependent invariants (lengths, positions) discharge. `@[grind →]
 -- `pyWhile`, its `while` rule (`pyWhile_correct`), and the `while → for` bridge (`pyWhile_count`) now
 -- live in `PastaLean.PyVerify.PyWhile` (imported above), so all `pyWhile` material is in one file.
 
+
+/-- `pyLen` on a list is its length, as an `Int`. -/
+theorem pyLen_list {α : Type} (xs : List α) : pyLen xs = (xs.length : Int) := by
+  simp [pyLen, PyLen.pyLen]
+
+/-- `pyRange n` has `n.toNat` elements. -/
+theorem pyRange_length (n : Int) : (pyRange n).length = n.toNat := by
+  simp [pyRange_eq_ofNat]
+
+/-- An in-range Python index reduces to Lean's own `getElem`, which is what the list lemmas are
+stated about. -/
+theorem getItem_toNat {α : Type} [Inhabited α] {xs : List α} {i : Int}
+    (h0 : 0 ≤ i) (h : i < xs.length) : xs⦋i⦌ = xs[i.toNat]'(by omega) := by
+  have e0 : xs.length ≠ 0 := by omega
+  have h1 : ¬ (i < 0) := by omega
+  have e2 : ¬ (i ≥ (xs.length : Int)) := by omega
+  simp [pyGetItem, PyGetItem.getItem, pyListGetItem, e0, h1, e2,
+    List.getElem?_eq_getElem (show i.toNat < xs.length by omega)]
+
+/-- `mvcgen` splits a `for i in range(n)` loop as `pyRange n = prefix ++ i :: suffix`. In a range the
+element at a position IS that position, so the loop counter is the prefix length -- the fact every
+index-style loop invariant needs. -/
+theorem range_split_cur {n : Int} {pref suff : List Int} {cur : Int}
+    (h : pyRange n = pref ++ cur :: suff) : cur = (pref.length : Int) := by
+  have h' := congrArg (fun l => l[pref.length]?) h
+  simp [pyRange_eq_ofNat] at h'
+  obtain ⟨a, ha, rfl⟩ := h'
+  rw [List.getElem?_eq_some_iff] at ha
+  obtain ⟨hb, hval⟩ := ha
+  simp at hval
+  omega
+
 end PastaLean
