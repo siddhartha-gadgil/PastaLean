@@ -1,5 +1,6 @@
 import PastaLean.Imports
 import TypeInfer.PyType
+import TypeInfer.Theorem.JoinSimp
 
 /-!
 # Commutativity and associativity of the type-lattice join
@@ -28,10 +29,10 @@ theorem sizeOf_pos (a : PyType) : 0 < sizeOf a := by cases a <;> simp
 
 /-! ### ⊥ = `unknown` is the identity, ⊤ = `any` is absorbing -/
 
-@[simp] theorem join_unknown_left (a : PyType) : join .unknown a = a := by cases a <;> simp [join]
-@[simp] theorem join_unknown_right (a : PyType) : join a .unknown = a := by cases a <;> simp [join]
-@[simp] theorem join_any_left (a : PyType) : join .any a = .any := by cases a <;> simp [join]
-@[simp] theorem join_any_right (a : PyType) : join a .any = .any := by cases a <;> simp [join]
+@[simp, joinLat] theorem join_unknown_left (a : PyType) : join .unknown a = a := by cases a <;> simp [join]
+@[simp, joinLat] theorem join_unknown_right (a : PyType) : join a .unknown = a := by cases a <;> simp [join]
+@[simp, joinLat] theorem join_any_left (a : PyType) : join .any a = .any := by cases a <;> simp [join]
+@[simp, joinLat] theorem join_any_right (a : PyType) : join a .any = .any := by cases a <;> simp [join]
 
 /-! ### Commutativity (needed by the associativity `grind`) -/
 
@@ -111,167 +112,353 @@ def optWrap : PyType → PyType
   | .any => .any
   | j => .opt j
 
-theorem join_opt_int_right (Y : PyType) :
+@[joinLat] theorem join_opt_int_right (Y : PyType) :
     join (.int) (.opt Y) = optWrap (join (.int) Y) := by
   rw [join_comm (.int) Y]; simp only [join, optWrap]; rfl
-theorem join_opt_int_left (Y : PyType) :
+@[joinLat] theorem join_opt_int_left (Y : PyType) :
     join (.opt Y) (.int) = optWrap (join Y (.int)) := by
   simp only [join, optWrap]; rfl
-theorem join_none_int : join .none (.int) = .opt (.int) := by simp only [join]
-theorem join_int_none : join (.int) .none = .opt (.int) := by simp only [join]
-theorem join_optWrap_int_right (j : PyType) :
+@[joinLat] theorem join_none_int : join .none (.int) = .opt (.int) := by simp only [join]
+@[joinLat] theorem join_int_none : join (.int) .none = .opt (.int) := by simp only [join]
+@[joinLat] theorem join_optWrap_int_right (j : PyType) :
     join (.int) (optWrap j) = optWrap (join (.int) j) := by
   cases j <;> simp only [optWrap, join_opt_int_right, join_any_right]
-theorem join_optWrap_int_left (j : PyType) :
+@[joinLat] theorem join_optWrap_int_left (j : PyType) :
     join (optWrap j) (.int) = optWrap (join j (.int)) := by
   cases j <;> simp only [optWrap, join_opt_int_left, join_any_left]
-theorem join_opt_bool_right (Y : PyType) :
+@[joinLat] theorem join_opt_bool_right (Y : PyType) :
     join (.bool) (.opt Y) = optWrap (join (.bool) Y) := by
   rw [join_comm (.bool) Y]; simp only [join, optWrap]; rfl
-theorem join_opt_bool_left (Y : PyType) :
+@[joinLat] theorem join_opt_bool_left (Y : PyType) :
     join (.opt Y) (.bool) = optWrap (join Y (.bool)) := by
   simp only [join, optWrap]; rfl
-theorem join_none_bool : join .none (.bool) = .opt (.bool) := by simp only [join]
-theorem join_bool_none : join (.bool) .none = .opt (.bool) := by simp only [join]
-theorem join_optWrap_bool_right (j : PyType) :
+@[joinLat] theorem join_none_bool : join .none (.bool) = .opt (.bool) := by simp only [join]
+@[joinLat] theorem join_bool_none : join (.bool) .none = .opt (.bool) := by simp only [join]
+@[joinLat] theorem join_optWrap_bool_right (j : PyType) :
     join (.bool) (optWrap j) = optWrap (join (.bool) j) := by
   cases j <;> simp only [optWrap, join_opt_bool_right, join_any_right]
-theorem join_optWrap_bool_left (j : PyType) :
+@[joinLat] theorem join_optWrap_bool_left (j : PyType) :
     join (optWrap j) (.bool) = optWrap (join j (.bool)) := by
   cases j <;> simp only [optWrap, join_opt_bool_left, join_any_left]
-theorem join_opt_str_right (Y : PyType) :
+@[joinLat] theorem join_opt_str_right (Y : PyType) :
     join (.str) (.opt Y) = optWrap (join (.str) Y) := by
   rw [join_comm (.str) Y]; simp only [join, optWrap]; rfl
-theorem join_opt_str_left (Y : PyType) :
+@[joinLat] theorem join_opt_str_left (Y : PyType) :
     join (.opt Y) (.str) = optWrap (join Y (.str)) := by
   simp only [join, optWrap]; rfl
-theorem join_none_str : join .none (.str) = .opt (.str) := by simp only [join]
-theorem join_str_none : join (.str) .none = .opt (.str) := by simp only [join]
-theorem join_optWrap_str_right (j : PyType) :
+@[joinLat] theorem join_none_str : join .none (.str) = .opt (.str) := by simp only [join]
+@[joinLat] theorem join_str_none : join (.str) .none = .opt (.str) := by simp only [join]
+@[joinLat] theorem join_optWrap_str_right (j : PyType) :
     join (.str) (optWrap j) = optWrap (join (.str) j) := by
   cases j <;> simp only [optWrap, join_opt_str_right, join_any_right]
-theorem join_optWrap_str_left (j : PyType) :
+@[joinLat] theorem join_optWrap_str_left (j : PyType) :
     join (optWrap j) (.str) = optWrap (join j (.str)) := by
   cases j <;> simp only [optWrap, join_opt_str_left, join_any_left]
-theorem join_opt_float_right (Y : PyType) :
+@[joinLat] theorem join_opt_float_right (Y : PyType) :
     join (.float) (.opt Y) = optWrap (join (.float) Y) := by
   rw [join_comm (.float) Y]; simp only [join, optWrap]; rfl
-theorem join_opt_float_left (Y : PyType) :
+@[joinLat] theorem join_opt_float_left (Y : PyType) :
     join (.opt Y) (.float) = optWrap (join Y (.float)) := by
   simp only [join, optWrap]; rfl
-theorem join_none_float : join .none (.float) = .opt (.float) := by simp only [join]
-theorem join_float_none : join (.float) .none = .opt (.float) := by simp only [join]
-theorem join_optWrap_float_right (j : PyType) :
+@[joinLat] theorem join_none_float : join .none (.float) = .opt (.float) := by simp only [join]
+@[joinLat] theorem join_float_none : join (.float) .none = .opt (.float) := by simp only [join]
+@[joinLat] theorem join_optWrap_float_right (j : PyType) :
     join (.float) (optWrap j) = optWrap (join (.float) j) := by
   cases j <;> simp only [optWrap, join_opt_float_right, join_any_right]
-theorem join_optWrap_float_left (j : PyType) :
+@[joinLat] theorem join_optWrap_float_left (j : PyType) :
     join (optWrap j) (.float) = optWrap (join j (.float)) := by
   cases j <;> simp only [optWrap, join_opt_float_left, join_any_left]
-theorem join_opt_list_right (e : PyType) (Y : PyType) :
+@[joinLat] theorem join_opt_list_right (e : PyType) (Y : PyType) :
     join (.list e) (.opt Y) = optWrap (join (.list e) Y) := by
   rw [join_comm (.list e) Y]; simp only [join, optWrap]; rfl
-theorem join_opt_list_left (e : PyType) (Y : PyType) :
+@[joinLat] theorem join_opt_list_left (e : PyType) (Y : PyType) :
     join (.opt Y) (.list e) = optWrap (join Y (.list e)) := by
   simp only [join, optWrap]; rfl
-theorem join_none_list (e : PyType) : join .none (.list e) = .opt (.list e) := by simp only [join]
-theorem join_list_none (e : PyType) : join (.list e) .none = .opt (.list e) := by simp only [join]
-theorem join_optWrap_list_right (e : PyType) (j : PyType) :
+@[joinLat] theorem join_none_list (e : PyType) : join .none (.list e) = .opt (.list e) := by simp only [join]
+@[joinLat] theorem join_list_none (e : PyType) : join (.list e) .none = .opt (.list e) := by simp only [join]
+@[joinLat] theorem join_optWrap_list_right (e : PyType) (j : PyType) :
     join (.list e) (optWrap j) = optWrap (join (.list e) j) := by
   cases j <;> simp only [optWrap, join_opt_list_right, join_any_right]
-theorem join_optWrap_list_left (e : PyType) (j : PyType) :
+@[joinLat] theorem join_optWrap_list_left (e : PyType) (j : PyType) :
     join (optWrap j) (.list e) = optWrap (join j (.list e)) := by
   cases j <;> simp only [optWrap, join_opt_list_left, join_any_left]
-theorem join_opt_set_right (e : PyType) (Y : PyType) :
+@[joinLat] theorem join_opt_set_right (e : PyType) (Y : PyType) :
     join (.set e) (.opt Y) = optWrap (join (.set e) Y) := by
   rw [join_comm (.set e) Y]; simp only [join, optWrap]; rfl
-theorem join_opt_set_left (e : PyType) (Y : PyType) :
+@[joinLat] theorem join_opt_set_left (e : PyType) (Y : PyType) :
     join (.opt Y) (.set e) = optWrap (join Y (.set e)) := by
   simp only [join, optWrap]; rfl
-theorem join_none_set (e : PyType) : join .none (.set e) = .opt (.set e) := by simp only [join]
-theorem join_set_none (e : PyType) : join (.set e) .none = .opt (.set e) := by simp only [join]
-theorem join_optWrap_set_right (e : PyType) (j : PyType) :
+@[joinLat] theorem join_none_set (e : PyType) : join .none (.set e) = .opt (.set e) := by simp only [join]
+@[joinLat] theorem join_set_none (e : PyType) : join (.set e) .none = .opt (.set e) := by simp only [join]
+@[joinLat] theorem join_optWrap_set_right (e : PyType) (j : PyType) :
     join (.set e) (optWrap j) = optWrap (join (.set e) j) := by
   cases j <;> simp only [optWrap, join_opt_set_right, join_any_right]
-theorem join_optWrap_set_left (e : PyType) (j : PyType) :
+@[joinLat] theorem join_optWrap_set_left (e : PyType) (j : PyType) :
     join (optWrap j) (.set e) = optWrap (join j (.set e)) := by
   cases j <;> simp only [optWrap, join_opt_set_left, join_any_left]
-theorem join_opt_tuple_right (es : List PyType) (Y : PyType) :
+@[joinLat] theorem join_opt_tuple_right (es : List PyType) (Y : PyType) :
     join (.tuple es) (.opt Y) = optWrap (join (.tuple es) Y) := by
   rw [join_comm (.tuple es) Y]; simp only [join, optWrap]; rfl
-theorem join_opt_tuple_left (es : List PyType) (Y : PyType) :
+@[joinLat] theorem join_opt_tuple_left (es : List PyType) (Y : PyType) :
     join (.opt Y) (.tuple es) = optWrap (join Y (.tuple es)) := by
   simp only [join, optWrap]; rfl
-theorem join_none_tuple (es : List PyType) : join .none (.tuple es) = .opt (.tuple es) := by simp only [join]
-theorem join_tuple_none (es : List PyType) : join (.tuple es) .none = .opt (.tuple es) := by simp only [join]
-theorem join_optWrap_tuple_right (es : List PyType) (j : PyType) :
+@[joinLat] theorem join_none_tuple (es : List PyType) : join .none (.tuple es) = .opt (.tuple es) := by simp only [join]
+@[joinLat] theorem join_tuple_none (es : List PyType) : join (.tuple es) .none = .opt (.tuple es) := by simp only [join]
+@[joinLat] theorem join_optWrap_tuple_right (es : List PyType) (j : PyType) :
     join (.tuple es) (optWrap j) = optWrap (join (.tuple es) j) := by
   cases j <;> simp only [optWrap, join_opt_tuple_right, join_any_right]
-theorem join_optWrap_tuple_left (es : List PyType) (j : PyType) :
+@[joinLat] theorem join_optWrap_tuple_left (es : List PyType) (j : PyType) :
     join (optWrap j) (.tuple es) = optWrap (join j (.tuple es)) := by
   cases j <;> simp only [optWrap, join_opt_tuple_left, join_any_left]
-theorem join_opt_dict_right (k v : PyType) (Y : PyType) :
+@[joinLat] theorem join_opt_dict_right (k v : PyType) (Y : PyType) :
     join (.dict k v) (.opt Y) = optWrap (join (.dict k v) Y) := by
   rw [join_comm (.dict k v) Y]; simp only [join, optWrap]; rfl
-theorem join_opt_dict_left (k v : PyType) (Y : PyType) :
+@[joinLat] theorem join_opt_dict_left (k v : PyType) (Y : PyType) :
     join (.opt Y) (.dict k v) = optWrap (join Y (.dict k v)) := by
   simp only [join, optWrap]; rfl
-theorem join_none_dict (k v : PyType) : join .none (.dict k v) = .opt (.dict k v) := by simp only [join]
-theorem join_dict_none (k v : PyType) : join (.dict k v) .none = .opt (.dict k v) := by simp only [join]
-theorem join_optWrap_dict_right (k v : PyType) (j : PyType) :
+@[joinLat] theorem join_none_dict (k v : PyType) : join .none (.dict k v) = .opt (.dict k v) := by simp only [join]
+@[joinLat] theorem join_dict_none (k v : PyType) : join (.dict k v) .none = .opt (.dict k v) := by simp only [join]
+@[joinLat] theorem join_optWrap_dict_right (k v : PyType) (j : PyType) :
     join (.dict k v) (optWrap j) = optWrap (join (.dict k v) j) := by
   cases j <;> simp only [optWrap, join_opt_dict_right, join_any_right]
-theorem join_optWrap_dict_left (k v : PyType) (j : PyType) :
+@[joinLat] theorem join_optWrap_dict_left (k v : PyType) (j : PyType) :
     join (optWrap j) (.dict k v) = optWrap (join j (.dict k v)) := by
   cases j <;> simp only [optWrap, join_opt_dict_left, join_any_left]
-theorem join_opt_cls_right (n : String) (Y : PyType) :
+@[joinLat] theorem join_opt_cls_right (n : String) (Y : PyType) :
     join (.cls n) (.opt Y) = optWrap (join (.cls n) Y) := by
   rw [join_comm (.cls n) Y]; simp only [join, optWrap]; rfl
-theorem join_opt_cls_left (n : String) (Y : PyType) :
+@[joinLat] theorem join_opt_cls_left (n : String) (Y : PyType) :
     join (.opt Y) (.cls n) = optWrap (join Y (.cls n)) := by
   simp only [join, optWrap]; rfl
-theorem join_none_cls (n : String) : join .none (.cls n) = .opt (.cls n) := by simp only [join]
-theorem join_cls_none (n : String) : join (.cls n) .none = .opt (.cls n) := by simp only [join]
-theorem join_optWrap_cls_right (n : String) (j : PyType) :
+@[joinLat] theorem join_none_cls (n : String) : join .none (.cls n) = .opt (.cls n) := by simp only [join]
+@[joinLat] theorem join_cls_none (n : String) : join (.cls n) .none = .opt (.cls n) := by simp only [join]
+@[joinLat] theorem join_optWrap_cls_right (n : String) (j : PyType) :
     join (.cls n) (optWrap j) = optWrap (join (.cls n) j) := by
   cases j <;> simp only [optWrap, join_opt_cls_right, join_any_right]
-theorem join_optWrap_cls_left (n : String) (j : PyType) :
+@[joinLat] theorem join_optWrap_cls_left (n : String) (j : PyType) :
     join (optWrap j) (.cls n) = optWrap (join j (.cls n)) := by
   cases j <;> simp only [optWrap, join_opt_cls_left, join_any_left]
-theorem join_opt_fn_right (as : List PyType) (r : PyType) (Y : PyType) :
+@[joinLat] theorem join_opt_fn_right (as : List PyType) (r : PyType) (Y : PyType) :
     join (.fn as r) (.opt Y) = optWrap (join (.fn as r) Y) := by
   rw [join_comm (.fn as r) Y]; simp only [join, optWrap]; rfl
-theorem join_opt_fn_left (as : List PyType) (r : PyType) (Y : PyType) :
+@[joinLat] theorem join_opt_fn_left (as : List PyType) (r : PyType) (Y : PyType) :
     join (.opt Y) (.fn as r) = optWrap (join Y (.fn as r)) := by
   simp only [join, optWrap]; rfl
-theorem join_none_fn (as : List PyType) (r : PyType) : join .none (.fn as r) = .opt (.fn as r) := by simp only [join]
-theorem join_fn_none (as : List PyType) (r : PyType) : join (.fn as r) .none = .opt (.fn as r) := by simp only [join]
-theorem join_optWrap_fn_right (as : List PyType) (r : PyType) (j : PyType) :
+@[joinLat] theorem join_none_fn (as : List PyType) (r : PyType) : join .none (.fn as r) = .opt (.fn as r) := by simp only [join]
+@[joinLat] theorem join_fn_none (as : List PyType) (r : PyType) : join (.fn as r) .none = .opt (.fn as r) := by simp only [join]
+@[joinLat] theorem join_optWrap_fn_right (as : List PyType) (r : PyType) (j : PyType) :
     join (.fn as r) (optWrap j) = optWrap (join (.fn as r) j) := by
   cases j <;> simp only [optWrap, join_opt_fn_right, join_any_right]
-theorem join_optWrap_fn_left (as : List PyType) (r : PyType) (j : PyType) :
+@[joinLat] theorem join_optWrap_fn_left (as : List PyType) (r : PyType) (j : PyType) :
     join (optWrap j) (.fn as r) = optWrap (join j (.fn as r)) := by
   cases j <;> simp only [optWrap, join_opt_fn_left, join_any_left]
-theorem join_opt_opt (a b : PyType) :
+@[joinLat] theorem join_opt_opt (a b : PyType) :
     join (.opt a) (.opt b) = optWrap (join a b) := by simp only [join, optWrap]; rfl
-theorem join_opt_none (a : PyType) : join (.opt a) .none = .opt a := by simp only [join]
-theorem join_none_opt (a : PyType) : join .none (.opt a) = .opt a := by simp only [join]
-theorem join_none_none : join .none .none = .none := by simp only [join]
-theorem join_optWrap_optWrap (i j : PyType) :
+@[joinLat] theorem join_opt_none (a : PyType) : join (.opt a) .none = .opt a := by simp only [join]
+@[joinLat] theorem join_none_opt (a : PyType) : join .none (.opt a) = .opt a := by simp only [join]
+@[joinLat] theorem join_none_none : join .none .none = .none := by simp only [join]
+@[joinLat] theorem join_optWrap_optWrap (i j : PyType) :
     join (optWrap i) (optWrap j) = optWrap (join i j) := by
   cases i <;> cases j <;> simp only [optWrap, join_opt_opt, join_any_left, join_any_right]
-theorem join_none_optWrap (j : PyType) : join .none (optWrap j) = optWrap j := by
+@[joinLat] theorem join_none_optWrap (j : PyType) : join .none (optWrap j) = optWrap j := by
   cases j <;> simp only [optWrap, join_none_opt, join_any_right]
-theorem join_optWrap_none (j : PyType) : join (optWrap j) .none = optWrap j := by
+@[joinLat] theorem join_optWrap_none (j : PyType) : join (optWrap j) .none = optWrap j := by
   cases j <;> simp only [optWrap, join_opt_none, join_any_left]
 
-theorem optWrap_any : optWrap .any = .any := rfl
-theorem join_opt_optWrap (a j : PyType) :
+@[joinLat] theorem optWrap_any : optWrap .any = .any := rfl
+@[joinLat] theorem join_opt_optWrap (a j : PyType) :
     join (.opt a) (optWrap j) = optWrap (join a j) := by
   cases j <;> simp only [optWrap, join_opt_opt, join_any_right]
-theorem join_optWrap_opt (j a : PyType) :
+@[joinLat] theorem join_optWrap_opt (j a : PyType) :
     join (optWrap j) (.opt a) = optWrap (join j a) := by
   cases j <;> simp only [optWrap, join_opt_opt, join_any_left]
 
+
+/-! ### Plain-constructor joins
+
+Closed forms for every pair of non-`opt`, non-`none` constructors, so the associativity
+dispatcher never has to unfold `join`'s 24 overlapping equations on a plain triple. -/
+
+@[joinPlain] theorem join_int_str :
+    join (.int) (.str) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_int_list (ye : PyType) :
+    join (.int) (.list ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_int_set (ye : PyType) :
+    join (.int) (.set ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_int_tuple (ys : List PyType) :
+    join (.int) (.tuple ys) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_int_dict (yk : PyType) (yv : PyType) :
+    join (.int) (.dict yk yv) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_int_cls (yn : String) :
+    join (.int) (.cls yn) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_int_fn (ya : List PyType) (yr : PyType) :
+    join (.int) (.fn ya yr) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_bool_str :
+    join (.bool) (.str) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_bool_list (ye : PyType) :
+    join (.bool) (.list ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_bool_set (ye : PyType) :
+    join (.bool) (.set ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_bool_tuple (ys : List PyType) :
+    join (.bool) (.tuple ys) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_bool_dict (yk : PyType) (yv : PyType) :
+    join (.bool) (.dict yk yv) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_bool_cls (yn : String) :
+    join (.bool) (.cls yn) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_bool_fn (ya : List PyType) (yr : PyType) :
+    join (.bool) (.fn ya yr) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_str_int :
+    join (.str) (.int) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_str_bool :
+    join (.str) (.bool) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_str_float :
+    join (.str) (.float) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_str_list (ye : PyType) :
+    join (.str) (.list ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_str_set (ye : PyType) :
+    join (.str) (.set ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_str_tuple (ys : List PyType) :
+    join (.str) (.tuple ys) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_str_dict (yk : PyType) (yv : PyType) :
+    join (.str) (.dict yk yv) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_str_cls (yn : String) :
+    join (.str) (.cls yn) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_str_fn (ya : List PyType) (yr : PyType) :
+    join (.str) (.fn ya yr) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_float_str :
+    join (.float) (.str) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_float_list (ye : PyType) :
+    join (.float) (.list ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_float_set (ye : PyType) :
+    join (.float) (.set ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_float_tuple (ys : List PyType) :
+    join (.float) (.tuple ys) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_float_dict (yk : PyType) (yv : PyType) :
+    join (.float) (.dict yk yv) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_float_cls (yn : String) :
+    join (.float) (.cls yn) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_float_fn (ya : List PyType) (yr : PyType) :
+    join (.float) (.fn ya yr) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_list_int (xe : PyType) :
+    join (.list xe) (.int) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_list_bool (xe : PyType) :
+    join (.list xe) (.bool) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_list_str (xe : PyType) :
+    join (.list xe) (.str) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_list_float (xe : PyType) :
+    join (.list xe) (.float) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_list_set (xe : PyType) (ye : PyType) :
+    join (.list xe) (.set ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_list_tuple (xe : PyType) (ys : List PyType) :
+    join (.list xe) (.tuple ys) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_list_dict (xe : PyType) (yk : PyType) (yv : PyType) :
+    join (.list xe) (.dict yk yv) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_list_cls (xe : PyType) (yn : String) :
+    join (.list xe) (.cls yn) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_list_fn (xe : PyType) (ya : List PyType) (yr : PyType) :
+    join (.list xe) (.fn ya yr) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_set_int (xe : PyType) :
+    join (.set xe) (.int) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_set_bool (xe : PyType) :
+    join (.set xe) (.bool) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_set_str (xe : PyType) :
+    join (.set xe) (.str) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_set_float (xe : PyType) :
+    join (.set xe) (.float) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_set_list (xe : PyType) (ye : PyType) :
+    join (.set xe) (.list ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_set_tuple (xe : PyType) (ys : List PyType) :
+    join (.set xe) (.tuple ys) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_set_dict (xe : PyType) (yk : PyType) (yv : PyType) :
+    join (.set xe) (.dict yk yv) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_set_cls (xe : PyType) (yn : String) :
+    join (.set xe) (.cls yn) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_set_fn (xe : PyType) (ya : List PyType) (yr : PyType) :
+    join (.set xe) (.fn ya yr) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_tuple_int (xs : List PyType) :
+    join (.tuple xs) (.int) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_tuple_bool (xs : List PyType) :
+    join (.tuple xs) (.bool) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_tuple_str (xs : List PyType) :
+    join (.tuple xs) (.str) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_tuple_float (xs : List PyType) :
+    join (.tuple xs) (.float) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_tuple_list (xs : List PyType) (ye : PyType) :
+    join (.tuple xs) (.list ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_tuple_set (xs : List PyType) (ye : PyType) :
+    join (.tuple xs) (.set ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_tuple_dict (xs : List PyType) (yk : PyType) (yv : PyType) :
+    join (.tuple xs) (.dict yk yv) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_tuple_cls (xs : List PyType) (yn : String) :
+    join (.tuple xs) (.cls yn) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_tuple_fn (xs : List PyType) (ya : List PyType) (yr : PyType) :
+    join (.tuple xs) (.fn ya yr) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_dict_int (xk : PyType) (xv : PyType) :
+    join (.dict xk xv) (.int) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_dict_bool (xk : PyType) (xv : PyType) :
+    join (.dict xk xv) (.bool) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_dict_str (xk : PyType) (xv : PyType) :
+    join (.dict xk xv) (.str) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_dict_float (xk : PyType) (xv : PyType) :
+    join (.dict xk xv) (.float) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_dict_list (xk : PyType) (xv : PyType) (ye : PyType) :
+    join (.dict xk xv) (.list ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_dict_set (xk : PyType) (xv : PyType) (ye : PyType) :
+    join (.dict xk xv) (.set ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_dict_tuple (xk : PyType) (xv : PyType) (ys : List PyType) :
+    join (.dict xk xv) (.tuple ys) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_dict_cls (xk : PyType) (xv : PyType) (yn : String) :
+    join (.dict xk xv) (.cls yn) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_dict_fn (xk : PyType) (xv : PyType) (ya : List PyType) (yr : PyType) :
+    join (.dict xk xv) (.fn ya yr) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_cls_int (xn : String) :
+    join (.cls xn) (.int) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_cls_bool (xn : String) :
+    join (.cls xn) (.bool) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_cls_str (xn : String) :
+    join (.cls xn) (.str) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_cls_float (xn : String) :
+    join (.cls xn) (.float) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_cls_list (xn : String) (ye : PyType) :
+    join (.cls xn) (.list ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_cls_set (xn : String) (ye : PyType) :
+    join (.cls xn) (.set ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_cls_tuple (xn : String) (ys : List PyType) :
+    join (.cls xn) (.tuple ys) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_cls_dict (xn : String) (yk : PyType) (yv : PyType) :
+    join (.cls xn) (.dict yk yv) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_cls_fn (xn : String) (ya : List PyType) (yr : PyType) :
+    join (.cls xn) (.fn ya yr) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_fn_int (xa : List PyType) (xr : PyType) :
+    join (.fn xa xr) (.int) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_fn_bool (xa : List PyType) (xr : PyType) :
+    join (.fn xa xr) (.bool) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_fn_str (xa : List PyType) (xr : PyType) :
+    join (.fn xa xr) (.str) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_fn_float (xa : List PyType) (xr : PyType) :
+    join (.fn xa xr) (.float) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_fn_list (xa : List PyType) (xr : PyType) (ye : PyType) :
+    join (.fn xa xr) (.list ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_fn_set (xa : List PyType) (xr : PyType) (ye : PyType) :
+    join (.fn xa xr) (.set ye) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_fn_tuple (xa : List PyType) (xr : PyType) (ys : List PyType) :
+    join (.fn xa xr) (.tuple ys) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_fn_dict (xa : List PyType) (xr : PyType) (yk : PyType) (yv : PyType) :
+    join (.fn xa xr) (.dict yk yv) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+@[joinPlain] theorem join_fn_cls (xa : List PyType) (xr : PyType) (yn : String) :
+    join (.fn xa xr) (.cls yn) = .any := by simp only [join, beq, reduceCtorEq, reduceIte]
+
+@[joinPlain] theorem join_int_bool : join (.int) (.bool) = .int := by simp only [join]
+@[joinPlain] theorem join_bool_int : join (.bool) (.int) = .int := by simp only [join]
+@[joinPlain] theorem join_int_float : join (.int) (.float) = .float := by simp only [join]
+@[joinPlain] theorem join_float_int : join (.float) (.int) = .float := by simp only [join]
+@[joinPlain] theorem join_bool_float : join (.bool) (.float) = .float := by simp only [join]
+@[joinPlain] theorem join_float_bool : join (.float) (.bool) = .float := by simp only [join]
+
+@[joinPlain] theorem join_int_self : join (.int) (.int) = .int := by simp only [join, beq, reduceIte]
+@[joinPlain] theorem join_bool_self : join (.bool) (.bool) = .bool := by simp only [join, beq, reduceIte]
+@[joinPlain] theorem join_str_self : join (.str) (.str) = .str := by simp only [join, beq, reduceIte]
+@[joinPlain] theorem join_float_self : join (.float) (.float) = .float := by simp only [join, beq, reduceIte]
 
 /-! ### Associativity -/
 
@@ -427,11 +614,11 @@ theorem fn_any_indep (a : PyType) (A1 : List PyType) (r1 : PyType) (A2 : List Py
 -- the proof's local `ih`; `disch := omega` discharges each `ih` size premise from `hn`.
 /-! ## Deterministic replacement for the `grind` fallback of `jsolve` -/
 
-theorem join_list_list (a b : PyType) : join (list a) (list b) = list (join a b) := by
+@[joinLat] theorem join_list_list (a b : PyType) : join (list a) (list b) = list (join a b) := by
   simp only [join]
-theorem join_set_set (a b : PyType) : join (set a) (set b) = set (join a b) := by
+@[joinLat] theorem join_set_set (a b : PyType) : join (set a) (set b) = set (join a b) := by
   simp only [join]
-theorem join_dict_dict (k₁ v₁ k₂ v₂ : PyType) :
+@[joinLat] theorem join_dict_dict (k₁ v₁ k₂ v₂ : PyType) :
     join (dict k₁ v₁) (dict k₂ v₂) = dict (join k₁ k₂) (join v₁ v₂) := by
   simp only [join]
 
@@ -675,6 +862,7 @@ private theorem join_assoc_aux : ∀ (n : Nat) (a b c : PyType), sizeOf a + size
       · rw [join_fn_ne hab, join_any_left, join_fn_ne hbc, join_any_right]
     all_goals
       first
+      | (simp only [joinPlain, joinLat]; done)
       | (simp only [join, beq, reduceCtorEq, ite_true, ite_false,
             join_any_left, join_any_right, join_unknown_left, join_unknown_right]; done)
       | (simp only [join, beq, reduceIte, reduceCtorEq]; split_ifs <;> simp_all; done)
