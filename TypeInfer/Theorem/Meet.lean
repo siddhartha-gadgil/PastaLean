@@ -113,10 +113,10 @@ theorem meet_idem : ∀ (a : PyType), meet a a = a
   | .opt e => by rw [meet, meet_idem e]
   | .tuple es => by
       have hall : ∀ e ∈ es, meet e e = e := fun e _ => meet_idem e
-      rw [meet]; simp only [beq_self_eq_true, if_true]; rw [tuple_help_meet es hall]
+      rw [meet]; simp only [beq_self_eq_true, ite_true]; rw [tuple_help_meet es hall]
   | .fn args r => by
       have hall : ∀ e ∈ args, meet e e = e := fun e _ => meet_idem e
-      rw [meet]; simp only [beq_self_eq_true, if_true]
+      rw [meet]; simp only [beq_self_eq_true, ite_true]
       rw [tuple_help_meet args hall, meet_idem r]
 termination_by a => sizeOf a
 decreasing_by

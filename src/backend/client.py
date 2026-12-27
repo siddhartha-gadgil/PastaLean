@@ -377,6 +377,34 @@ class LeanBackendClient:
             return ast_json
         return resp.get("ast", ast_json) if resp.get("result") else ast_json
 
+    def ir(self, ast_json, *, stage=None, emit="json", trace=False, timeout=None):
+        """Run the backend's IR pipeline over `ast_json` and return its raw response.
+
+        The response carries `stages` (the ordered pass names) always, plus `ast` or `python` for
+        the requested stage and, with `trace`, every stage in order. Unlike `infer_types` this does
+        NOT degrade silently: a backend failure comes back as a `{"result": False, ...}` dict for
+        the caller to report."""
+        self.start()
+        assert self.proc is not None and self.proc.stdin is not None
+        payload = {"task": "ir", "ast": ast_json, "stage": stage, "emit": emit, "trace": trace}
+        json_task = json.dumps(payload, separators=(",", ":"))
+        try:
+            self.proc.stdin.write(json_task + "\n")
+            self.proc.stdin.flush()
+        except BrokenPipeError:
+            self.close()
+            return {"result": False, "error": "the Lean backend closed its input"}
+        budget = (timeout or self.request_timeout) + (0 if self._warm else self.startup_timeout)
+        line = self._read_response(budget)
+        if line is None:
+            self.close()
+            return {"result": False, "error": f"the Lean backend gave no response in {budget}s"}
+        self._warm = True
+        try:
+            return json.loads(line)
+        except json.JSONDecodeError as err:
+            return {"result": False, "error": f"invalid JSON response from the Lean backend: {err}"}
+
     def library_info(self, timeout=None):
         """Library facts the driver needs, fetched from the Lean registry so they are declared in
         exactly one place (`Libraries/Registry.lean`). Cached for the process's lifetime. On any

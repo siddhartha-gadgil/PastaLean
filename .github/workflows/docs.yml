@@ -137,17 +137,36 @@ jobs:
             docs-lean-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json') }}-
             docs-lean-${{ runner.os }}-
 
-      # doc-gen4 documents the whole import closure, so a cold run generates
-      # pages for all 8,700 Mathlib modules: 75 minutes. Both the generated HTML
-      # and Lake's traces for it live under docbuild/.lake, so a hit skips it.
+      # Filling doc-gen4's database covers the whole import closure — 8,700
+      # Mathlib modules at about 1.5 s each, an hour and a quarter. `docs.sh api`
+      # does that only when the database is absent; otherwise it refreshes our
+      # own modules in place, so what this entry carries is the Mathlib half.
+      #
+      # The key is therefore the manifest and the toolchain and nothing else:
+      # Mathlib's documentation does not change when our sources do. On a hit the
+      # entry is not written again, which is what keeps one copy serving every
+      # branch; a pull request reads the one master saved, because a cache
+      # written on a pull-request ref is visible only to that pull request.
+      #
+      # `path` is load-bearing. actions/cache stamps every entry with a version
+      # hashed from the path list, and matches only entries of the same version,
+      # so adding a second path here would hide the stored database and force the
+      # hour-long rebuild. Anything else worth caching gets its own entry.
       - name: Cache doc-gen4 build
         uses: actions/cache@v4
         with:
           path: docbuild/.lake
-          key: ${{ runner.os }}-docbuild-${{ hashFiles('docbuild/lake-manifest.json', 'lean-toolchain') }}-${{ hashFiles('PastaLean/**/*.lean', 'TypeInfer/**/*.lean', 'Libraries/**/*.lean') }}
+          key: ${{ runner.os }}-docbuild-${{ hashFiles('docbuild/lake-manifest.json', 'lean-toolchain') }}
           restore-keys: |
-            ${{ runner.os }}-docbuild-${{ hashFiles('docbuild/lake-manifest.json', 'lean-toolchain') }}-
             ${{ runner.os }}-docbuild-
+
+      # Neither of the other two entries covers doc-gen4's own build tree, so the
+      # executable was compiled from source on every run.
+      - name: Cache the doc-gen4 executable
+        uses: actions/cache@v4
+        with:
+          path: .lake/packages/doc-gen4/.lake/build
+          key: ${{ runner.os }}-docgen4-${{ hashFiles('docbuild/lake-manifest.json', 'lean-toolchain') }}
 
       - name: Build the API reference
         run: docs/docs.sh api

@@ -85,7 +85,7 @@ private theorem getItem_map_pyRange {β : Type} [Inhabited β] (n : Int) (f : In
   rw [if_neg (show ¬((n.toNat == 0) = true) by simp; omega)]
   rw [if_neg (by omega : ¬ i < 0)]
   rw [if_neg (show ¬((decide (i<0) || decide (i ≥ (↑n.toNat : Int)))=true) by simp; omega)]
-  simp only [List.getElem?_map, List.getElem?_range, hlt, if_true, Option.map_some, Function.comp]
+  simp only [List.getElem?_map, List.getElem?_range, hlt, ite_true, Option.map_some, Function.comp]
   rw [show Int.ofNat i.toNat = i from Int.toNat_of_nonneg h0]
 
 open PastaLean in
@@ -217,7 +217,7 @@ def sort_third'rn := fun (l : List PyAny) ↦
           [1, 2, 3]
           >>> sort_third([5, 6, 3, 4, 8, 9, 2])
           [2, 6, 3, 4, 8, 9, 5]
-          
+
       -/
       let mut third : List PyAny :=
         (List.filter (fun i => i %ₚ (3 : Int) == (0 : Int)) (PastaLean.pyRange (PastaLean.pyLen l))).map fun i => l⦋i⦌

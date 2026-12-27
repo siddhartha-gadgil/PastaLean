@@ -75,7 +75,7 @@ private theorem maxfold_spec (x : ℚ) (xs : List ℚ) :
               z ≤ (if (compare z x == Ordering.gt) = true then z else x) := by
       by_cases hc : compare z x = Ordering.gt
       · have hlt : x < z := compare_gt_iff_gt.mp hc
-        simp only [hc, beq_self_eq_true, if_true]
+        simp only [hc, beq_self_eq_true, ite_true]
         exact ⟨le_of_lt hlt, le_refl z⟩
       · have hnlt : ¬ x < z := fun h => hc (compare_gt_iff_gt.mpr h)
         simp only [beq_iff_eq, hc, if_false]
@@ -107,7 +107,7 @@ private theorem minfold_spec (x : ℚ) (xs : List ℚ) :
               (if (compare z x == Ordering.lt) = true then z else x) ≤ z := by
       by_cases hc : compare z x = Ordering.lt
       · have hlt : z < x := compare_lt_iff_lt.mp hc
-        simp only [hc, beq_self_eq_true, if_true]
+        simp only [hc, beq_self_eq_true, ite_true]
         exact ⟨le_of_lt hlt, le_refl z⟩
       · have hnlt : ¬ z < x := fun h => hc (compare_lt_iff_lt.mpr h)
         simp only [beq_iff_eq, hc, if_false]

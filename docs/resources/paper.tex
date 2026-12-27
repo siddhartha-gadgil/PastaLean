@@ -1912,7 +1912,7 @@ theorem @@double_the_difference_spec@@ : (*@\ensuremath{\{\!\{}@*)(*@\ensuremath
       (!pyStrContainsSubstr (pyStr (_:Int)) ".") = true)(*@\guilsinglright@*)
     have hsq := sq_odd_emod_two hg.1.1
     simp (config := { zetaDelta := true }) only [decide_eq_true_eq, hg, and_self, true_and,
-      and_true, if_true, List.map_cons, List.map_nil, pySum_int_singleton, List.length_cons,
+      and_true, ite_true, List.map_cons, List.map_nil, pySum_int_singleton, List.length_cons,
       List.length_nil, pyHPow_two, pow_two,
       show (*@\ensuremath{\forall}@*) x y : Int, x +(*@\ensuremath{{}_{\mathrm p}}@*) y = x + y from fun _ _ => rfl,
       show (*@\ensuremath{\forall}@*) x y : Int, x *(*@\ensuremath{{}_{\mathrm p}}@*) y = x * y from fun _ _ => rfl] at *

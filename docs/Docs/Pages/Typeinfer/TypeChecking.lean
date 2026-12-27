@@ -20,7 +20,7 @@ tag := "typeinfer-type-checking"
 %%%
 
 `pastalean typeinfer --check` asks the opposite question from inference: not "what type is
-this?" but "is what the program says about this slot consistent with what it does to it?"
+this?" but "is what the program says about this slot consistent with what it does to it?
 
 # Evidence and requirements
 

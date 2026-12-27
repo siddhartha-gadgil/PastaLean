@@ -9,7 +9,7 @@ PastaLean transpiles Python code into Lean 4 and verifies it there. As the name 
 
 > PastaLean originates from "PyAstLean" (which means Python to Lean via AST). Who doesn't love Pasta. It's Pasta for all, which if you didn't yet guess, comes from the Lean's "for all" logo.
 
-**Blog:** [PastaLean: proving Python correct](https://anirudhg07.github.io/blogs/pastalean-proving-python-correct/) · **Paper:** [arXiv](https://arxiv.org/abs/2610.34205) ·
+**Blog:** [PastaLean: proving Python correct](https://anirudhg07.github.io/blogs/pastalean-proving-python-correct/) · **Paper:** [arXiv](https://arxiv.org/abs/2610.34205) · **Documentation** : [Docs](https://siddhartha-gadgil.github.io/PastaLean)
 
 PastaLean was awarded the **Best Poster Award(1st position)** at the [RHPL workshop](https://fmindia.cmi.ac.in/rhpl2026/) at [FSTTCS](https://www.fsttcs.org.in/2026/) Conference 2026.
 
@@ -89,10 +89,8 @@ Let's give a brief overview of how PastaLean works here.
 
 1. **Parse.** Python's own `ast` module parses the source, and [`node_visitor.py`](./src/transpile/node_visitor.py) turns the tree into a JSON IR, one object per node. A few Python-side passes tag it (IO/exception effects, library imports, top-level state).
 2. **Annotate.** [`TypeInfer`](./TypeInfer/) infers a type for every binder it can and stamps it on the IR — it rewrites nothing else.
-3. **Generate.** One persistent Lean backend (`py2lean`, booting Mathlib once) receives the IR a statement at a time; each node type has one `@[pygen "Node"]` generator in [`PastaLean/PyGens/`](./PastaLean/PyGens/) that emits typed Lean syntax calling the runtime in [`PastaLean/PyAPI/`](./PastaLean/PyAPI/).
+3. **Generate.** One persistent Lean backend (`py2lean`, booting Mathlib once) receives the IR a statement at a time; each node type has one `@[pygen "Node"]` generator in [`PastaLean/PyGens/`](https://siddhartha-gadgil.github.io/PastaLean/implementation/pygens/) that emits typed Lean syntax calling the runtime in [`PastaLean/PyAPI/`](https://siddhartha-gadgil.github.io/PastaLean/implementation/pyapi/).
 4. **Elaborate.** The result is checked by Lean's elaborator — the oracle for whether a translation makes sense — and, if the Python carries contracts, the emitted spec theorems are proved with `taste?`/`mvcgen`.
-
-The design rationale for each of these choices is in [`docs/resources/design-choices.md`](./docs/resources/design-choices.md).
 
 ### Some Unique Python Features and How we handle them
 
@@ -379,7 +377,7 @@ Recursive self-calls in the body are lowered to `(← fib'memo'rn …)`, so the 
 
 </details>
 
-...and many, many more small annoying features. [`docs/resources/design-choices.md`](./docs/resources/design-choices.md) walks through all of them.
+...and many, many more small annoying features.
 
 ## Type Inference (TypeInfer)
 

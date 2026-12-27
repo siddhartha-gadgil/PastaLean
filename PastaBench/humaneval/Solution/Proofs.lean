@@ -87,7 +87,7 @@ def solution := fun (lst : List Int) ↦
                       (PastaLean.pyRange i)).map
                   fun j => j) %ₚ
               (2 : Int))
-      if h_1 : i %ₚ (2 : Int) = (0 : Int) ∧ lst⦋i⦌ %ₚ (2 : Int) = (1 : Int) then 
+      if h_1 : i %ₚ (2 : Int) = (0 : Int) ∧ lst⦋i⦌ %ₚ (2 : Int) = (1 : Int) then
         total := total +ₚ lst⦋i⦌
       else
         let _ := ()
@@ -175,7 +175,7 @@ theorem solution_spec :
     obtain ⟨⟨hle, hbeq⟩, hpareq⟩ := hinv
     rw [sol_pyRange_succ]
     simp only [List.filter_append, List.map_append, List.filter_cons, List.filter_nil,
-      hguard.1, hguard.2, decide_true, Bool.and_self, if_true, List.map_cons, List.map_nil,
+      hguard.1, hguard.2, decide_true, Bool.and_self, ite_true, List.map_cons, List.map_nil,
       List.append_nil]
     rw [sol_pySum_int_append, sol_pySum_int_singleton]
     simp only [PastaLean.pyLen, PastaLean.PyLen.pyLen, List.length_append, List.length_cons,
@@ -239,13 +239,13 @@ def solution'rn := fun (lst : List Int) ↦
     (do
       /-
       Given a non-empty list of integers, return the sum of all of the odd elements that are in even positions.
-      
-      
+
+
           Examples
           solution([5, 8, 7, 1]) ==> 12
           solution([3, 3, 3, 3, 3]) ==> 9
           solution([30, 13, 24, 321]) ==>0
-          
+
       -/
       let _ := Libraries.passta.pyPassRequires (decide (PastaLean.pyLen lst > (0 : Int)))
       -- The point: the accumulator loop below computes exactly the fold over the even
@@ -273,7 +273,7 @@ def solution'rn := fun (lst : List Int) ↦
                         (PastaLean.pyRange i)).map
                     fun j => j) %ₚ
                 (2 : Int))
-        if h_1 : i %ₚ (2 : Int) == (0 : Int) && lst⦋i⦌ %ₚ (2 : Int) == (1 : Int) then 
+        if h_1 : i %ₚ (2 : Int) == (0 : Int) && lst⦋i⦌ %ₚ (2 : Int) == (1 : Int) then
           total := total +ₚ lst⦋i⦌
         else
           let _ := ()
