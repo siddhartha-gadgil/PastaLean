@@ -55,7 +55,7 @@ theorem getItem_map_pyRange {β : Type} [Inhabited β] (n : Int) (f : Int → β
   rw [if_neg (show ¬((n.toNat == 0) = true) by simp; omega)]
   rw [if_neg (by omega : ¬ i < 0)]
   rw [if_neg (show ¬((decide (i<0) || decide (i ≥ (↑n.toNat : Int)))=true) by simp; omega)]
-  simp only [List.getElem?_map, List.getElem?_range, hlt, if_true, Option.map_some, Function.comp]
+  simp only [List.getElem?_map, List.getElem?_range, hlt, ite_true, Option.map_some, Function.comp]
   rw [show Int.ofNat i.toNat = i from Int.toNat_of_nonneg h0]
 
 open PastaLean in

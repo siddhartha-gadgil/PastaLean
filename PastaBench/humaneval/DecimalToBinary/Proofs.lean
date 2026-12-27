@@ -83,20 +83,20 @@ theorem slice_go {α : Type} (l : List α) (hi : Nat) :
       · have hi' : ((i : Int) < (hi : Int)) := by exact_mod_cast hlt
         have hl' : ((i : Int) < (l.length : Int)) := by exact_mod_cast hlen
         have hge : ((i : Int) ≥ 0) := by positivity
-        simp only [gt_iff_lt, zero_lt_one, if_true, hi', hl', hge,
-          decide_true, Bool.and_true, if_true]
+        simp only [gt_iff_lt, zero_lt_one, ite_true, hi', hl', hge,
+          decide_true, Bool.and_true, ite_true]
         rw [show ((i : Int)).toNat = i by simp, show l.toArray[i]? = some l[i] by simp [hlen]]
         dsimp only
         rw [show ((i : Int) + 1) = ((i + 1 : Nat) : Int) by push_cast; ring, ih (i + 1) (by omega)]
         rw [List.drop_eq_getElem_cons (show i < (l.take hi).length by simp; omega)]
         simp [List.getElem_take]
       · have hl' : ¬ ((i : Int) < (l.length : Int)) := by exact_mod_cast hlen
-        simp only [gt_iff_lt, zero_lt_one, if_true, hl', decide_false, Bool.and_false,
+        simp only [gt_iff_lt, zero_lt_one, ite_true, hl', decide_false, Bool.and_false,
           Bool.false_eq_true, if_false]
         simp [List.drop_eq_nil_iff]
         omega
     · have hi' : ¬ ((i : Int) < (hi : Int)) := by exact_mod_cast hlt
-      simp only [gt_iff_lt, zero_lt_one, if_true, hi', decide_false, Bool.false_and,
+      simp only [gt_iff_lt, zero_lt_one, ite_true, hi', decide_false, Bool.false_and,
         Bool.false_eq_true, if_false]
       simp [List.drop_eq_nil_iff]
       omega
@@ -107,7 +107,7 @@ theorem slice_drop {α : Type} (l : List α) (k : Int) (hk : 0 ≤ k) :
     pyListSliceStep l (some k) none none = l.drop k.toNat := by
   rw [PastaLean.pyListSliceStep]
   simp only [Option.getD_none, beq_iff_eq, one_ne_zero, if_false, gt_iff_lt, zero_lt_one,
-    if_true, if_neg (by omega : ¬ k < 0)]
+    ite_true, if_neg (by omega : ¬ k < 0)]
   rw [show (min k (l.length : Int)) = ((min k.toNat l.length : Nat) : Int) by omega,
     slice_go l l.length (l.length + 1) (min k.toNat l.length) (by omega) []]
   simp only [List.reverse_nil, List.nil_append, List.take_length]
@@ -121,7 +121,7 @@ theorem slice_take_drop {α : Type} (l : List α) (a b : Int) (ha : 0 ≤ a) (hb
     pyListSliceStep l (some a) (some b) none = (l.take b.toNat).drop a.toNat := by
   rw [PastaLean.pyListSliceStep]
   simp only [Option.getD_none, beq_iff_eq, one_ne_zero, if_false, gt_iff_lt, zero_lt_one,
-    if_true, if_neg (by omega : ¬ a < 0), if_neg (by omega : ¬ b < 0)]
+    ite_true, if_neg (by omega : ¬ a < 0), if_neg (by omega : ¬ b < 0)]
   rw [show (min b (l.length : Int)) = ((min b.toNat l.length : Nat) : Int) by omega,
     show (min a (l.length : Int)) = ((min a.toNat l.length : Nat) : Int) by omega,
     slice_go l (min b.toNat l.length) (l.length + 1) (min a.toNat l.length) (by omega) []]
