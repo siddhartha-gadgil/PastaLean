@@ -137,7 +137,7 @@ theorem hasType_commit {evidence : List PyType} {t : PyType} {v : PyType.Val}
 theorem checkAnnotation_refl (scope slot : String) (t : PyType) :
     checkAnnotation scope slot t t = Option.none := by
   cases t <;> simp only [checkAnnotation] <;>
-    first | rfl | rw [if_pos (PyType.consistent_refl _)]
+    rw [ite_eq_left_of_eq_true _ _ (by simp [PyType.consistent_refl])]
 
 /-- A gradual slot is never flagged: `unknown` on either side is "no static claim". -/
 theorem checkAnnotation_unknown (scope slot : String) (t : PyType) :
