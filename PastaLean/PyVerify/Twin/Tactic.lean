@@ -94,7 +94,7 @@ partial def appsOf (c : Name) : Expr → Array Expr
 /-- The provable counterpart of the runnable type `β` (`TwinRel β α`), or `none` when they coincide or
 are unrelated. -/
 def provType? (β : Expr) : MetaM (Option Expr) := do
-  let α ← mkFreshExprMVar (mkSort levelOne)
+  let α ← mkFreshExprMVar (mkSort Level.one)
   let some _ ← (try some <$> synthInstance (mkApp2 (mkConst ``TwinRel) β α) catch _ => pure none)
     | return none
   let α ← instantiateMVars α
@@ -105,7 +105,7 @@ def provType? (β : Expr) : MetaM (Option Expr) := do
 shared elements, else `up a`. -/
 def upNormal (β α a : Expr) : MetaM Expr := do
   if β.isAppOfArity ``Array 1 && α.isAppOfArity ``List 1 && (← isDefEq β.appArg! α.appArg!) then
-    return mkApp2 (mkConst ``List.toArray [levelZero]) α.appArg! a
+    return mkApp2 (mkConst ``List.toArray [Level.zero]) α.appArg! a
   mkAppOptM ``TwinRel.up #[some β, some α, none, some a]
 
 /-- The obligation for one use `fn args` of a runnable primitive standing for `prov`, at the types of

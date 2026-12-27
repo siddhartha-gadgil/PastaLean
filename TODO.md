@@ -12,7 +12,7 @@ list `==`, set `==` and list membership, plateau solving (`solvePlateau`: the cl
 branches keep their shape, `grind` solves their integer leaves), input-to-state splicing (operands filed
 per branch; new-coverage and closest-yet inputs queue splices, `CovState.pending`) and `taste?` proving
 obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Next:
-- **SMT step (`--smt`, `Refute/Smt.lean`, `docs/smt.md`)**: off by default. Keep one solver process
+- **SMT step (`--smt`, `Refute/Smt.lean`, `docs/resources/smt.md`)**: off by default. Keep one solver process
   alive per backend (`push`/`pop`) instead of a spawn per query (~80 ms of the ~90 ms median); translate
   `List Int` binders as SMT sequences (cvc5 `Seq`) so list-shaped obligations get models too; `str(n)` /
   `int(s)` (`str.from_int`/`str.to_int` with Python's sign rules). `unsat` is never used: a proof needs
@@ -102,8 +102,8 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
 - **`json`**: `load`/`dump` (file objects), `object_hook`/`object_pairs_hook`/`default`/`cls`,
   `NaN`/`Infinity` (floats are exact rationals; reals with infinities are not modelled), a user `dict`
   passed to `dumps` comes out in `Std.HashMap` order rather than insertion order.
-- **`re`**: possessive quantifiers and atomic groups, Unicode classes beyond ASCII, callable `repl` in
-  `sub`, `finditer`, `subn`, `Pattern.groups`/`groupindex`, `Match.groupdict`, `re.error` details.
+- **`re`**: possessive quantifiers and atomic groups, Unicode classes beyond ASCII,
+  `finditer`, `subn`, `Pattern.groups`/`groupindex`, `Match.groupdict`, `re.error` details.
 - Class-library declarations (`Libraries/datetime/Mapping.lean`) are JSON written by hand-maintained
   tooling; a checker that they agree with the Lean signatures would catch drift.
 - **`heapq.nsmallest` / `nlargest` convert but are not dispatched; `merge` is out of scope.** The
@@ -124,6 +124,34 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
   `while True` guard that cannot see the loop exits by a propagating `StopIteration`.
 
 ## Translator
+
+- **A `finally` clause that assigns a hoisted `let mut` emits Lean that does not elaborate.** The
+  block body and handlers are spliced so they can reassign the hoisted variable, but the `finally`
+  becomes a nested Lean `finally`, from which Lean forbids mutating an outer `let mut`:
+  "A `finally` block cannot reassign the `mut` variable `seen`". Reproduce: a `try`/`finally` whose
+  `finally` assigns a name that is also read after the block.
+
+- **An exception- or IO-effectful helper called in a plain assignment is emitted without its `←`.**
+  A call to a `PyProofM`-returning helper in `let mut total := announce(...)` binds the monadic
+  value rather than awaiting it, so the result does not elaborate. The same call in a `return` or
+  an expression statement is awaited correctly.
+
+- **Container dunders on a user class emit no instance, so `len(obj)` / `obj[i]` / `x in obj` do not
+  elaborate.** `isInstanceDunder` (`PastaLean/PyGens/UseCases/ClassDef.lean`) covers `__abs__`,
+  `__bool__`, `__eq__`, `__hash__`, `__le__`, `__lt__` and `__neg__`; `__len__`, `__getitem__`,
+  `__setitem__`, `__contains__` and `__iter__` are absent, so a class defining them gets no `PyLen` /
+  `PyGetItem` / `PySetItem` / `PyContains` / `PyIterable` instance and the use site fails with
+  "failed to synthesize instance of type class". `binaryDunderClass?` likewise has no `__pow__`, so
+  `__pow__` yields no `PyHPow` instance. The method bodies themselves translate; only the instances
+  are missing.
+
+- **`--heap` does not allocate a cell for a mutated closure capture, so the emitted Lean does not
+  elaborate.** A `nonlocal` counter lowers the sibling correctly — `_make_counter'bump` takes
+  `count : PastaLean.Ref Int` and uses `readRefM`/`writeRefM` — but the enclosing function binds
+  `let count := (0 : Int)` and passes that `Int` straight in, with no `allocRef`, so both twins fail
+  with "Application type mismatch". Reproduce: `nonlocal` counter returned from its enclosing
+  function, translated with `--heap`; the value-mode translation of the same program emits
+  `pyUnsupported` instead, which is why nothing caught this.
 
 - **A boxed (`PyAny`) receiver with a concrete needle fails for `PyContains` only.** `2 in xs` where
   `xs` is boxed reports "failed to synthesize `PyContains PyAny ℤ`": the needle keeps its ascribed
@@ -149,10 +177,24 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
   writes only `_bench_ty` at module scope and inside the `__main__` guard, to keep value-mode output
   byte-identical, so no `_ty` reaches codegen there.
 
-- **A class method that mutates a NON-`self` parameter loses the mutation.** `class S: def fill(self,
-  xs): xs.append(1)` emits `let _ := S.fill s a`, so the caller's `a` stays `[]`.
-  `annotate_threaded_params` (`driver.py`) builds its function table only from module-level
-  `FunctionDef`s, so methods are never entered into it and their parameters are never threaded back.
+- **A method body never rebinds a threaded top-level FUNCTION's mutated argument.** `def push(xs, v):
+  xs.append(v)` called as `push(xs, 4)` inside a method loses the mutation: the backend's
+  `threadTopLevelCalls` (`Transform/ClosureConvert.lean`) runs on top-level `FunctionDef` bodies and
+  the `__main__` guard, and `classMethodDef` (`UseCases/ClassDef.lean`) never calls it. Rebinding it
+  from the Python side instead does not work: the function's own `return xs` is added at CODEGEN,
+  after type inference, so inference sees `xs = push(xs, 4)` against a `None`-returning callee and
+  types `xs` as `Option (List ℤ)`. For the same reason `_thread_method_params` (`driver.py`)
+  deliberately does not count such a call as mutating the method's parameter.
+
+- **A self-mutating method that RETURNS a value is not projected when called from another method.**
+  `a = self.tick()` (where `tick` does `self.n = self.n + 1; return self.n`) fails to elaborate with
+  "`self.tick` has type `ℤ × Counter` but is expected to have type `ℤ`", while the same method called
+  from `main` (`print(c.tick())`) compiles. The callee side is right — it returns `(value, self)` —
+  but `userValueMutatorRhsLowering?` (`Calls/CallShared.lean`) bails on `unless (← hasVar receiver)`,
+  and `self` is not a registered mutable var in a method that does not itself mutate `self`
+  syntactically. Behind that sits a missing fixpoint: `_method_mutates_self_raw`
+  (`node_visitor.py`) does not treat `self.m(…)` on a mutator `m` as mutating self, so `twice` is
+  classified non-mutating. Fails loudly, so it is not a wrong answer.
 
 - **Six libraries declare no `Behaviour` at all.** Every member of `re`, `random`, `operator`,
   `string`, `pandas` and `passta` infers as `.unknown`; `re.findall` → `list[str]` and `re.match` →
@@ -160,21 +202,21 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
   (`PALC/Libraries/TestBehaviourSync.lean`), which guards every other mapped member. `scipy.odeint`
   is the one straggler inside a covered library.
 
-- **`random.shuffle` and `numpy.put` declare no `mutator`,** so codegen lowers the call to a
-  discarded `let _ := …` and the mutation is lost (differential-verified for `shuffle`: Lean
-  `[1,2,3,4,5]` vs CPython `[2,3,1,5,4]`). Listed in `knownMissingMutators`
-  (`PALC/Libraries/TestBehaviourSync.lean`), whose guard fires once either is fixed. `random`'s
-  members are `IO`, so the mutator has to thread the generator state as well as the list.
+- **`random.shuffle` declares no `mutator`,** so codegen lowers the call to a discarded
+  `let _ := …` and the mutation is lost (differential-verified: Lean `[1,2,3,4,5]` vs CPython
+  `[2,3,1,5,4]`). Listed in `knownMissingMutators` (`PALC/Libraries/TestBehaviourSync.lean`), whose
+  guard fires once it is fixed. `random`'s members are `IO`, so the mutator has to thread the
+  generator state as well as the list.
+
+- **An UNANNOTATED function that mutates a list parameter and returns it fails to elaborate.**
+  Parameter threading makes the body return `(xs, xs)` while TypeInfer's return-type ascription wraps
+  it in `show List Rat from …`, so the pair is checked against the element type. With an explicit
+  `-> list[int]` annotation no ascription is emitted and the same body compiles.
 
 - **`popitem` has no rebuild runtime.** It is a declared mutator (`Libraries.builtinMutator?`), so
   every analysis threads it, but `statementMutatorRebuild?` has no `pyDictPopitem*` to rebuild with
   and lists it as an exception; `d.popitem()` fails to elaborate. Python pops the LAST inserted
   item, which `Std.HashMap` does not model, so the runtime needs a decision first.
-
-- **A library mutator cannot declare that it GROWS its argument.** `bodyGrowsListVar`
-  (`PyGens/UseCases/ControlFlow.lean`) gives `for x in q` the re-reading index-`while` lowering when
-  the body grows `q`, reading `BuiltinMutator.grows`; `LibraryMutator` has no such field, so a BFS
-  queue grown by `heapq.heappush` inside the loop still iterates a snapshot.
 
 - **A generically-converted library needs an explicit lawfulness binder to carry a contract, and
   only `PyAny` has one.** `Generic.LawfulPyOrd` (`PyAPI/CommonProtocols/Sorting.lean`) is the three
@@ -229,15 +271,53 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
   `rfl` accounts for ~18 s of it), and that is independent of the simp set it is given — no
   `[-lemma]` erasure, and no change to the hand-written tactic script, moves it.
 
-- **Mutating a container's elements through a loop variable** (`for ls in lists: ls.append(42)`) does
-  not write back under value semantics (refute reports it as `FIDELITY_BUG`).
+- **Mutating a container's elements through a loop variable writes back only in the addressable
+  case.** `forElemWriteback?` (`PyGens/UseCases/ControlFlow.lean`) covers `for ls in lists:
+  ls.append(42)` — a `Name` iterable and a `Name` target — by re-assigning `lists[i] := ls` at the
+  end of each iteration. It still silently drops the mutation when (a) the iterable is not a bare
+  name, so there is no slot to write back to (`for v in d.values(): v.append(7)` needs
+  `d.items()` + `d[k] = v`; likewise a slice or a call), or (b) the body contains `break`/`continue`,
+  which jumps past the trailing writeback — a correct lowering would have to emit the writeback
+  before every such jump, or Python's reference semantics would have to be modelled outright.
 - **A list literal for an `Optional[list]` parameter** (`count([])` with `xs: Optional[List[int]]`):
   the `[]` coercion to `Option` gets stuck on the element type.
+- **A function-valued PARAMETER has no type, and untyped it can HANG the build.** `def JSONArray(s,
+  idx, scan_once)` called from a closure that passes itself (CPython's `json/scanner.py` shape)
+  translates cleanly in ~1.3 s — the closure is lifted to a `partial def` and nothing degrades — but
+  the emitted `fun scan_once ↦ …` is an untyped higher-order binder, and Lean then elaborates
+  unboundedly: killed at 900 s with no output and no error. Annotating it
+  (`scan_once: Callable[[str, int], tuple]`) fails FAST instead, with `?m.1` / "Expected a function
+  because this term is being applied to", because `TypeInfer.ofAnnotation` does not lower `Callable`
+  to a function type. `PyType` already has a `.fn` constructor; it is not wired through inference or
+  codegen. The silent-hang half is the dangerous one — it has no diagnostic to act on, and a library
+  module that hangs is imported by `Libraries`, so the transpiler cannot be rebuilt to regenerate it.
+  The same defect gates `json/decoder.py`, which reaches it by a different route: `def JSONObject(…,
+  _w=WHITESPACE.match)` binds a BOUND METHOD as a parameter default, so every `_w(s, end).end()` is a
+  call through an untyped function-valued name. 98 of decoder.py's statements degrade, and that one
+  cause accounts for the bulk of them; `pairs_append = pairs.append` is the same thing as a local.
+  Calling the method directly (`WHITESPACE.match(s, idx).end()`) translates and runs correctly.
+- **A `bytes` literal CRASHES the IR serializer** rather than degrading. `HAS_UTF8 =
+  re.compile(b'[\x80-\xff]')` (json/encoder.py:20) and `json/__init__.py`'s `detect_encoding` make
+  `pastalean translate` die with `TypeError: Object of type bytes is not JSON serializable` at
+  `driver.py:1918` `json.dumps(data)` — exit 1, no Lean written, even under best-effort, because the
+  crash happens at serialization time AFTER the degradation pass that was meant to catch it. Worth
+  fixing for the diagnostic alone: a construct nobody has implemented should degrade to
+  `pyUnsupported`, not take the whole translation down with no partial output to inspect.
+
+- **Tuple protocol coverage is uneven past arity 2.** `PySort` has only the `(α × α)` base, so
+  `sorted(("a", "b", "c"))` fails to synthesize, and there is no `PyLen` instance for a tuple at all,
+  so `len(t)` fails too. Both fail LOUDLY at elaboration, unlike issue #48's silent wrong answers, so
+  they are a gap rather than a fidelity bug. Any recursive instance added here must require a PRODUCT
+  tail (`α × (β × γ)`), which is what #48 turned on.
 - **`getattr(obj, computed_name)`** is not translated (dispatch over the class's method names).
 
 - **Callee parameter types do not flow back to callers** in TypeInfer: `def g(d): return f(d)` leaves
   `d` untyped even when `f`'s `d` is inferred `dict[str, int]` (refute works around it for its checkers
   with `refine_params`). Interproc only flows argument types into callee parameters.
+
+- **A bare top-level `main()` call** (no `if __name__ == "__main__":` guard) emits the twins `main'`
+  and `main''rn` but no `def main`, so `pastalean run` fails with `Unknown identifier main`. Affects
+  every program written that way, not just a particular library.
 
 - **Lambdas whose body raises** (`lambda: timedelta(days=10**9)`): the lambda is not lowered as an
   action, so calling it neither awaits nor propagates the exception.

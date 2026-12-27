@@ -2323,10 +2323,13 @@ def _target_in_place_roots(target):
     return roots
 
 
-def _body_in_place_mutations(fn, thread_table):
+def _body_in_place_mutations(fn, thread_table, method_table=None):
     """Names `fn`'s own body mutates in place. `thread_table` maps a top-level function name to the
     parameter positions it threads, so a call `g(xs, …)` to an already-threading `g` counts as
-    mutating `xs` — this is what carries `_siftdown`'s mutation out through `heappush`."""
+    mutating `xs` — this is what carries `_siftdown`'s mutation out through `heappush`.
+    `method_table` does the same for a method name, its positions counted in CALL-argument order
+    (`self` excluded), so `self.inner(xs)` carries `inner`'s mutation out through its caller."""
+    method_table = method_table or {}
     mutated = set()
     for node in _func_own_body_nodes(fn):
         node_type = node.get("node_type")
@@ -2353,6 +2356,11 @@ def _body_in_place_mutations(fn, thread_table):
                     root = _target_root_name(func.get("value"))
                     if root:
                         mutated.add(root)
+                for pos in method_table.get(func.get("attr"), ()):
+                    if pos < len(args):
+                        root = _target_root_name(args[pos])
+                        if root:
+                            mutated.add(root)
             elif func.get("node_type") == "Name":
                 for pos in thread_table.get(func.get("id"), ()):
                     if pos < len(args):
@@ -2392,6 +2400,277 @@ def _clear_callee_positions(module_json):
             node.pop("_callee_position", None)
 
 
+_LVALUE_NODES = ("Name", "Subscript", "Attribute")
+_BLOCK_FIELDS = ("body", "orelse", "finalbody", "handlers", "methods")
+# A threaded call in one of these runs conditionally or repeatedly, so its rebinding cannot be
+# hoisted to a statement that runs exactly once.
+_HOIST_BLOCKERS = ("BoolOp", "IfExp", "Lambda", "ListComp", "SetComp", "DictComp", "GeneratorExp")
+_HOIST_FAILED = object()
+
+
+def _class_method_defs(body):
+    """Every non-dunder method of every `ClassDef`, keyed by METHOD NAME and carrying
+    `(classdef, methoddef, self_offset, parameter names)`. A call site here is an `Attribute`
+    whose receiver class is not yet resolved, so an override and a same-named method of an
+    unrelated class share the key and are threaded alike. Dunders keep their fixed signatures."""
+    defs = {}
+    for stmt in body:
+        if not (isinstance(stmt, dict) and stmt.get("node_type") == "ClassDef"):
+            continue
+        statics = set(stmt.get("staticmethods", []))
+        for method in stmt.get("methods", []):
+            name = method.get("name")
+            if not isinstance(name, str) or (name.startswith("__") and name.endswith("__")):
+                continue
+            mparams = [
+                a.get("arg")
+                for a in (method.get("args") or {}).get("args", [])
+                if isinstance(a, dict)
+            ]
+            defs.setdefault(name, []).append(
+                (stmt, method, 0 if name in statics else 1, mparams))
+    return defs
+
+
+def _name_node(name):
+    return {"node_type": "Name", "id": name}
+
+
+def _tuple_node(elts):
+    if len(elts) == 1:
+        return elts[0]
+    return {"node_type": "Tuple", "elts": list(elts), "_thread_unpack": True}
+
+
+def _stmts_definitely_return(stmts):
+    """Does every path through `stmts` leave by a `return`/`raise`? Mirrors the Lean
+    `statementListDefinitelyReturns` test a threaded return shape depends on."""
+    for stmt in reversed(stmts):
+        if not isinstance(stmt, dict):
+            continue
+        node_type = stmt.get("node_type")
+        if node_type in ("Return", "Raise"):
+            return True
+        if node_type == "If" and stmt.get("orelse"):
+            return (_stmts_definitely_return(stmt.get("body", []))
+                    and _stmts_definitely_return(stmt.get("orelse")))
+        return False
+    return False
+
+
+def _refuse_method_threading(name, reason):
+    """A dropped method threading is a SILENT WRONG ANSWER (the call compiles and discards the
+    mutation), so strict mode refuses rather than warns — as the top-level path does."""
+    if not _BEST_EFFORT:
+        raise NotImplementedError(
+            f"method '{name}' mutates a parameter, but {reason}. Translating it anyway would "
+            f"silently drop the mutation.")
+    logger.warning(
+        "method '%s' mutates a parameter, but %s; leaving it unthreaded — THE GENERATED CODE "
+        "WILL SILENTLY DROP THE MUTATION. Re-run with --strict to refuse instead.", name, reason)
+
+
+def _threaded_callee(node, methods):
+    """`(key, positions, has_value)` if `node` calls a threaded method, keyed by the method name
+    (`s.fill(a)` and `self.fill(a)` alike), else `None`."""
+    if not (isinstance(node, dict) and node.get("node_type") == "Call"):
+        return None
+    func = node.get("func")
+    if not isinstance(func, dict):
+        return None
+    if func.get("node_type") != "Attribute":
+        return None
+    key = func.get("attr")
+    entry = methods.get(key)
+    return (key, entry[0], entry[1]) if entry else None
+
+
+def _contains_threaded_call(node, methods):
+    return any(_threaded_callee(n, methods) for n in _walk_json_nodes(node))
+
+
+def _rebind_assign(call, positions, user_target, has_value):
+    """`s.fill(a)` → `a = s.fill(a)`, `k = s.take(a, v)` → `(k, a) = s.take(a, v)`: bind the
+    threaded arguments (and the value, when there is one) from the returned tuple."""
+    targets = []
+    args = call.get("args", [])
+    # This rewrite consumes the backend's own threading stamps; leaving them would thread the call
+    # a second time if codegen ever reaches it.
+    call = {k: v for k, v in call.items() if not k.startswith("_threaded_")}
+    if user_target is not None:
+        targets.append(user_target)
+    elif has_value:
+        targets.append(_name_node("_"))
+    for pos in positions:
+        arg = args[pos] if pos < len(args) else None
+        # Only an lvalue can be rebound; a threaded parameter passed a fresh value
+        # (`s.fill([])`) discards its mutation, exactly as Python does.
+        targets.append(arg if isinstance(arg, dict) and arg.get("node_type") in _LVALUE_NODES
+                       else _name_node("_"))
+    return {"node_type": "Assign", "target": _tuple_node(targets), "value": call}
+
+
+def _hoist_threaded_calls(expr, methods, counter, prelude):
+    """Replace every threaded call inside `expr` by a temporary bound by a statement appended to
+    `prelude`, so the rebinding lands in statement position. `_HOIST_FAILED` when a call sits
+    where its rebinding could not run exactly once — a short-circuit operand, a lambda or a
+    comprehension — or where it yields no value to stand in for the call."""
+    if isinstance(expr, list):
+        out = []
+        for item in expr:
+            item = _hoist_threaded_calls(item, methods, counter, prelude)
+            if item is _HOIST_FAILED:
+                return _HOIST_FAILED
+            out.append(item)
+        return out
+    if not isinstance(expr, dict):
+        return expr
+    if (expr.get("node_type") in _HOIST_BLOCKERS
+            and _contains_threaded_call(expr, methods)):
+        return _HOIST_FAILED
+    found = _threaded_callee(expr, methods)
+    if found:
+        _key, positions, has_value = found
+        if not has_value:
+            return _HOIST_FAILED
+        args = _hoist_threaded_calls(expr.get("args", []), methods, counter, prelude)
+        if args is _HOIST_FAILED:
+            return _HOIST_FAILED
+        counter[0] += 1
+        tmp = _name_node(f"p'_thread_m{counter[0]}")
+        prelude.append(_rebind_assign(dict(expr, args=args), positions, tmp, True))
+        return tmp
+    out = {}
+    for key, value in expr.items():
+        value = _hoist_threaded_calls(value, methods, counter, prelude)
+        if value is _HOIST_FAILED:
+            return _HOIST_FAILED
+        out[key] = value
+    return out
+
+
+def _threaded_call_keys(node, methods):
+    return {found[0] for n in _walk_json_nodes(node)
+            if (found := _threaded_callee(n, methods))}
+
+
+def _rewrite_threaded_calls(stmts, methods, counter, refused):
+    """Rebind the threaded arguments at every call to a threaded method in `stmts`, recursing
+    through nested blocks, functions and class bodies. Every method whose call could not be
+    rewritten is added to `refused`, so the caller can drop its threading before touching the real
+    tree."""
+    out = []
+    for stmt in stmts:
+        if not isinstance(stmt, dict):
+            out.append(stmt)
+            continue
+        node_type = stmt.get("node_type")
+        direct = (_threaded_callee(stmt.get("value"), methods)
+                  if node_type in ("Expr", "Assign") else None)
+        if direct:
+            key, positions, has_value = direct
+            call = stmt["value"]
+            target = stmt.get("target") if node_type == "Assign" else None
+            prelude = []
+            args = _hoist_threaded_calls(call.get("args", []), methods, counter, prelude)
+            if args is _HOIST_FAILED or (target is not None and not has_value):
+                refused.add(key)
+                out.append(stmt)
+            else:
+                out.extend(prelude)
+                out.append(_rebind_assign(dict(call, args=args), positions, target, has_value))
+            continue
+        # A `while` test re-runs every iteration, so its threaded call cannot be hoisted ONCE.
+        if node_type == "While" and _contains_threaded_call(stmt.get("test"), methods):
+            refused |= _threaded_call_keys(stmt.get("test"), methods)
+            out.append(stmt)
+            continue
+        # Anywhere else the call sits inside an expression: hoist it to a temporary first.
+        prelude, hoisted, failed = [], {}, False
+        for key, value in stmt.items():
+            if key in _BLOCK_FIELDS or not _contains_threaded_call(value, methods):
+                continue
+            value = _hoist_threaded_calls(value, methods, counter, prelude)
+            if value is _HOIST_FAILED:
+                refused |= _threaded_call_keys(stmt[key], methods)
+                failed = True
+                break
+            hoisted[key] = value
+        if not failed:
+            stmt.update(hoisted)
+            out.extend(prelude)
+        out.append(stmt)
+        for key in _BLOCK_FIELDS:
+            block = stmt.get(key)
+            if isinstance(block, list):
+                _rewrite_threaded_calls(block, methods, counter, refused)
+    stmts[:] = out
+
+
+def _thread_method_params(module_json, method_defs, method_table):
+    """Hand a METHOD's mutated parameters back to its callers, the way `annotate_threaded_params`
+    does for a top-level function. The class machinery already threads `self` (a mutator returns
+    the receiver); any OTHER mutated parameter is appended to the method's return and rebound at
+    each call site, so the rewrite is plain Python the rest of the pipeline already understands."""
+    threaded = {name: pos for name, pos in method_table.items() if pos}
+    if _HEAP_MODE or not threaded:
+        return
+    has_value = {}
+    for name in sorted(threaded):
+        defs = method_defs[name]
+        values = {_has_valued_return(fn) for _c, fn, _o, _p in defs}
+        if any(pos + offset >= len(mparams)
+               for pos in threaded[name] for _c, _f, offset, mparams in defs):
+            _refuse_method_threading(
+                name, "another class declares it with fewer parameters, so one return shape "
+                      "cannot serve every call site")
+            del threaded[name]
+        elif len(values) != 1:
+            _refuse_method_threading(
+                name, "another class declares it returning a value where this one does not, so "
+                      "one return shape cannot serve every call site")
+            del threaded[name]
+        elif values == {True} and any(not _stmts_definitely_return(fn.get("body", []))
+                                      for _c, fn, _o, _p in defs):
+            _refuse_method_threading(
+                name, "it can fall off the end while returning a value; give it an explicit "
+                      "`return`")
+            del threaded[name]
+        else:
+            has_value[name] = values.pop()
+
+    # A method whose mutation cannot be rebound at even ONE call site keeps its old shape
+    # everywhere: a half-threaded method would hand its callers a tuple they never unpack. The
+    # rewrite is therefore rehearsed on a copy, and only the survivors touch the real tree.
+    methods = {name: (pos, has_value[name]) for name, pos in threaded.items()}
+    refused = set()
+    _rewrite_threaded_calls(copy.deepcopy(module_json.get("body", [])), methods, [0], refused)
+    for name in sorted(refused & set(methods)):
+        _refuse_method_threading(
+            name, "one of its calls sits where the rebinding cannot go — inside a `while` test, a "
+                  "comprehension, a lambda or a short-circuit operand")
+        del methods[name]
+
+    for name, (positions, name_has_value) in methods.items():
+        for classdef, fn, offset, mparams in method_defs[name]:
+            rets = [_name_node(mparams[pos + offset]) for pos in positions]
+            for node in list(_func_own_body_nodes(fn)):
+                if node.get("node_type") != "Return":
+                    continue
+                value = node.get("value")
+                node["value"] = _tuple_node(
+                    ([value] if name_has_value and value not in (None, {}) else []) + rets)
+            body = fn.setdefault("body", [])
+            if not _stmts_definitely_return(body):
+                body.append({"node_type": "Return", "value": _tuple_node(rets)})
+            # The method now returns a value, so a self-mutator becomes a value mutator.
+            if not name_has_value and name in classdef.get("mutators", []):
+                classdef["mutators"].remove(name)
+                classdef.setdefault("value_mutators", []).append(name)
+
+    _rewrite_threaded_calls(module_json.get("body", []), methods, [0], set())
+
+
 def annotate_threaded_params(module_json):
     """Thread a TOP-LEVEL function's mutated parameters back to its callers.
 
@@ -2415,28 +2694,45 @@ def annotate_threaded_params(module_json):
         and stmt.get("node_type") == "FunctionDef"
         and isinstance(stmt.get("name"), str)
     }
-    if not funcs:
+    method_defs = _class_method_defs(body)
+    if not funcs and not method_defs:
         return
     params = {
         name: [a.get("arg") for a in (fn.get("args") or {}).get("args", []) if isinstance(a, dict)]
         for name, fn in funcs.items()
     }
 
-    # Monotone fixpoint: a function threads a parameter it mutates directly, or passes to a
-    # function that threads that position.
+    # Monotone fixpoint: a function (or method) threads a parameter it mutates directly, or passes
+    # to a function (or method) that threads that position.
     table = {name: [] for name in funcs}
+    method_table = {name: [] for name in method_defs}
     changed = True
     while changed:
         changed = False
         for name, fn in funcs.items():
-            mutated = _body_in_place_mutations(fn, table)
+            mutated = _body_in_place_mutations(fn, table, method_table)
             positions = [i for i, p in enumerate(params[name]) if p and p in mutated]
             if positions != table[name]:
                 table[name] = positions
                 changed = True
+        for name, defs in method_defs.items():
+            positions = set(method_table[name])
+            for _cls, fn, offset, mparams in defs:
+                # `{}`, not `table`: a top-level function's threading is applied by the Lean backend
+                # at codegen, which does not reach a method body, so a parameter mutated only by
+                # such a call does not in fact come back here (see TODO.md).
+                mutated = _body_in_place_mutations(fn, {}, method_table)
+                positions |= {
+                    i - offset for i, p in enumerate(mparams)
+                    if i >= offset and p and p in mutated
+                }
+            if sorted(positions) != method_table[name]:
+                method_table[name] = sorted(positions)
+                changed = True
 
     threaded = {name: pos for name, pos in table.items() if pos}
     if not threaded:
+        _thread_method_params(module_json, method_defs, method_table)
         return
 
     _mark_callee_positions(module_json)
@@ -2464,6 +2760,7 @@ def annotate_threaded_params(module_json):
     finally:
         _clear_callee_positions(module_json)
     if not threaded:
+        _thread_method_params(module_json, method_defs, method_table)
         return
 
     for name, positions in threaded.items():
@@ -2486,6 +2783,8 @@ def annotate_threaded_params(module_json):
         node["_threaded_positions"] = list(positions)
         node["_threaded_origparams"] = [p for p in params[callee] if p]
         node["_threaded_has_value"] = _has_valued_return(funcs[callee])
+
+    _thread_method_params(module_json, method_defs, method_table)
 
 
 def _has_valued_return(fn):
@@ -2689,12 +2988,14 @@ def translate_to_lean(source_code, target="term", filepath = None, imports_add =
     client = client or _LEAN_BACKEND
     # Library facts (raising / IO members) drive the effect passes inside `translate_to_json`.
     refresh_library_info(client)
-    json_ir = translate_to_json(source_code, filepath, best_effort=best_effort)
-    ast_json = json.loads(json_ir)
     # Reference (`--heap`) semantics are opt-in only. `_module_needs_heap` is kept as a discovery tool
     # (a caller/harness can pass `heap=True` for the trie/linked-list problems it flags), but it never
     # flips the mode on its own: auto-enabling surprised value-semantics programs.
+    # Set BEFORE `translate_to_json`: its mutated-parameter threading is a no-op under `--heap`,
+    # where references already carry the mutation.
     _HEAP_MODE = heap
+    json_ir = translate_to_json(source_code, filepath, best_effort=best_effort)
+    ast_json = json.loads(json_ir)
     class_libraries = inject_class_libraries(ast_json, client)
     _stamp_class_dispatch(ast_json)
     annotate_class_exception_effects(ast_json)

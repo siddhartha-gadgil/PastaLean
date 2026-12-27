@@ -7,6 +7,9 @@ namespace Libraries.passta
 
 open Std.Do
 
+-- These goals are `Std.Do` triples; `vcgen`, which supersedes `mvcgen`, works on `Std.WP`.
+set_option linter.deprecated.syntax false
+
 /-! # PASSTA contract markers
 
 Each contract function compiles to one of these. At runtime every marker is a no-op

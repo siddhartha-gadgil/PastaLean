@@ -65,6 +65,8 @@ def pyIsInstanceAny {α : Type} [PyTyped α] (x : α) (ts : List PyType) : Bool 
 
 end PastaLean
 
+-- the dunder spelling is the Python name this field notation stands for, so it must stay
+set_option linter.style.nameCheck false in
 /-- `type(x).__name__`: the Python name of a runtime type. -/
 def TypeInfer.PyType.__name__ : TypeInfer.PyType → String
   | .int => "int" | .bool => "bool" | .str => "str" | .float => "float" | .none => "NoneType"

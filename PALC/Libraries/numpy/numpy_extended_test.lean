@@ -177,6 +177,24 @@ namespace Libraries.numpy
 #guard_msgs in
 #eval pyNumpyTake [10, 20, 30, 40, 50] [0, 2, 4]
 
+/-- info: [9.000000, 2.000000, 8.000000, 4.000000] -/
+#guard_msgs in
+#eval pyNumpyPut [1.0, 2.0, 3.0, 4.0] [0, 2] [9.0, 8.0]
+
+-- Out of order, and a repeated index keeps the last value written.
+/-- info: [7.000000, 2.000000, 5.000000] -/
+#guard_msgs in
+#eval pyNumpyPut [1.0, 2.0, 3.0] [2, 0, 0] [5.0, 6.0, 7.0]
+
+-- A negative index counts from the end, as numpy's does.
+/-- info: [1.000000, 2.000000, 9.000000] -/
+#guard_msgs in
+#eval pyNumpyPut [1.0, 2.0, 3.0] [-1] [9.0]
+
+/-- info: [30.000000, 10.000000] -/
+#guard_msgs in
+#eval pyNumpyTake [10, 20, 30] [-1, -3]
+
 -- ==================== Linear Algebra ====================
 
 /-- info: -2.000000 -/

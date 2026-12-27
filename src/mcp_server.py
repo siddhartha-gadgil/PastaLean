@@ -24,10 +24,10 @@ from .paths import REPO_ROOT
 
 WORKSPACE = REPO_ROOT / ".pastalean-mcp"
 GUIDES = {
-    "contracts": REPO_ROOT / "docs" / "contract-prompt-system.md",
-    "proving": REPO_ROOT / "docs" / "proving-with-pastalean.md",
-    "verifiable_design": REPO_ROOT / "docs" / "verifiable-python-design.md",
-    "contract_qa": REPO_ROOT / "docs" / "contract-qa.md",
+    "contracts": REPO_ROOT / "docs" / "resources" / "contract-prompt-system.md",
+    "proving": REPO_ROOT / "docs" / "resources" / "proving-with-pastalean.md",
+    "verifiable_design": REPO_ROOT / "docs" / "resources" / "verifiable-python-design.md",
+    "contract_qa": REPO_ROOT / "docs" / "resources" / "contract-qa.md",
 }
 STANDARD_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 LEMMA_ROOTS = ("PastaLean", "Libraries")

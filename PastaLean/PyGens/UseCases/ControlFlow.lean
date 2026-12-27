@@ -76,9 +76,9 @@ def passSyntax : (kind : SyntaxNodeKind) → Json →
         `(doElem| let _ := ())
     | _, _ => throwError s!"Unsupported syntax category for Pass node"
 
-/-- `global x` is a codegen no-op: a read-only or in-place-mutated module global already resolves to
-its top-level Lean def, so the declaration adds nothing (a *rebinding* global is refused upstream in
-the visitor). Lowered like `Pass`. -/
+/-- `global x` is a codegen no-op: a read-only module global already resolves to its top-level Lean
+def, so the declaration adds nothing. Any write to it — a rebind, an in-place write (`g[i] = v`,
+`g.append(x)`), or `del` — is refused upstream in the visitor. Lowered like `Pass`. -/
 @[pygen "Global"]
 def globalSyntax : (kind : SyntaxNodeKind) → Json →
     PygenM (TSyntax kind)
@@ -220,17 +220,25 @@ partial def bodyReassignsName (target : String) (json : Json) : Bool :=
     | .obj fields => fields.toList.any (fun (_, v) => bodyReassignsName target v)
     | _ => false
 
-/-- Does the loop body GROW `name` — `name.append(x)` / `name.extend(xs)` / `name += …` — so Python's
-`for x in name` would visit the appended items (the BFS/topological-sort idiom)? Such a loop must be
-lowered as an index `while` that re-reads the list, since a Lean `for` snapshots the iterable. -/
+/-- Does the loop body GROW `name` — `name.append(x)` / `name.extend(xs)` / `heapq.heappush(name, x)`
+/ `name += …` — so Python's `for x in name` would visit the appended items (the BFS/topological-sort
+idiom)? Such a loop must be lowered as an index `while` that re-reads the list, since a Lean `for`
+snapshots the iterable. -/
 partial def bodyGrowsListVar (name : String) (json : Json) : Bool :=
   let attrGrows (f : Json) : Bool :=
     jsonNodeType? f == some "Attribute"
       && ((f.getObjValAs? String "attr").toOption.any Libraries.builtinMutatorGrows)
       && ((f.getObjVal? "value").toOption.bind (·.getObjValAs? String "id" |>.toOption) == some name)
+  -- A LIBRARY mutator that declares `grows` (`heapq.heappush`, `bisect.insort`) grows whichever
+  -- argument slot it mutates, so a BFS queue fed by one re-reads just like `q.append(x)`.
+  let libGrows (call : Json) : Bool := Id.run do
+    let some m := (call.getObjVal? "func").toOption.bind libraryMutatorOf? | return false
+    let .ok args := call.getObjValAs? (Array Json) "args" | return false
+    m.grows && m.mutates.any fun i =>
+      (args[i]?).bind (·.getObjValAs? String "id" |>.toOption) == some name
   let here :=
     match jsonNodeType? json with
-    | some "Call" => (json.getObjVal? "func").toOption.any attrGrows
+    | some "Call" => (json.getObjVal? "func").toOption.any attrGrows || libGrows json
     | some "AugAssign" =>
         (json.getObjVal? "target").toOption.bind (·.getObjValAs? String "id" |>.toOption) == some name
     | _ => false

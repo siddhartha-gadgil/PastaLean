@@ -26,4 +26,4 @@ supplies the rewrite rules that show it per program (`#twin_check`, `Twin/Check.
 /-! Layout: `Twin/Attr.lean` (the `@[twin]` simp set), `Twin/Relation.lean` (`TwinRel` and its
 instances), `Twin/Bridge.lean` (the bridge lemmas), `Twin/Check.lean` (`twin_tac`, `#twin_check`),
 `Twin/Table.lean` (the substitution table), `Twin/Tactic.lean` (`twin% f`, `twin_table`, `#twin_table`).
-Paper-level account: `docs/trust.md`. -/
+Paper-level account: `docs/resources/trust.md`. -/

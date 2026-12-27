@@ -1,0 +1,457 @@
+/* PastaLean documentation theme.
+   Tokens are carried over from docs/resources/blog/site/head.html so the docs,
+   the blog and the deck read as one project. Everything here maps onto Verso's
+   own structure (#toc, .with-toc > main, .header-title, marginalia), so this
+   file ports to `extraCss` without a fork. */
+
+:root {
+  --ink:#15181d; --muted:#56606e; --faint:#868f9d;
+  --bg:#fbfcfd; --surface:#f1f4f7; --line:#d7dce3; --line-soft:#e6eaef;
+  --accent:#073f63; --accent-soft:#e4edf5; --amber:#9c6a0b;
+  --display:"Newsreader", Georgia, "Times New Roman", serif;
+  --body:"Source Sans 3", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --mono:"JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --measure:64rem;
+  --sidebar:17rem;
+  --rail:14rem;
+  --header:56px;
+}
+
+html[data-theme="dark"] {
+  --ink:#e6eaf0; --muted:#98a2b2; --faint:#717c8c;
+  --bg:#0c0f14; --surface:#161a21; --line:#272d38; --line-soft:#1e232c;
+  --accent:#59abd8; --accent-soft:#0e2131; --amber:#e0a54a;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin:0; background:var(--bg); color:var(--ink);
+  font-family:var(--body); font-size:15px; line-height:1.6;
+  -webkit-text-size-adjust:100%; text-rendering:optimizeLegibility;
+}
+
+a { color:var(--accent); text-decoration:none; }
+a:hover { text-decoration:underline; text-underline-offset:2px; text-decoration-thickness:1px; }
+
+/* ---------- header ---------- */
+.mast {
+  position:sticky; top:0; z-index:40; height:var(--header);
+  display:flex; align-items:center; gap:1.25rem;
+  padding:0 1.25rem; background:var(--bg);
+  border-bottom:1px solid var(--line);
+}
+.brand { display:flex; align-items:center; gap:.55rem; color:var(--ink); font-family:var(--display);
+         font-size:1.05rem; font-weight:600; letter-spacing:-.01em; }
+.brand:hover { text-decoration:none; }
+.mast .spacer { flex:1; }
+
+.search {
+  position:relative; width:min(21rem, 34vw);
+}
+.search input {
+  width:100%; height:30px; padding:0 2.1rem 0 .65rem;
+  font-family:var(--body); font-size:13px; color:var(--ink);
+  background:var(--surface); border:1px solid var(--line); border-radius:6px;
+}
+.search input::placeholder { color:var(--faint); }
+.search input:focus { outline:none; border-color:var(--accent); background:var(--bg); }
+.search kbd {
+  position:absolute; right:.4rem; top:50%; transform:translateY(-50%);
+  font-family:var(--mono); font-size:10px; color:var(--faint);
+  border:1px solid var(--line); border-radius:3px; padding:1px 4px; pointer-events:none;
+}
+
+.search .results {
+  position:absolute; left:0; top:calc(100% + 6px); width:min(34rem, 72vw); z-index:60;
+  max-height:min(60vh, 28rem); overflow-y:auto;
+  background:var(--bg); border:1px solid var(--line); border-radius:8px;
+  box-shadow:0 10px 30px rgba(0,0,0,.14);
+}
+.search .results[hidden] { display:none; }
+.search .hit {
+  display:block; padding:.5rem .7rem; border-bottom:1px solid var(--line); color:var(--ink);
+}
+.search .hit:last-child { border-bottom:0; }
+.search .hit:hover, .search .hit.on { background:var(--surface); text-decoration:none; }
+.search .hit-t { display:block; font-family:var(--body); font-size:.9rem; font-weight:600; }
+.search .hit-s {
+  display:block; font-family:var(--mono); font-size:.62rem; color:var(--muted);
+  text-transform:uppercase; letter-spacing:.12em; margin-top:.1rem;
+}
+.search .hit-x { display:block; font-size:.78rem; color:var(--muted); margin-top:.2rem; }
+.search mark { background:var(--accent); color:var(--bg); border-radius:2px; padding:0 1px; }
+.search .empty { margin:0; padding:.7rem; font-size:.82rem; color:var(--muted); }
+
+.metanav { display:flex; gap:1.1rem; font-family:var(--mono); font-size:.7rem;
+           text-transform:uppercase; letter-spacing:.14em; }
+.metanav a { color:var(--muted); }
+.metanav a:hover { color:var(--accent); text-decoration:none; }
+.metanav a.on { color:var(--accent); }
+
+.themer { background:none; border:0; cursor:pointer; color:var(--muted); padding:4px; line-height:0; }
+.themer:hover { color:var(--accent); }
+
+/* ---------- shell ---------- */
+.shell { display:grid; align-items:start;
+         grid-template-columns:var(--sidebar) minmax(0,var(--measure)) var(--rail) minmax(0,1fr); }
+
+/* ---------- left sidebar ---------- */
+.toc {
+  position:sticky; top:var(--header); height:calc(100vh - var(--header));
+  overflow-y:auto; padding:1.6rem 1rem 3rem 1.25rem;
+  background:var(--surface); border-right:1px solid var(--line);
+}
+.toc .group {
+  font-family:var(--display); font-size:.9rem; font-weight:600; color:var(--ink);
+  margin:1.5rem 0 .45rem; letter-spacing:-.005em;
+}
+.toc .group:first-child { margin-top:0; }
+.toc hr { border:0; border-top:1px solid var(--line); margin:1.5rem 0 0; }
+.toc ul { list-style:none; margin:0; padding:0; }
+.toc li { margin:0; }
+.toc a {
+  display:block; position:relative; padding:3px 0 3px .7rem;
+  font-size:13.5px; line-height:1.45; color:var(--muted);
+}
+.toc a:hover { color:var(--ink); text-decoration:none; }
+.toc a.here { color:var(--accent); font-weight:600; }
+.toc a.here::before {
+  content:""; position:absolute; left:-1.25rem; top:2px; bottom:2px;
+  width:2px; background:var(--accent);
+}
+.toc .sub a { padding-left:1.5rem; font-size:13px; color:var(--faint); }
+.toc .sub a:hover { color:var(--muted); }
+.toc .sub .sub a { padding-left:2.3rem; }
+.toc a.todo::after { content:"·"; color:var(--line); margin-left:.4rem; }
+
+/* ---------- main column ---------- */
+main { padding:2.75rem 3rem 6rem; min-width:0; }
+.eyebrow { font-family:var(--mono); font-size:.7rem; letter-spacing:.14em;
+           text-transform:uppercase; color:var(--accent); margin:0 0 .9rem; }
+h1 { font-family:var(--display); font-weight:600; font-size:2.05rem; line-height:1.12;
+     letter-spacing:-.018em; margin:0 0 1rem; text-wrap:balance; }
+h2 { font-family:var(--display); font-weight:600; font-size:1.55rem; line-height:1.2;
+     letter-spacing:-.012em; margin:2.9rem 0 .85rem; text-wrap:balance; }
+h3 { font-family:var(--display); font-weight:600; font-size:1.15rem; line-height:1.3;
+     margin:2.1rem 0 .6rem; }
+h3::before { content:""; display:block; width:2.1rem; height:2px; background:var(--accent);
+             opacity:.85; margin-bottom:.8rem; }
+p { margin:0 0 1.05rem; }
+ul, ol { margin:0 0 1.2rem; padding-left:1.2rem; }
+li { margin-bottom:.4rem; }
+li::marker { color:var(--accent); }
+strong { font-weight:600; }
+hr { border:0; border-top:1px solid var(--line); margin:2.75rem 0; }
+
+code { font-family:var(--mono); font-size:.85em; background:var(--surface);
+       border:1px solid var(--line-soft); border-radius:4px; padding:.08em .32em; }
+pre {
+  font-family:var(--mono); font-size:13px; line-height:1.55;
+  background:var(--surface); border:1px solid var(--line); border-radius:6px;
+  padding:.85rem 1rem; overflow-x:auto; margin:0 0 1.3rem;
+}
+pre code { background:none; border:0; padding:0; font-size:inherit; }
+
+.lede { font-family:var(--display); font-style:italic; font-size:1.18rem; line-height:1.5;
+        color:var(--muted); margin:0 0 1.8rem; }
+
+table { border-collapse:collapse; font-size:13.5px; margin:0 0 1.4rem; width:100%; }
+th, td { text-align:left; padding:.42rem .7rem; border-bottom:1px solid var(--line-soft); }
+th { font-family:var(--mono); font-size:.68rem; text-transform:uppercase; letter-spacing:.1em;
+     color:var(--muted); font-weight:500; border-bottom:1px solid var(--line); }
+td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+
+.note {
+  border-left:2px solid var(--accent); background:var(--accent-soft);
+  padding:.8rem 1rem; margin:0 0 1.4rem; border-radius:0 5px 5px 0; font-size:14px;
+}
+.note p:last-child { margin-bottom:0; }
+.note .tag { font-family:var(--mono); font-size:.66rem; letter-spacing:.12em;
+             text-transform:uppercase; color:var(--accent); display:block; margin-bottom:.35rem; }
+
+.wide { max-width:none; }
+figure { margin:1.8rem 0; }
+figure > img { display:block; max-width:100%; height:auto; margin-inline:auto; }
+figcaption { font-size:12.5px; color:var(--muted); margin-top:.6rem; font-style:italic; }
+.figrow { display:flex; gap:1rem; align-items:flex-end; flex-wrap:wrap; }
+.figrow img { flex:1 1 15rem; min-width:0; height:auto; }
+
+/* ---------- right rail ---------- */
+.rail {
+  position:sticky; top:var(--header); max-height:calc(100vh - var(--header));
+  overflow-y:auto; padding:2.9rem 1.5rem 3rem 0;
+}
+.rail h4 { font-family:var(--mono); font-size:.66rem; letter-spacing:.13em; text-transform:uppercase;
+           color:var(--faint); margin:0 0 .7rem; font-weight:500; }
+.rail ul { list-style:none; margin:0; padding:0; border-left:1px solid var(--line); }
+.rail a { display:block; padding:2.5px 0 2.5px .8rem; font-size:12.5px; line-height:1.4;
+          color:var(--muted); }
+.rail a:hover { color:var(--accent); text-decoration:none; }
+.rail .d2 { padding-left:1.6rem; font-size:12px; color:var(--faint); }
+
+/* marginalia — Verso sets these in the margin; the rail doubles as their column */
+.margin-note { font-size:12.5px; line-height:1.5; color:var(--muted); border-top:1px solid var(--line);
+               padding-top:.6rem; margin-top:1.6rem; }
+
+/* ---------- pager + footer ---------- */
+.pager { display:flex; justify-content:space-between; gap:1rem; margin-top:4rem;
+         padding-top:1.3rem; border-top:1px solid var(--line); }
+.pager a { font-size:13.5px; }
+.pager .where { display:block; font-family:var(--mono); font-size:.64rem; letter-spacing:.12em;
+                text-transform:uppercase; color:var(--faint); margin-bottom:.2rem; }
+
+footer.site {
+  border-top:1px solid var(--line); background:var(--surface);
+  padding:2.2rem 3rem 2.2rem calc(var(--sidebar) + 3rem); font-size:13.5px; color:var(--muted);
+}
+footer.site .row { display:flex; flex-wrap:wrap; gap:.6rem 1.6rem; margin-bottom:1rem; }
+footer.site .row a { font-family:var(--mono); font-size:.72rem; letter-spacing:.1em;
+                     text-transform:uppercase; }
+footer.site .bar { display:flex; flex-wrap:wrap; justify-content:space-between;
+                   align-items:baseline; gap:.5rem 2rem;
+                   border-top:1px solid var(--line); padding-top:.9rem; }
+footer.site p { margin:0; }
+footer.site .legal { color:var(--faint); }
+/* Its own row under the bar: `order` puts it last, the basis forces the wrap. */
+footer.site .edit { flex-basis:100%; order:1; color:var(--faint); font-size:.82rem; }
+footer.site .edit code { font-size:.78rem; color:var(--faint); background:none; padding:0; }
+
+/* ---------- home ---------- */
+.hero { padding-top:1rem; }
+/* The wordmark is 259x76; keep that ratio rather than forcing a square, and
+   sit it on a white plate so the black lettering reads in either theme. */
+.hero img.logo {
+  width:272px; height:auto; display:block; margin:0 auto 1.9rem;
+  background:#fff; padding:9px 14px; border-radius:8px;
+  border:1px solid var(--line-soft);
+}
+.hero h1 { font-size:2.9rem; margin:.45rem 0 .7rem; }
+.hero .tagline { font-family:var(--mono); font-size:.76rem; letter-spacing:.16em;
+                 text-transform:uppercase; color:var(--accent); margin:0 0 .45rem; }
+.award {
+  margin:0 0 1.5rem; font-size:13px; color:var(--muted);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.award b { color:var(--amber); font-weight:600; }
+.links { display:flex; flex-wrap:wrap; gap:.55rem; margin:0 0 2.4rem; }
+.links a {
+  font-family:var(--mono); font-size:.72rem; letter-spacing:.1em; text-transform:uppercase;
+  border:1px solid var(--line); border-radius:5px; padding:.42rem .8rem; color:var(--muted);
+}
+.links a:hover { border-color:var(--accent); color:var(--accent); text-decoration:none; }
+.links a.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+html[data-theme="dark"] .links a.primary { color:#08121a; }
+
+.cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(13rem,1fr)); gap:1rem;
+         margin:1.4rem 0 0; }
+.card { border:1px solid var(--line); border-radius:7px; padding:1rem 1.1rem; background:var(--bg);
+        position:relative; transition:border-color .12s ease, background .12s ease; }
+.card:hover { border-color:var(--accent); background:var(--accent-soft); }
+.card h4 { font-family:var(--display); font-size:1.02rem; font-weight:600; margin:0 0 .35rem; }
+.card h4 a { color:var(--ink); }
+.card h4 a:hover { text-decoration:none; }
+/* The heading's link covers the whole card, so the card is one click target
+   without nesting anything inside an anchor. */
+.card h4 a::after { content:""; position:absolute; inset:0; border-radius:7px; }
+.card:focus-within { border-color:var(--accent); outline:2px solid var(--accent); outline-offset:2px; }
+.card h4 a:focus-visible { outline:none; }
+.card p { font-size:13px; color:var(--muted); margin:0; }
+
+@media (max-width:1180px) { .shell { grid-template-columns:var(--sidebar) minmax(0,var(--measure)) minmax(0,1fr); }
+                            .rail { display:none; } }
+@media (max-width:860px)  { .shell { grid-template-columns:minmax(0,1fr); } .toc { display:none; }
+                            main { padding:2rem 1.25rem 4rem; } .metanav { display:none; } }
+
+/* ---------- collapsible sidebar groups ---------- */
+.toc li.dd > details > summary {
+  list-style:none; cursor:pointer; position:relative; display:block;
+}
+.toc li.dd > details > summary::-webkit-details-marker { display:none; }
+.toc li.dd > details > summary::after {
+  content:""; position:absolute; right:.35rem; top:.72em;
+  width:5px; height:5px; border-right:1.4px solid var(--faint);
+  border-bottom:1.4px solid var(--faint); transform:rotate(-45deg);
+  transition:transform .15s ease; pointer-events:none;
+}
+.toc li.dd > details[open] > summary::after { transform:rotate(45deg); top:.6em; }
+.toc li.dd > details > summary:hover::after { border-color:var(--muted); }
+.toc li.dd > details > summary > a { padding-right:1.2rem; }
+.toc li.dd > details[open] > summary > a { color:var(--ink); }
+
+/* ---------- syntax colouring ---------- */
+/* Lean token classes follow leanprover-community/highlightjs-lean:
+   keyword / built_in / literal / meta / symbol / title / sorry / doctag. */
+pre .t-comment { color:#5d6775; font-style:italic; }
+pre .t-doctag  { color:#0b6b53; font-style:italic; }
+pre .t-string  { color:#0b6b53; }
+pre .t-number  { color:#845200; }
+pre .t-kw      { color:#7a2048; font-weight:600; }
+pre .t-literal { color:#7a2048; }
+pre .t-builtin { color:#0f5c7a; }
+pre .t-type    { color:#0f5c7a; }
+pre .t-title   { color:#6a3d9a; font-weight:600; }
+pre .t-key     { color:#6a3d9a; font-weight:600; }
+pre .t-meta    { color:#8a5a00; }
+pre .t-op      { color:#8a5a00; }
+pre .t-symbol  { color:var(--muted); }
+pre .t-sorry   { color:#b3261e; font-weight:700; }
+
+html[data-theme="dark"] pre .t-comment { color:#8b94a3; }
+html[data-theme="dark"] pre .t-doctag  { color:#8fd3b0; }
+html[data-theme="dark"] pre .t-string  { color:#8fd3b0; }
+html[data-theme="dark"] pre .t-number  { color:var(--amber); }
+html[data-theme="dark"] pre .t-kw      { color:#f0a0bd; }
+html[data-theme="dark"] pre .t-literal { color:#f0a0bd; }
+html[data-theme="dark"] pre .t-builtin { color:#8fd0e6; }
+html[data-theme="dark"] pre .t-key     { color:#c9a7ef; }
+html[data-theme="dark"] pre .t-type    { color:#8fd0e6; }
+html[data-theme="dark"] pre .t-title   { color:#c4a7f0; }
+html[data-theme="dark"] pre .t-meta    { color:var(--amber); }
+html[data-theme="dark"] pre .t-op      { color:var(--amber); }
+html[data-theme="dark"] pre .t-sorry   { color:#ff8a80; }
+
+/* ---------- Verso-rendered content ---------- */
+/* Verso emits <code class="hl lean block"> rather than <pre>; give it this
+   site's own code-block shell, and let its semantic token classes do the colour. */
+main .hl.lean.block {
+  display:block; font-family:var(--mono); font-size:13px; line-height:1.55;
+  background:var(--surface); border:1px solid var(--line); border-radius:6px;
+  padding:.85rem 1rem; overflow-x:auto; margin:0 0 1.3rem;
+}
+main .hl.lean.inline {
+  font-family:var(--mono); font-size:.85em; background:var(--surface);
+  border:1px solid var(--line-soft); border-radius:4px; padding:.08em .32em;
+  white-space:normal;
+}
+main .permalink-widget { display:none; }
+
+/* Verso themes only keyword/const/var; the remaining token classes are given the
+   same hues the lexical highlighter uses. Declared on :root rather than on main
+   so the tooltip, which tippy appends to <body>, inherits them too. */
+:root {
+  --verso-code-keyword-color:#7a2048;
+  --verso-code-const-color:#0f5c7a;
+  --verso-code-var-color:var(--ink);
+  --verso-code-literal-color:#845200;
+  --verso-code-comment-color:#5d6775;
+}
+html[data-theme="dark"] {
+  --verso-code-keyword-color:#f0a0bd;
+  --verso-code-const-color:#8fd0e6;
+  --verso-code-literal-color:var(--amber);
+  --verso-code-comment-color:#8b94a3;
+}
+.hl.lean .literal,
+.hl.lean .number      { color:var(--verso-code-literal-color); }
+.hl.lean .built-in    { color:var(--verso-code-const-color); }
+.hl.lean .punctuation { color:var(--muted); }
+.hl.lean .comment     { color:var(--verso-code-comment-color); font-style:italic; }
+.hl.lean .sorry       { color:#b3261e; font-weight:700; }
+
+/* Hover highlight and tooltip. Also on :root, for the same reason. */
+:root {
+  --verso-code-hover-bg-color:var(--accent-soft);
+  --verso-tooltip-bg-color:var(--bg);
+  --verso-tooltip-color:var(--ink);
+  --verso-tooltip-border-color:var(--line);
+  --verso-tooltip-separator-color:var(--line-soft);
+  --verso-tooltip-error-bg-color:var(--surface);
+  --verso-tooltip-warning-bg-color:var(--surface);
+  --verso-tooltip-info-bg-color:var(--surface);
+}
+.tippy-box[data-theme~="lean"] {
+  font-family:var(--body); font-size:13px; line-height:1.5;
+  border-radius:6px; box-shadow:0 6px 24px rgba(0,0,0,.18); max-width:34rem;
+}
+.tippy-box[data-theme~="lean"] .hl.lean { font-family:var(--mono); font-size:12.5px; }
+
+/* Verso's stylesheet reads its palette from custom properties. Everything above
+   covers the token colours; these are the rest, so hover tooltips, Lean's
+   messages and tactic states follow this site rather than Verso's stock greys.
+   `--verso-code-font-family` is the one Verso uses with no fallback: without it
+   the signature line inside every hover tooltip loses its monospace. */
+:root {
+  --verso-code-font-family:var(--mono);
+  --verso-code-keyword-font-family:var(--mono);
+  --verso-code-const-font-family:var(--mono);
+  --verso-code-var-font-family:var(--mono);
+  --verso-code-keyword-weight:600; --verso-code-keyword-style:normal;
+  --verso-code-const-weight:400;   --verso-code-const-style:normal;
+  --verso-code-var-weight:400;     --verso-code-var-style:normal;
+  --verso-text-font-family:var(--body);
+  --verso-text-color:var(--ink);
+  --verso-code-color:var(--ink);
+
+  --verso-tooltip-error-color:var(--ink);
+  --verso-tooltip-warning-color:var(--ink);
+  --verso-tooltip-info-color:var(--ink);
+  --verso-tooltip-error-border-color:#b3261e;
+  --verso-tooltip-warning-border-color:#9c6a0b;
+  --verso-tooltip-info-border-color:var(--accent);
+
+  --verso-message-error-color:#b3261e;
+  --verso-message-warning-color:#8a5a00;
+  --verso-message-info-color:#0f5c7a;
+  --verso-output-error-color:var(--verso-message-error-color);
+  --verso-output-warning-color:var(--verso-message-warning-color);
+  --verso-output-info-color:var(--verso-message-info-color);
+  --verso-error-indicator-color:var(--verso-message-error-color);
+  --verso-warning-indicator-color:var(--verso-message-warning-color);
+  --verso-info-indicator-color:var(--verso-message-info-color);
+
+  --verso-code-error-color:var(--ink);       --verso-code-error-bg-color:#fdecea;
+  --verso-code-error-hover-color:var(--ink); --verso-code-error-hover-bg-color:#f8d5cf;
+  --verso-code-warning-color:var(--ink);       --verso-code-warning-bg-color:#fdf4e3;
+  --verso-code-warning-hover-color:var(--ink); --verso-code-warning-hover-bg-color:#f6e4bd;
+  --verso-code-info-color:var(--ink);       --verso-code-info-bg-color:var(--accent-soft);
+  --verso-code-info-hover-color:var(--ink); --verso-code-info-hover-bg-color:#cfe0ee;
+
+  --verso-tactic-state-color:var(--ink);
+  --verso-tactic-state-bg-color:var(--surface);
+  --verso-tactic-state-border-color:var(--line);
+  --verso-tactic-toggle-color:var(--faint);
+  --verso-tactic-toggle-checked-color:var(--accent);
+}
+html[data-theme="dark"] {
+  --verso-message-error-color:#ff8a80;
+  --verso-message-warning-color:var(--amber);
+  --verso-message-info-color:#8fd0e6;
+  --verso-code-error-bg-color:#2b1512;   --verso-code-error-hover-bg-color:#3d1d19;
+  --verso-code-warning-bg-color:#2a2210; --verso-code-warning-hover-bg-color:#3a2f16;
+  --verso-code-info-hover-bg-color:#15314a;
+}
+
+/* The paper, cited on the home page. No box: it reads as part of the page.
+   `scroll-margin-top` clears the sticky masthead when the hero's Paper link jumps here. */
+html { scroll-behavior:smooth; }
+main h2[id] { scroll-margin-top:calc(var(--header) + 1rem); }
+.paper-title {
+  font-family:var(--display); font-size:1.2rem; line-height:1.35;
+  margin:0 0 .45rem; color:var(--ink);
+}
+.paper-authors { margin:0 0 .2rem; color:var(--ink); font-size:.98rem; }
+.paper-authors sup { color:var(--muted); font-size:.68em; padding-left:.1em; }
+.paper-affils { margin:0 0 .9rem; color:var(--muted); font-size:.86rem; }
+.paper-affils sup { font-size:.78em; padding-right:.15em; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior:auto; } }
+
+.card .count {
+  margin:.4rem 0 0; font-family:var(--mono); font-size:.62rem; color:var(--faint);
+  text-transform:uppercase; letter-spacing:.12em;
+}
+
+/* Inline footnotes: a superscript marker that reveals its note on hover or focus. */
+.footnote { position:relative; }
+.footnote .fn-mark {
+  font-family:var(--mono); font-size:.62em; color:var(--accent); cursor:help;
+  padding-left:.1em;
+}
+.footnote .fn-body {
+  position:absolute; left:0; bottom:1.4em; z-index:40; width:min(24rem, 70vw);
+  display:none; padding:.5rem .65rem; font-size:.82rem; line-height:1.45;
+  color:var(--ink); background:var(--bg);
+  border:1px solid var(--line); border-radius:6px; box-shadow:0 8px 22px rgba(0,0,0,.14);
+}
+.footnote:hover .fn-body, .footnote:focus-within .fn-body { display:block; }

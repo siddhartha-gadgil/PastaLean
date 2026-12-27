@@ -204,7 +204,7 @@ statable, and the unannotated original stays available to diff against.
 
 The LeetCode track's contracts are produced by the `contracts` subcommand, which runs PastaLean's
 `--contracts` LLM pre-pass with the checked-in prompt
-([`docs/contract-prompt-system.md`](../docs/contract-prompt-system.md)). A rewrite is **rejected
+([`docs/resources/contract-prompt-system.md`](../docs/resources/contract-prompt-system.md)). A rewrite is **rejected
 rather than written** if it fails to parse, drops a definition the original defined, or contains
 no contract markers — a silently mangled program would otherwise change what is being proved.
 Per-unit outcomes land in `contracts_summary.json`, and the pass is resumable: re-running skips
@@ -221,7 +221,7 @@ units that already have a file, so an interrupted sweep costs nothing to restart
    `propext, Classical.choice, Quot.sound`.
 
 For which Python shapes stay provable, read
-[`docs/verifiable-python-design.md`](../docs/verifiable-python-design.md) first — it is the
+[`docs/resources/verifiable-python-design.md`](../docs/resources/verifiable-python-design.md) first — it is the
 difference between a proof that closes in one line and one that cannot be stated at all.
 
 ---

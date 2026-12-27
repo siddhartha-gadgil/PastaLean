@@ -14,7 +14,7 @@ Dockerfile
 **/__pycache__
 **/*.pyc
 
-docs/ppt
+docs/resources/ppt
 
 # Test suites, goldens and the CP dataset: nothing `pastalean serve` touches.
 PastaLeanTest

@@ -1,0 +1,191 @@
+name: Documentation
+
+# The site is built from the Verso sources on every change and deployed to Pages
+# from master only; a pull request builds it without deploying.
+#
+# The two producers are separate jobs because they are slow for unrelated reasons
+# and share nothing: `site` elaborates TypeInfer.Theorem, `api` runs doc-gen4 over
+# the whole Mathlib import closure. Run back to back they took 110 minutes.
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "docs/**"
+      - "docbuild/**"
+      - "lakefile.toml"
+      - "lean-toolchain"
+      - "PastaLean/**"
+      - "Libraries/**"
+      - "TypeInfer/**"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "docbuild/**"
+      - "lakefile.toml"
+      - "lean-toolchain"
+      - "PastaLean/**"
+      - "Libraries/**"
+      - "TypeInfer/**"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  # Supersede a pull request's build, but never interrupt a deployment in flight.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  site:
+    name: Verso site
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Cache Python virtualenv
+        id: cache-venv
+        uses: actions/cache@v4
+        with:
+          path: .venv
+          key: ${{ runner.os }}-venv-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+
+      - name: Install Python dependencies
+        run: uv sync --frozen
+
+      # Builds the default targets and brings Mathlib in as a cache download, the
+      # same way the main CI job does. `docs/docs.sh` then drives Lake itself.
+      - name: Build Lean project
+        uses: leanprover/lean-action@v1
+        with:
+          test: false
+          use-mathlib-cache: true
+
+      # lean-action's cache is keyed on the manifest alone and is written by the
+      # main CI job, which builds neither the Verso packages nor TypeInfer, so it
+      # never holds them. Without this entry every run re-elaborates
+      # TypeInfer.Theorem.Associativity, which alone takes 26 minutes.
+      - name: Cache the Lean build tree
+        uses: actions/cache@v4
+        with:
+          path: |
+            .lake/build
+            .lake/packages/verso/.lake/build
+            .lake/packages/verso-slides/.lake/build
+            .lake/packages/verso-snippets/.lake/build
+            .lake/packages/subverso/.lake/build
+            .lake/packages/illuminate/.lake/build
+            .lake/packages/MD4Lean/.lake/build
+          key: docs-lean-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json') }}-${{ hashFiles('PastaLean/**/*.lean', 'TypeInfer/**/*.lean', 'Libraries/**/*.lean', 'docs/Docs/**/*.lean') }}
+          restore-keys: |
+            docs-lean-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json') }}-
+            docs-lean-${{ runner.os }}-
+
+      - name: Build the Verso pages
+        run: docs/docs.sh site
+
+      - name: Build the blog post
+        run: docs/docs.sh blog
+
+      - name: Upload the site
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-site
+          path: _site
+          retention-days: 1
+          include-hidden-files: true
+
+  api:
+    name: API reference
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build Lean project
+        uses: leanprover/lean-action@v1
+        with:
+          test: false
+          use-mathlib-cache: true
+
+      # Read-only: the `site` job owns this entry. It saves the PastaLean,
+      # Libraries and TypeInfer oleans doc-gen4 reads.
+      - name: Restore the Lean build tree
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .lake/build
+            .lake/packages/verso/.lake/build
+            .lake/packages/verso-slides/.lake/build
+            .lake/packages/verso-snippets/.lake/build
+            .lake/packages/subverso/.lake/build
+            .lake/packages/illuminate/.lake/build
+            .lake/packages/MD4Lean/.lake/build
+          key: docs-lean-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json') }}-${{ hashFiles('PastaLean/**/*.lean', 'TypeInfer/**/*.lean', 'Libraries/**/*.lean', 'docs/Docs/**/*.lean') }}
+          restore-keys: |
+            docs-lean-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json') }}-
+            docs-lean-${{ runner.os }}-
+
+      # doc-gen4 documents the whole import closure, so a cold run generates
+      # pages for all 8,700 Mathlib modules: 75 minutes. Both the generated HTML
+      # and Lake's traces for it live under docbuild/.lake, so a hit skips it.
+      - name: Cache doc-gen4 build
+        uses: actions/cache@v4
+        with:
+          path: docbuild/.lake
+          key: ${{ runner.os }}-docbuild-${{ hashFiles('docbuild/lake-manifest.json', 'lean-toolchain') }}-${{ hashFiles('PastaLean/**/*.lean', 'TypeInfer/**/*.lean', 'Libraries/**/*.lean') }}
+          restore-keys: |
+            ${{ runner.os }}-docbuild-${{ hashFiles('docbuild/lake-manifest.json', 'lean-toolchain') }}-
+            ${{ runner.os }}-docbuild-
+
+      - name: Build the API reference
+        run: docs/docs.sh api
+
+      - name: Upload the API reference
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-api
+          path: _site/api
+          retention-days: 1
+          include-hidden-files: true
+
+  deploy:
+    needs: [site, api]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Download the site
+        uses: actions/download-artifact@v4
+        with:
+          name: docs-site
+          path: _site
+
+      - name: Download the API reference
+        uses: actions/download-artifact@v4
+        with:
+          name: docs-api
+          path: _site/api
+
+      - name: Upload the Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

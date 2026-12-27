@@ -1,5 +1,6 @@
 name: Lean Action CI
 
+# docs/** is left to docs.yml, which builds the site and deploys it to Pages.
 on:
   push:
     branches:

@@ -19,7 +19,7 @@ with the CLI (`uv run pastalean translate f.py -o f.lean`, `lake env lean f.lean
    sorted and a permutation of the input"). That property is what gets proved.
 
 2. **Write contracts** in the Python. Read `get_guide("contracts")` (or
-   `docs/contract-prompt-system.md`) the first time. In short:
+   `docs/resources/contract-prompt-system.md`) the first time. In short:
    - `from contracts import *` at the top.
    - `Requires(p)` and `Ensures(p)` at the top of the body. `Result()` is the return value.
    - `Invariant(p)` as the first statement of each loop; `Decreases(e)` for `while`.

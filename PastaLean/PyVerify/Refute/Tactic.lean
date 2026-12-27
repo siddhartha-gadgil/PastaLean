@@ -86,7 +86,7 @@ def describe (o : SearchOutcome) (names : Array (Name × Expr)) (cert : Option S
 syntax (name := refuteStx) "refute?" Lean.Parser.Tactic.optConfig : tactic
 
 -- a goal with no counterexample may be left unchanged: that is a finding, not an unused tactic
-#allow_unused_tactic! PastaLean.Refute.refuteStx
+allow_unused_tactic PastaLean.Refute.refuteStx
 
 /-- What `grind` says about an obligation, before any search: a model the kernel certifies as a
 counterexample, a proof that none exists, or nothing usable. -/
