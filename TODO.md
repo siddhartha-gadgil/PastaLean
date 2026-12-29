@@ -334,3 +334,38 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
   `default`, so a surrounding `try`/`except` in the source does not fire and execution continues with
   a wrong value. Making these catchable means lifting the affected container methods into
   `PyExcept`, which changes the type of every caller.
+
+## FFI (`FFI/PastaFFI/`)
+
+Lean → Python works end to end: `#export_rn` publishes a translated module and CPython calls it.
+Known gaps:
+
+- Positional arguments only; a Python keyword call is rejected by arity.
+- A `pyPanic` carries only its kind (`IndexError`), not the message, because that is all
+  `pyErrorLog` records. The raised Python exception therefore has an empty message.
+- `PyLit.double` cannot be read into `PyAny`, whose float field is a `Rat`.
+- A dyadic literal outside the float range (`{"float": [1, -2000]}`) overflows on the Python side.
+- The C shim is built by `src/ffi/build.py`, not by Lake: a Lake `target` would compile it with `leanc`,
+  which has no libc headers.
+- One process holds one program: a shared object stays mapped for its life. Loading different
+  sources a second time raises rather than silently calling the first, and the way to publish more
+  than one program is to pass them all to a single `load`.
+
+## FFI (`FFI/Nerodia/`)
+
+The Nerodia package publishes the same programs as `FFI/PastaFFI/`: `#py_export_rn` and
+`#py_export_lean` write the `@[py_module_fn]` wrappers, `PastaFFI/Bridge.lean` adds the tuple and
+dict marshalling Nerodia does not supply, and both `PyExcept` and `pyPanic` arrive as native
+Python exceptions. `demo/run_demo.py` and `demo/run_arrays.py` pass. Known gaps:
+
+- CPython 3.14 or newer, built shared and not free-threaded, and nothing installs it: the package
+  is built by hand from its own directory, and the root `lakefile.toml` does not require it.
+- A `pyPanic` carries only its kind, as in `FFI/PastaFFI/`, and the Lean runtime still writes the
+  panic trace to stderr before the exception is raised.
+- Nerodia rejects a dotted Python name, so a name two programs both want is disambiguated with
+  `_` (`Plain_gcd`) rather than `.`.
+- `packagesDir` points at the repository root's `.lake/packages`, so building this package clones
+  Nerodia into the root's packages directory. Running `lake update` here rewrites
+  `FFI/Nerodia/lean-toolchain` to Nerodia's own `v4.37.1`; it has to be put back to the root's
+  toolchain or Mathlib's build artifacts stop matching.
+

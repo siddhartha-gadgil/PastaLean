@@ -49,6 +49,11 @@ NAV = [
         ("Twins and trust", "proving/trust", []),
         ("When a proof fails", "proving/failures", []),
     ]),
+    ("Lean to Python", [
+        ("What the FFI does", "ffi", []),
+        ("PastaFFI", "ffi/pastaffi", []),
+        ("Nerodia", "ffi/nerodia", []),
+    ]),
     ("Reference", [
         ("Libraries", "libraries", []),
         ("Refute", "refute", []),

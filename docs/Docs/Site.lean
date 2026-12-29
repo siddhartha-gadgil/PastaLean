@@ -71,6 +71,9 @@ import Docs.Pages.Libraries
 import Docs.Pages.Refute
 import Docs.Pages.Cli
 import Docs.Pages.Mcp
+import Docs.Pages.Ffi
+import Docs.Pages.Ffi.Pastaffi
+import Docs.Pages.Ffi.Nerodia
 import Docs.Pages.Benchmarks
 import Docs.Pages.KnownGaps
 import Docs.Pages.Contributing
@@ -78,7 +81,7 @@ import Docs.Pages.Blog
 import Docs.Pages.Contact
 
 -- Page order below reproduces the site navigation. The groups are:
---   Getting started | Python Translations to Lean | Statements and binding | Control flow | Data and containers | Functions | Types and dynamism | Effects and objects | TypeInfer | Proving Python | Reference | Project
+--   Getting started | Python Translations to Lean | Statements and binding | Control flow | Data and containers | Functions | Types and dynamism | Effects and objects | TypeInfer | Proving Python | Lean to Python | Reference | Project
 -- They are comments, not Verso parts: every page is `{include 1}` so Verso renders
 -- one file per page. The site's own nav is built by docs/_src/build.py, not from here.
 
@@ -227,6 +230,13 @@ reduce, and a runnable twin that executes.
 {include 1 Docs.Pages.Proving.Trust}
 
 {include 1 Docs.Pages.Proving.Failures}
+
+
+{include 1 Docs.Pages.Ffi}
+
+{include 1 Docs.Pages.Ffi.Pastaffi}
+
+{include 1 Docs.Pages.Ffi.Nerodia}
 
 
 {include 1 Docs.Pages.Libraries}

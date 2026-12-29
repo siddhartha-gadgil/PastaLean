@@ -17,6 +17,8 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = PACKAGE_DIR.parent
 
 LIBRARIES_DIR = REPO_ROOT / "Libraries"
+# The Lake package `pastalean.ffi` builds: the Lean a Python caller loads.
+FFI_DIR = REPO_ROOT / "FFI" / "PastaFFI"
 LAKE_BIN_DIR = REPO_ROOT / ".lake" / "build" / "bin"
 BACKEND_BINARY = LAKE_BIN_DIR / "py2lean"
 
