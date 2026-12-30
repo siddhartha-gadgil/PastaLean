@@ -10,6 +10,11 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+#: Module names the markers may be imported from. This package also runs standalone (`python -m
+#: contract_qa.runner`, with `src/transpile` alone on the path), so it cannot reach
+#: `pastalean.contracts`; keep this in step with that module's `MARKER_MODULES`.
+MARKER_MODULES = ("pastalean.contracts", "contracts", "contract_passta")
+
 #: The only markers the Lean side maps (`PastaLean/PyVerify/Contracts.lean`).
 CONTRACT_MARKERS = ("Requires", "Ensures", "Assume", "Assert", "Invariant", "Decreases")
 #: Plus the return-value references, legal only inside a postcondition.

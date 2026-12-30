@@ -28,7 +28,8 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass, field
 
-from .unit import CONTRACT_MARKERS, FORBIDDEN_MARKERS, MAPPED_HELPERS, RESULT_MARKERS
+from .unit import (CONTRACT_MARKERS, FORBIDDEN_MARKERS, MAPPED_HELPERS, MARKER_MODULES,
+                   RESULT_MARKERS)
 
 import builtins as _builtins
 
@@ -321,7 +322,7 @@ def static_check(source: str, entry: str | None = None) -> StaticReport:
 
     module_names = _module_names(tree)
     imports_contracts = any(
-        isinstance(s, ast.ImportFrom) and s.module == "contracts" for s in tree.body)
+        isinstance(s, ast.ImportFrom) and s.module in MARKER_MODULES for s in tree.body)
 
     # -- forbidden vocabulary (anywhere in the file) ----------------------------------------
     for n in ast.walk(tree):
@@ -339,7 +340,7 @@ def static_check(source: str, entry: str | None = None) -> StaticReport:
                     and n.func.id in CONTRACT_MARKERS]
     rep.n_contracts = len(used_markers)
     if used_markers and not imports_contracts:
-        add("import", "error", "uses contract markers but never does `from contracts import *`", 1)
+        add("import", "error", "uses contract markers but never does `from pastalean.contracts import *`", 1)
     if not used_markers:
         add("vacuous", "error", "no contracts at all", 1)
 

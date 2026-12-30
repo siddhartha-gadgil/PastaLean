@@ -1,0 +1,4 @@
+.lake/
+*.so
+__pycache__/
+PastaFFI/Gen/

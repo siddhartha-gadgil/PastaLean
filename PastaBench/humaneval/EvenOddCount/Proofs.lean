@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 
 def even_odd_count(num: int):
@@ -196,9 +195,9 @@ theorem pyStr_toList (num : Int) :
       = (if num < 0 then ['-'] else []) ++ Nat.toDigits 10 num.natAbs := by
   rw [show pyStr num = toString num from rfl, Int.toString_eq_repr, Int.repr_eq_if]
   by_cases hn : 0 ≤ num
-  · rw [if_pos hn, if_neg (by omega : ¬ num < 0)]
+  · rw [ite_eq_left hn, ite_eq_right (by omega : ¬ num < 0)]
     simp [show num.toNat = num.natAbs by omega]
-  · rw [if_neg hn, if_pos (by omega : num < 0)]
+  · rw [ite_eq_right hn, ite_eq_left (by omega : num < 0)]
     simp [String.toList_append, show (-num).toNat = num.natAbs by omega,
       show ("-" : String).toList = ['-'] from by decide]
 
@@ -240,14 +239,14 @@ theorem even_odd_count_spec :
       have hds := count_digit_strings _ (digits_map_mem num.natAbs)
       rw [List.length_map] at hds
       by_cases hn : num < 0
-      · rw [if_pos hn]
+      · rw [ite_eq_left hn]
         obtain ⟨-, -, -, -, -, -, -, -, -, -, em⟩ := contains_even_table
         obtain ⟨-, -, -, -, -, -, -, -, -, -, om⟩ := contains_odd_table
         simp only [List.cons_append, List.nil_append, List.map_cons, List.countP_cons,
           show ('-' : Char).toString = "-" from by decide]
         simp +decide only [em, om, ite_true, if_false]
         omega
-      · rw [if_neg hn]
+      · rw [ite_eq_right hn]
         simp only [List.nil_append]
         omega
     have hz : ret⦋(0 : Int)⦌ = r.fst := PastaLean.pyGetItem_pair_zero _ _
@@ -257,8 +256,8 @@ theorem even_odd_count_spec :
     rw [hz, ho, hE', hO', hadd]
     refine ⟨⟨by omega, by omega⟩, ?_⟩
     by_cases hn : num < 0
-    · rw [if_pos hn, hsub, hlen, if_pos hn]; omega
-    · rw [if_neg hn, hlen, if_neg hn]; omega
+    · rw [ite_eq_left hn, hsub, hlen, ite_eq_left hn]; omega
+    · rw [ite_eq_right hn, hlen, ite_eq_right hn]; omega
   all_goals
     simp_all (config := { zetaDelta := true })
       [taste_ingr, List.countP_append, List.countP_singleton]

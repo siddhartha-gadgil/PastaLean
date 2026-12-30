@@ -328,9 +328,68 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
 - `x is not None` narrowing on attributes (`if self._tz is not None: self._tz.f()`) — only names are
   narrowed; the code has to bind a local first.
 
+- **A local that shadows a module-level function degrades the inferred type.** In `count_char`
+  below, the local `total` shadows the module-level `def total`, and TypeInfer gives the function
+  result `PyAny`; renaming the local to `hits` infers `Int` for the same body. The shadowed local
+  is also renamed to `total'rn`, which is the marker the FFI uses to find runnable twins. Nothing
+  is published wrongly, because the mangled name is local to a `def`, but the `PyAny` result is
+  what stops Nerodia exporting the function at all.
+
 - **`pyPanic` errors are not catchable.** A runtime error raised from pure runtime code (`list.remove`
   on a missing element → `ValueError`, `set.remove` → `KeyError`, out-of-range indexing) is
   `pyPanic`: it records the kind in `pyErrorLog` so `pastalean refute` sees it, but it evaluates to
   `default`, so a surrounding `try`/`except` in the source does not fire and execution continues with
   a wrong value. Making these catchable means lifting the affected container methods into
   `PyExcept`, which changes the type of every caller.
+
+## FFI (`FFI/PastaFFI/`)
+
+Lean → Python works end to end: `#export_rn` publishes a translated module and CPython calls it.
+`demo/run_differential.py` runs 1,273 checks over `demo/cases.py` (integers including big ones,
+strings, lists, dicts, sets, tuples, floats, the raising and panicking paths, the functions that
+write to a parameter, and the aliasing cases) against CPython and passes. Known gaps:
+
+- Positional arguments only; a Python keyword call is rejected by arity.
+- A `pyPanic` carries only its kind (`IndexError`), not the message, because that is all
+  `pyErrorLog` records. The raised Python exception therefore has an empty message.
+- `str.upper()` and `str.lower()` are ASCII only, because Lean's `Char.toUpper` is: `upper_first`
+  of `"αβγ"` gives `"Αβγ"` under CPython and `"αβγ"` here. This is the translation, not the FFI,
+  and `demo/run_differential.py` carries it as a known divergence that fails if it ever agrees.
+- `PyLit.double` cannot be read into `PyAny`, whose float field is a `Rat`.
+- A dyadic literal outside the float range (`{"float": [1, -2000]}`) overflows on the Python side.
+- The C shim is built by `src/ffi/build.py`, not by Lake: a Lake `target` would compile it with `leanc`,
+  which has no libc headers.
+- One process holds one program: a shared object stays mapped for its life. Loading different
+  sources a second time raises rather than silently calling the first, and the way to publish more
+  than one program is to pass them all to a single `load`.
+
+## FFI (`FFI/Nerodia/`)
+
+The Nerodia package publishes the same programs as `FFI/PastaFFI/`: `#py_export_rn` and
+`#py_export_lean` write the `@[py_module_fn]` wrappers, `PastaFFI/Bridge.lean` adds the tuple and
+dict marshalling Nerodia does not supply, and both `PyExcept` and `pyPanic` arrive as native
+Python exceptions. `demo/run_demo.py` and `demo/run_arrays.py` pass. Known gaps:
+
+- CPython 3.14 or newer, built shared and not free-threaded, and nothing installs it: the package
+  is built by hand from its own directory, and the root `lakefile.toml` does not require it.
+- A `pyPanic` carries only its kind, as in `FFI/PastaFFI/`, and the Lean runtime still writes the
+  panic trace to stderr before the exception is raised.
+- Nerodia rejects a dotted Python name, so a name two programs both want is disambiguated with
+  `_` (`Plain_gcd`) rather than `.`.
+- A declaration whose inferred result is `PyAny` crosses through `FFI/PastaFFI/` and is skipped
+  here, since Nerodia has no instance for it. `demo/cases.py`'s `count_char` is one: 32 of its 33
+  functions cross here against 33 through PastaFFI.
+- `packagesDir` points at the repository root's `.lake/packages`, so building this package clones
+  Nerodia into the root's packages directory. Running `lake update` here rewrites
+  `FFI/Nerodia/lean-toolchain` to Nerodia's own `v4.37.1`; it has to be put back to the root's
+  toolchain or Mathlib's build artifacts stop matching.
+
+## PastaBench
+
+- **Four proofs no longer elaborate**, against the current runtime: `humaneval/XOrY`,
+  `humaneval/CountDistinctCharacters` (`PastaLean.PySet.length` is gone, and an instance no longer
+  synthesises), `humaneval/EvenOddCount` (`Int.fst`/`Int.snd` projections on what is now an `Int`),
+  and `humaneval/SortEven` (unsolved goals). These predate the December 2026 contracts rename and
+  the warning cleanup; both were checked against `HEAD` and reproduce there unchanged. The cause is
+  that `PastaBench` is not a default Lake target, so nothing builds it and it drifts from `PyAPI`.
+  Worth either adding a periodic build or regenerating the affected entries.

@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def sortFeatures(features: List[str], responses: List[str]) -> List[str]:
     Ensures(Result() == sorted(features, key=lambda w: -cnt[w]))

@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -49,7 +48,7 @@ private theorem pyRange_getElem_start (stop start j : Int) (h0 : 0 ≤ j)
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 
 def derivative(xs: list):

@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def fizz_buzz(n: int):

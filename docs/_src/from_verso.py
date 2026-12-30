@@ -20,6 +20,9 @@ ELABORATED = {"lean"}
 #: What to colour each verbatim fence as. Any other verbatim fence is left plain.
 AS_LANG = {"python": "python", "leanRaw": "lean", "bash": "shell",
            "json": "json", "toml": "toml"}
+#: Fences the `sourcePython` / `sourceLean` expanders emit: the file's path on the first line,
+#: its contents after. These render as a collapsed <details> rather than a bare <pre>.
+SOURCE_FENCES = {"sourcePython": "python", "sourceLean": "lean"}
 
 
 def plain_fences(rel: str) -> list[str]:
@@ -127,6 +130,12 @@ def colour(sec: str, langs: list[str]) -> str:
             return figure(m.group(1))
         if fence == "html":
             return unescape(m.group(1))
+        if fence in SOURCE_FENCES:
+            lang = SOURCE_FENCES[fence]
+            path, _, raw = unescape(m.group(1)).partition("\n")
+            body = highlight.highlight(raw, lang)
+            return (f'<details class="srcfile"><summary>{path.strip()}</summary>'
+                    f'<pre data-lang="{lang}"><code>{body}</code></pre></details>')
         lang = AS_LANG.get(fence)
         if lang is None:
             return m.group(0)

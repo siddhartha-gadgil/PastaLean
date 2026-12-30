@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def maxEqualRowsAfterFlips(matrix: List[List[int]]) -> int:
     Requires(len(matrix) > 0)

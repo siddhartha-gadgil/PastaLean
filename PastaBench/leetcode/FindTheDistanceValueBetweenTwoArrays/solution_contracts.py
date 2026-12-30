@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 import bisect
 
 def findTheDistanceValue(arr1: list[int], arr2: list[int], d: int) -> int:

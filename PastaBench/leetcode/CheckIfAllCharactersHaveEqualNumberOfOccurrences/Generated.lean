@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def areOccurrencesEqual(s: str) -> bool:
     Ensures(Result() == (len(set(Counter(s).values())) == 1))

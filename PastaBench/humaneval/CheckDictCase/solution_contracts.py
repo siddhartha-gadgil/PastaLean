@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def check_dict_case(dict):
     """

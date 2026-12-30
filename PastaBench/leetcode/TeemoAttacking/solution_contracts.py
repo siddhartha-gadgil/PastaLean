@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 import itertools
 
 def findPoisonedDuration(timeSeries: List[int], duration: int) -> int:

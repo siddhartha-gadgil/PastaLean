@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def nearestPalindromic(n: str) -> str:
     Requires(len(n) >= 1)

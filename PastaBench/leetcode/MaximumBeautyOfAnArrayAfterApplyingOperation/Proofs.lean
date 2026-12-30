@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -25,7 +24,7 @@ from heapq import *
 from bisect import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def maximumBeauty(nums: List[int], k: int) -> int:
     Requires(len(nums) > 0)

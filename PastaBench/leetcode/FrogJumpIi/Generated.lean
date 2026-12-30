@@ -34,7 +34,7 @@ from string import *
 from operator import *
 from math import *
 
-from contracts import *
+from pastalean.contracts import *
 
 def maxJump(stones: List[int]) -> int:
     Requires(len(stones) >= 2)

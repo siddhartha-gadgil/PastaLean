@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def defangIPaddr(address: str) -> str:
     # Direct spec: the result is the address with every '.' replaced by '[.]'. (The previous

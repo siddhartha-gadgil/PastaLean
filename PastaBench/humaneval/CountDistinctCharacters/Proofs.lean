@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 
 def count_distinct_characters(string: str) -> int:
@@ -49,8 +48,8 @@ private theorem pySetFromList_len_le {α} [BEq α] (xs : List α) : (PastaLean.p
       intro acc
       simp only [List.foldl_cons, List.length_cons]
       by_cases h : acc.contains y = true
-      · rw [if_pos h]; have := ih acc; omega
-      · rw [if_neg h]; have := ih (acc ++ [y]); simp only [List.length_append, List.length_cons, List.length_nil] at this; omega
+      · rw [ite_eq_left h]; have := ih acc; omega
+      · rw [ite_eq_right h]; have := ih (acc ++ [y]); simp only [List.length_append, List.length_cons, List.length_nil] at this; omega
   have := gen xs []; simpa [PastaLean.pySetFromList] using this
 
 @[taste_ingr]

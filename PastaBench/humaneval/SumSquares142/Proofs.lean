@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 
 def sum_squares(lst):
@@ -99,9 +98,9 @@ open PastaLean in
 private theorem pyGetItem_ofNat (l : List Int) (k : Nat) (h : k < l.length) :
     l⦋(Int.ofNat k)⦌ = l[k]! := by
   simp only [pyGetItem, PyGetItem.getItem, pyListGetItem, Int.ofNat_eq_natCast]
-  rw [if_neg (show ¬((l.length == 0) = true) by simp only [beq_iff_eq]; omega)]
-  rw [if_neg (show ¬ ((k : Int) < 0) by omega)]
-  rw [if_neg (show ¬((decide ((k : Int) < 0) || decide ((k : Int) ≥ (↑l.length : Int))) = true) by simp only [decide_eq_true_eq, Bool.or_eq_true]; omega)]
+  rw [ite_eq_right (show ¬((l.length == 0) = true) by simp only [beq_iff_eq]; omega)]
+  rw [ite_eq_right (show ¬ ((k : Int) < 0) by omega)]
+  rw [ite_eq_right (show ¬((decide ((k : Int) < 0) || decide ((k : Int) ≥ (↑l.length : Int))) = true) by simp only [decide_eq_true_eq, Bool.or_eq_true]; omega)]
   rw [show ((k : Int)).toNat = k by simp]
   simp [getElem!_def, List.getElem?_eq_getElem h]
 

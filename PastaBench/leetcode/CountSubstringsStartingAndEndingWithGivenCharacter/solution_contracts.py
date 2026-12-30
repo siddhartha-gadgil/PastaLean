@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def countSubstrings(s: str, c: str) -> int:
     Requires(len(c) > 0)

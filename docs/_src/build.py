@@ -49,6 +49,11 @@ NAV = [
         ("Twins and trust", "proving/trust", []),
         ("When a proof fails", "proving/failures", []),
     ]),
+    ("Lean to Python", [
+        ("What the FFI does", "ffi", []),
+        ("PastaFFI", "ffi/pastaffi", []),
+        ("Nerodia", "ffi/nerodia", []),
+    ]),
     ("Reference", [
         ("Libraries", "libraries", []),
         ("Refute", "refute", []),
@@ -295,7 +300,7 @@ pastalean run your_program.py &lt; input.txt</code></pre>
 <p>Those two outputs disagreeing is the single most useful bug report you can send.</p>
 
 <h2>Add contracts and prove</h2>
-<pre><code>from contracts import *
+<pre><code>from pastalean.contracts import *
 
 def clamp(x: int) -> int:
     Requires(True)
@@ -559,7 +564,10 @@ def anchors(body):
         # Verso gives its headings an id of its own; two on one element is invalid HTML and
         # the first wins, so drop Verso's rather than emit both.
         attrs = re.sub(r'\s+id="[^"]*"', "", attrs)
-        return f'<h{lvl} id="{anchor}"{attrs}>{text}</h{lvl}>'
+        # The link's own text is empty, so the search index and the right rail stay clean; the
+        # mark comes from CSS.
+        link = (f'<a class="hlink" href="#{anchor}" aria-label="Link to this section"></a>')
+        return f'<h{lvl} id="{anchor}"{attrs}>{text}{link}</h{lvl}>'
     return re.sub(r"<h([23])([^>]*)>(.*?)</h\1>", add, body, flags=re.S)
 
 
@@ -659,8 +667,71 @@ SHELL = """<!DOCTYPE html>
   <main>{main}</main>
   <aside class="rail">{rail}</aside>
 </div>
+<script>
+  // The sidebar is its own scroller, so a page change would otherwise send it back to the top.
+  (function () {{
+    var toc = document.querySelector('aside.toc');
+    if (!toc) return;
+    var KEY = 'pastalean-docs-toc-scroll', saved = null;
+    try {{ saved = sessionStorage.getItem(KEY); }} catch (e) {{}}
+    if (saved !== null) toc.scrollTop = parseInt(saved, 10) || 0;
+    var here = toc.querySelector('a.here');
+    // Centre the current page when the restored position would leave it off screen.
+    if (here && (here.offsetTop < toc.scrollTop ||
+                 here.offsetTop + here.offsetHeight > toc.scrollTop + toc.clientHeight)) {{
+      toc.scrollTop = here.offsetTop - toc.clientHeight / 2;
+    }}
+    var save = function () {{
+      try {{ sessionStorage.setItem(KEY, String(toc.scrollTop)); }} catch (e) {{}}
+    }};
+    toc.addEventListener('scroll', save, {{passive: true}});
+    addEventListener('pagehide', save);
+  }})();
+</script>
 {footer}
 <script>window.versoDocsUrl="{r}assets/verso/verso-docs.json";</script>
+<script>
+  // A copy button on every code block. Runs before the Verso hover scripts, so the wrapper it
+  // adds is in place by the time tooltips are attached.
+  (function () {{
+    var blocks = document.querySelectorAll('main pre, main code.hl.lean.block');
+    Array.prototype.forEach.call(blocks, function (block) {{
+      var wrap = document.createElement('div');
+      wrap.className = 'codebox';
+      block.parentNode.insertBefore(wrap, block);
+      wrap.appendChild(block);
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'copybtn';
+      btn.textContent = 'Copy';
+      btn.setAttribute('aria-label', 'Copy this code');
+      btn.addEventListener('click', function () {{
+        // Verso puts hover text and tactic states inside the block; they are not part of the code.
+        var clone = block.cloneNode(true);
+        Array.prototype.forEach.call(
+          clone.querySelectorAll('.hover-info, .tactic-state'),
+          function (n) {{ n.parentNode.removeChild(n); }});
+        var text = clone.textContent.replace(/\\s+$/, '');
+        var done = function (ok) {{
+          btn.textContent = ok ? 'Copied' : 'Failed';
+          setTimeout(function () {{ btn.textContent = 'Copy'; }}, 1200);
+        }};
+        if (navigator.clipboard && navigator.clipboard.writeText) {{
+          navigator.clipboard.writeText(text).then(
+            function () {{ done(true); }}, function () {{ done(false); }});
+          return;
+        }}
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        try {{ done(document.execCommand('copy')); }} catch (e) {{ done(false); }}
+        document.body.removeChild(ta);
+      }});
+      wrap.appendChild(btn);
+    }});
+  }})();
+</script>
 <script src="{r}assets/verso/popper.min.js"></script>
 <script src="{r}assets/verso/tippy-bundle.umd.min.js"></script>
 <script src="{r}assets/verso/verso-hover.js"></script>

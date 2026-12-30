@@ -1,5 +1,5 @@
 # CONTRACTS COPY of `heapq_core.py` beside this file. The twelve CPython functions below are that
-# file unchanged; what is added is `from contracts import *`, the predicates, the `Requires`/
+# file unchanged; what is added is `from pastalean.contracts import *`, the predicates, the `Requires`/
 # `Ensures` lines, and `heapsort` (the driver from the `heapq` module docstring, as a loop rather
 # than a comprehension, since the comprehension mutates the list it is iterating over). Nothing
 # else may be edited here -- the Lean is generated from this, and only proof BODIES are hand-written.
@@ -8,7 +8,7 @@
 # tags, which is Python raising `TypeError` on `1 < "a"` -- so without it `heapify` is FALSE:
 # `[1, "a"]` sifts to `["a", 1]`, and `"a" <= 1` does not hold. The pushed item is INSIDE the
 # requirement for the same reason: `heappush([1], "a")` leaves `[1, "a"]`, which is not a heap.
-from contracts import *
+from pastalean.contracts import *
 
 
 def is_heap(h):

@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 # Running maximum over a non-empty list. Monotone invariant: the running max never drops below

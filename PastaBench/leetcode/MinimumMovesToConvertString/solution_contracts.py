@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def minimumMoves(s: str) -> int:
     Ensures(Result() >= 0)

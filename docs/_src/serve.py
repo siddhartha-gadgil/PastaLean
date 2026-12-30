@@ -59,7 +59,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return p if p.is_file() and p.suffix == ".html" else None
 
     def log_message(self, fmt, *args):
-        if "__built" not in (args[0] if args else ""):
+        # log_error passes an HTTPStatus here, so coerce before the substring test.
+        if "__built" not in (str(args[0]) if args else ""):
             super().log_message(fmt, *args)
 
 

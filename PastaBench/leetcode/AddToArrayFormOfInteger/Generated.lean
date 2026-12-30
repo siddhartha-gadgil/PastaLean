@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def addToArrayForm(num: List[int], k: int) -> List[int]:
     Requires(len(num) >= 1)

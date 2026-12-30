@@ -1,6 +1,6 @@
 # The postcondition reads a local (`r`), which the checker cannot see after the call: refute checks it
 # in a copy of the function that returns the postcondition at each `return` (`pl_post_isqrt`).
-from contracts import *
+from pastalean.contracts import *
 
 
 def isqrt(n: int) -> int:

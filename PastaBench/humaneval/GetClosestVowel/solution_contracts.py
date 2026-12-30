@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def get_closest_vowel(word: str):

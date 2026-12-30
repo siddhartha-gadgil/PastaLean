@@ -264,6 +264,48 @@ html[data-theme="dark"] .links a.primary { color:#08121a; }
 @media (max-width:860px)  { .shell { grid-template-columns:minmax(0,1fr); } .toc { display:none; }
                             main { padding:2rem 1.25rem 4rem; } .metanav { display:none; } }
 
+/* ---------- a repository file, collapsed ---------- */
+.srcfile { margin:0 0 1.3rem; border:1px solid var(--line); border-radius:6px;
+           background:var(--surface); }
+.srcfile > summary {
+  list-style:none; cursor:pointer; position:relative; display:block;
+  font-family:var(--mono); font-size:12.5px; color:var(--muted);
+  padding:.5rem 2rem .5rem 1rem;
+}
+.srcfile > summary::-webkit-details-marker { display:none; }
+.srcfile > summary:hover { color:var(--ink); }
+.srcfile > summary::after {
+  content:""; position:absolute; right:.9rem; top:.95em;
+  width:5px; height:5px; border-right:1.4px solid var(--faint);
+  border-bottom:1.4px solid var(--faint); transform:rotate(-45deg);
+  transition:transform .15s ease; pointer-events:none;
+}
+.srcfile[open] > summary::after { transform:rotate(45deg); top:.8em; }
+.srcfile[open] > summary { border-bottom:1px solid var(--line); }
+.srcfile .codebox { margin:0; }
+.srcfile pre { margin:0; border:0; border-radius:0 0 6px 6px; }
+
+/* ---------- a heading's own link ---------- */
+h2, h3 { scroll-margin-top:calc(var(--header) + 1rem); }
+.hlink {
+  margin-left:.4rem; font-family:var(--mono); font-weight:400; font-size:.7em;
+  color:var(--faint); opacity:0; transition:opacity .12s ease; text-decoration:none;
+}
+.hlink::after { content:"#"; }
+h2:hover > .hlink, h3:hover > .hlink, .hlink:focus-visible { opacity:1; }
+.hlink:hover { color:var(--accent); }
+
+/* ---------- copy button on every code block ---------- */
+.codebox { position:relative; }
+.codebox > .copybtn {
+  position:absolute; top:.4rem; right:.4rem; z-index:2;
+  font-family:var(--mono); font-size:11px; line-height:1; color:var(--muted);
+  background:var(--bg); border:1px solid var(--line); border-radius:4px;
+  padding:.3rem .45rem; cursor:pointer; opacity:0; transition:opacity .12s ease;
+}
+.codebox:hover > .copybtn, .codebox > .copybtn:focus-visible { opacity:1; }
+.codebox > .copybtn:hover { color:var(--ink); border-color:var(--faint); }
+
 /* ---------- collapsible sidebar groups ---------- */
 .toc li.dd > details > summary {
   list-style:none; cursor:pointer; position:relative; display:block;

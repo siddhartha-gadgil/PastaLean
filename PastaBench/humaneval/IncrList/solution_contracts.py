@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def incr_list(l: list[int]) -> list[int]:

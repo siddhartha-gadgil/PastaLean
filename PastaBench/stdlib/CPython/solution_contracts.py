@@ -7,7 +7,7 @@ of straight-line assignments to bare names only:
     if ...: lo = mid + 1   ->  ternary assignment
     parameters as loop state -> copied into locals, every loop variable initialised before the loop
 """
-from contracts import *
+from pastalean.contracts import *
 
 
 def gcd(a: int, b: int) -> int:

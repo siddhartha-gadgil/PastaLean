@@ -42,7 +42,7 @@ def expect_warn(name: str, source: str, kind: str) -> None:
         FAILURES.append(f"{name}: expected warning kind {kind!r}, got {sorted(kinds)}")
 
 
-PREAMBLE = "from contracts import *\n\n\n"
+PREAMBLE = "from pastalean.contracts import *\n\n\n"
 
 # -- static gates ------------------------------------------------------------------------------
 

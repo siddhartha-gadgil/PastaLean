@@ -1,0 +1,7 @@
+.lake/
+build/
+dist/
+*.so
+*.egg-info/
+__pycache__/
+PastaFFI/Gen/

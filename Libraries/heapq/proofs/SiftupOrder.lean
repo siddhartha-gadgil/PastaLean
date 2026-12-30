@@ -79,13 +79,13 @@ private theorem su_step {h : List αₚ} {lo p cp : Int} {heap : List αₚ} {po
   · intro _ c hc0 hcn hpc
     have hcch : ch < c := by unfold par at hpc; omega
     rw [hparch, getItem_setItem hpos0 hposlen hpos0 hposlen _,
-        getItem_setItem hpos0 hposlen hc0 (by omega) _, if_pos rfl, if_neg (by omega)]
+        getItem_setItem hpos0 hposlen hc0 (by omega) _, ite_eq_left rfl, ite_eq_right (by omega)]
     have := hE c (by omega) hcn (by omega) (by rw [hpc]; omega) (by rw [hpc]; omega)
     rwa [hpc] at this
   · intro hlp
     have hpp0 : 0 ≤ par p := by omega
     have hpplt : par p < p := by unfold par at hpp0 ⊢; omega
-    rw [getItem_setItem hpos0 hposlen hpp0 (by omega) _, if_neg (by omega)]
+    rw [getItem_setItem hpos0 hposlen hpp0 (by omega) _, ite_eq_right (by omega)]
     exact hG hlp
 
 /-- Refilling the leaf and handing the result to `_siftdown`. -/
@@ -109,12 +109,12 @@ private theorem su_exit {h : List αₚ} {lo p : Int} {heap : List αₚ} {pos :
     have hpcpos : par i ≠ pos := fun hc => by
       rcases (par_eq_iff hpos0 (by omega)).mp hc with h1 | h1 <;> omega
     rw [getItem_setItem hpos0 hposlen (par_nonneg hi0) (by omega) _,
-        getItem_setItem hpos0 hposlen (by omega) (by omega) _, if_neg hpcpos, if_neg hich]
+        getItem_setItem hpos0 hposlen (by omega) (by omega) _, ite_eq_right hpcpos, ite_eq_right hich]
     exact hE i hi0 (by omega) hich hpcpos hpi
   · intro hlp
     have hpplt : par p < p := par_lt' hp0
     rw [getItem_setItem hpos0 hposlen (by omega) (by omega) _,
-        getItem_setItem hpos0 hposlen hpos0 hposlen _, if_neg (by omega), if_pos rfl]
+        getItem_setItem hpos0 hposlen hpos0 hposlen _, ite_eq_right (by omega), ite_eq_left rfl]
     exact hG hlp
 
 private theorem siftupF_spec (h : List αₚ) (lo p : Int) :
@@ -221,7 +221,7 @@ private theorem setRoot_isHeap {d : List αₚ} {v : αₚ} (hh : IsHeap d) (hne
   have hpilt : par i < i := par_lt hi0
   rw [length_setItem (by norm_num) hne] at hin
   rw [getItem_setItem (by norm_num) hne (par_nonneg hi0) (by omega) v,
-      getItem_setItem (by norm_num) hne (by omega) hin v, if_neg hpi, if_neg hi]
+      getItem_setItem (by norm_num) hne (by omega) hin v, ite_eq_right hpi, ite_eq_right hi]
   exact hh i hi0 hin
 
 theorem heapreplace_isHeap {h : List αₚ} {x : αₚ}

@@ -1,5 +1,5 @@
 # Typed stub of PastaLean's contract DSL (`Libraries/passta`), so other checkers resolve
-# `from contracts import *` in the benchmark corpus.
+# `from pastalean.contracts import *` in the benchmark corpus.
 from typing import Any
 
 def Requires(cond: bool) -> None: ...

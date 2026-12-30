@@ -17,7 +17,7 @@ from .toplevel_state import (
     set_library_mutator_members,
     _MUTATING_METHODS,
 )
-from .contract_passta import CONTRACT_FUNCS as PASSTA_STAR_MEMBERS
+from ..contracts import CONTRACT_FUNCS as PASSTA_STAR_MEMBERS, MARKER_MODULES
 from .stateful_iter import rewrite_stateful_iterators, resolve_call_only_aliases
 from ..backend import LeanBackendClient
 from ..paths import LIBRARIES_DIR, REPO_ROOT
@@ -35,12 +35,11 @@ def get_supported_libraries():
 
 SUPPORTED_LIBRARY_IMPORTS = get_supported_libraries()
 
-# Backwards-compatible Python module names for the PASSTA contract shim. The Lean library lives
-# under `Libraries/passta`, while Python examples may import `contracts` or `contract_passta`.
-LIBRARY_IMPORT_ALIASES = {
-    "contracts": "passta",
-    "contract_passta": "passta",
-}
+# Python module names for the PASSTA contract vocabulary, mapped to the Lean library that backs
+# them (`Libraries/passta`). `pastalean.contracts` is the canonical spelling; the bare `contracts`
+# and `contract_passta` names are kept working for existing sources. A dotted key matches the whole
+# module name, an undotted one matches a module's root package.
+LIBRARY_IMPORT_ALIASES = {name: "passta" for name in MARKER_MODULES}
 
 # Type-only / compile-time modules: they contribute nothing at runtime (their names live in
 # annotations, which the type-alias erasure pass above normalises to builtin generics). They are neither
@@ -90,8 +89,10 @@ def _supported_library_root(module_name):
     e.g. `scipy.special` -> `scipy`, `numpy` -> `numpy`, `os.path` -> None."""
     if not isinstance(module_name, str) or not module_name:
         return None
-    root = module_name.split(".")[0]
-    root = LIBRARY_IMPORT_ALIASES.get(root, root)
+    root = LIBRARY_IMPORT_ALIASES.get(module_name)
+    if root is None:
+        root = module_name.split(".")[0]
+        root = LIBRARY_IMPORT_ALIASES.get(root, root)
     return root if root in SUPPORTED_LIBRARY_IMPORTS else None
 
 COMMENT_PLACEHOLDER_RE = re.compile(
@@ -242,8 +243,8 @@ def _crossfile_import_lines(body):
                     continue
                 # Skip library modules (reached as `Libraries.math.…`) and foreign ones (`random`
                 # has no Lean module; emitting `import Random` breaks the file).
-                top = module_name.split(".")[0]
-                if top in SUPPORTED_LIBRARY_IMPORTS or top in TYPE_ONLY_IMPORTS:
+                if (_supported_library_root(module_name) is not None
+                        or module_name.split(".")[0] in TYPE_ONLY_IMPORTS):
                     continue
                 if alias_node.get("foreign"):
                     continue

@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 
 def sum_to_n(n: int):
@@ -51,7 +50,7 @@ theorem sum_to_n_correct : ∀ (n : Int), n ≥ (0 : Int) → (2 : Int) *ₚ sum
   obtain ⟨k, hk⟩ := (Int.even_mul_succ_self n).two_dvd
   have hc : (n + 1) * n = 2 * k := by rw [mul_comm]; exact hk
   simp only [sum_to_n, taste_ingr, PastaLean.pyFloorDiv, PyFloorDiv.floorDiv]
-  rw [if_neg (by decide), hc, Int.mul_fdiv_cancel_left k (by decide)]
+  rw [ite_eq_right (by decide), hc, Int.mul_fdiv_cancel_left k (by decide)]
   omega
 
 

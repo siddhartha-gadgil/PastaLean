@@ -5,7 +5,6 @@ open PastaLean
 open Libraries
 open Std.Do
 set_option linter.all false
-set_option mvcgen.warning false
 set_option maxHeartbeats 800000
 namespace PastaBench.leetcode.CountSubstringsStartingAndEndingWithGivenCharacter
 
@@ -24,7 +23,7 @@ theorem countSubstrings_correct :
   intro s c cnt hc
   clear cnt
   simp only [countSubstrings, pyFloorDiv, PyFloorDiv.floorDiv, PyHAdd.hAdd, PyHSub.hSub, PyHMul.hMul]
-  rw [if_neg (by decide)]
+  rw [ite_eq_right (by decide)]
   generalize pyCount s c = k
   have hev : (2:Int) ∣ k * (k - 1) := by
     have h := Int.even_mul_succ_self (k - 1)

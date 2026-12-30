@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 from typing import *
 
 def count_nums(arr: List[int]):

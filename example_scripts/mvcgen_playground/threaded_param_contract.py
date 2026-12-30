@@ -2,7 +2,7 @@
 # (`annotate_threaded_params`), so its result is the tuple `(value, …mutated)` — and `Result()` names
 # the FIRST component, not the whole tuple. `buildMonadicSpec` used to bind `⇓result => …` against
 # the tuple, which made every generated spec on such a function ill-typed.
-from contracts import *
+from pastalean.contracts import *
 from typing import List
 
 

@@ -1,5 +1,5 @@
 from typing import *
-from contracts import *
+from pastalean.contracts import *
 
 def get_row(lst: List[List[int]], x: int):
     """

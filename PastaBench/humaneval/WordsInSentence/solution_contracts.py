@@ -1,5 +1,5 @@
 from typing import *
-from contracts import *
+from pastalean.contracts import *
 
 
 def is_prime(a):

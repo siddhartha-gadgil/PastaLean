@@ -58,4 +58,26 @@ meta def text : CodeBlockExpander
   | _, str => do
     return #[← ``(Verso.Doc.Block.code $(Lean.quote str.getVersoCodeBlock))]
 
+/-- Reads the file at a repo-relative path and emits its path followed by its contents, which
+`docs/_src/from_verso.py` turns into a collapsed `<details>`. A missing path fails the build.
+Note that Lake does not treat the file as an input to this module, so editing it alone does not
+re-elaborate the page. -/
+meta def fileSource (what : String) : CodeBlockExpander
+  | _, str => do
+    let path := str.getVersoCodeBlock.trimAscii.copy
+    unless ← System.FilePath.pathExists path do
+      throwError "{what} source: no such file: {path}"
+    let body ← IO.FS.readFile path
+    return #[← ``(Verso.Doc.Block.code $(Lean.quote (path ++ "\n" ++ body)))]
+
+/-- A Python file of the repository, shown behind a toggle that starts closed. The block holds
+one repo-relative path and nothing else. -/
+@[code_block_expander sourcePython]
+meta def sourcePython : CodeBlockExpander := fileSource "python"
+
+/-- A Lean file of the repository, shown behind a toggle that starts closed. The block holds one
+repo-relative path and nothing else. -/
+@[code_block_expander sourceLean]
+meta def sourceLean : CodeBlockExpander := fileSource "lean"
+
 end Site

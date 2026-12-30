@@ -75,7 +75,7 @@ A postcondition that is simply false. Integer division rounds toward negative in
 nothing stops the average of a list of integers from being negative.
 
 ```python
-from contracts import *
+from pastalean.contracts import *
 
 
 def average(values: list[int]) -> int:

@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def isSameAfterReversals(num: int) -> bool:
     Requires(num >= 0)

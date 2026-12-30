@@ -30,7 +30,7 @@ theorem pyAll_map_iff {β : Type} {xs : List β} {f : β → Bool} :
 
 theorem floorDiv_par {i : Int} (hi : 0 < i) : pyFloorDiv (i -ₚ (1 : Int)) (2 : Int) = par i := by
   rw [pySub_int]
-  simp only [pyFloorDiv, PyFloorDiv.floorDiv, par, if_neg (by decide : ¬ ((2 : Int) == 0) = true)]
+  simp only [pyFloorDiv, PyFloorDiv.floorDiv, par, ite_eq_right (by decide : ¬ ((2 : Int) == 0) = true)]
   rw [Int.fdiv_eq_ediv_of_nonneg _ (by omega)]
 
 theorem exists_index_of_mem {xs : List αₚ} {a : αₚ} (ha : a ∈ xs) :
@@ -87,7 +87,7 @@ theorem perm_of_perm {a b : List αₚ} (h : a ~ b) : Converted.perm a b = true 
     have : (pyLen a : Int) = pyLen b := by rw [pyLen_list, pyLen_list, h.length_eq]
     simp [this]
   unfold Converted.perm
-  rw [if_pos (by simp [pyTruthy, PyTruthy.truthy, hlen] : pyTruthy (pyLen a == pyLen b) = true)]
+  rw [ite_eq_left (by simp [pyTruthy, PyTruthy.truthy, hlen] : pyTruthy (pyLen a == pyLen b) = true)]
   show pyAll (List.map (fun x => pyCount a x == pyCount b x) (pyIter a)) = true
   rw [show pyIter a = a from rfl, pyAll_map_iff]
   intro x _
@@ -136,7 +136,7 @@ theorem perm_iff {a b : List αₚ} : Converted.perm a b = true ↔ a ~ b := by
   intro H
   unfold Converted.perm at H
   by_cases hl : pyTruthy (pyLen a == pyLen b) = true
-  · rw [if_pos hl] at H
+  · rw [ite_eq_left hl] at H
     have hlen : a.length = b.length := by
       simp only [pyTruthy, PyTruthy.truthy, beq_iff_eq, pyLen_list] at hl
       exact_mod_cast hl
@@ -146,7 +146,7 @@ theorem perm_iff {a b : List αₚ} : Converted.perm a b = true ↔ a ~ b := by
       simp only [pyCount, PyCount.pyCount, pyListCount, PyListCount, beq_iff_eq] at this
       omega
     exact (List.subperm_ext_iff.mpr hcount).perm_of_length_le (by omega)
-  · rw [if_neg hl] at H
+  · rw [ite_eq_right hl] at H
     exact absurd (by simp [pyTruthy, PyTruthy.truthy, H]) hl
 
 end Libraries.heapq

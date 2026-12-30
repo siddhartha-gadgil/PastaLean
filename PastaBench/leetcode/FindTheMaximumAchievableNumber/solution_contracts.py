@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def theMaximumAchievableX(num: int, t: int) -> int:
     Requires(t >= 0)

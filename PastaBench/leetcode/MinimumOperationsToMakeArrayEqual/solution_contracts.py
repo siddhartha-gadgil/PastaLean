@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def minOperations(n: int) -> int:
     Requires(n >= 0)

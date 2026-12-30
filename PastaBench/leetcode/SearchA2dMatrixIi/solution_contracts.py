@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def searchMatrix(matrix: List[List[int]], target: int) -> bool:
     Requires(len(matrix) == 0 or all(len(row) == len(matrix[0]) for row in matrix))

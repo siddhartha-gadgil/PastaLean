@@ -1,0 +1,20 @@
+# Standalone from the root package on purpose: nothing in the root `lakefile.toml`
+# requires Nerodia, so PastaLean builds and runs without a Python toolchain.
+name = "pasta-ffi"
+defaultTargets = ["PastaFFI"]
+# Share the root workspace's packages, so Mathlib is cloned and built once.
+packagesDir = "../../.lake/packages"
+# PastaLean's sources are not module-system files, and a `module` file cannot import one.
+allowNonModules = true
+
+[[lean_lib]]
+name = "PastaFFI"
+
+[[require]]
+name = "nerodia"
+scope = "leanprover"
+rev = "release/lean-v4.37"
+
+[[require]]
+name = "PastaLean"
+path = "../.."

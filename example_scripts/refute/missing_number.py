@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 # README's false postcondition: it holds only for an arithmetic progression missing one term, which

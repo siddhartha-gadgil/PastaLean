@@ -23,7 +23,7 @@ variable {αₚ : Type} [Ord αₚ] [Inhabited αₚ] [DecidableEq αₚ] [Pasta
 
 
 -- CONTRACTS COPY of `heapq_core.py` beside this file. The twelve CPython functions below are that
--- file unchanged; what is added is `from contracts import *`, the predicates, the `Requires`/
+-- file unchanged; what is added is `from pastalean.contracts import *`, the predicates, the `Requires`/
 -- `Ensures` lines, and `heapsort` (the driver from the `heapq` module docstring, as a loop rather
 -- than a comprehension, since the comprehension mutates the list it is iterating over). Nothing
 -- else may be edited here -- the Lean is generated from this, and only proof BODIES are hand-written.

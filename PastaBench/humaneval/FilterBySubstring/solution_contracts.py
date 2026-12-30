@@ -1,5 +1,5 @@
 from typing import List
-from contracts import *
+from pastalean.contracts import *
 
 
 def filter_by_substring(strings: List[str], substring: str) -> List[str]:

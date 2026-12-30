@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def nextGreaterElement(nums1: List[int], nums2: List[int]) -> List[int]:
     Requires(len(set(nums1)) == len(nums1))

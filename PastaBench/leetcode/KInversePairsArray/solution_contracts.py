@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def kInversePairs(n: int, k: int) -> int:
     Requires(n >= 0)

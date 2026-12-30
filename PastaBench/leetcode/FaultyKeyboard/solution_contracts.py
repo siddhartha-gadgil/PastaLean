@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def finalString(s: str) -> str:
     Ensures(all(c != 'i' for c in Result()))

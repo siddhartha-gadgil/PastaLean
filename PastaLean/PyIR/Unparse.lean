@@ -133,7 +133,7 @@ private def legalDotted (cfg : Config) (n : String) : String :=
 
 private def hex2 (n : Nat) : String :=
   let digit (k : Nat) : Char := "0123456789abcdef".toList.getD k '0'
-  String.mk [digit (n / 16 % 16), digit (n % 16)]
+  String.ofList [digit (n / 16 % 16), digit (n % 16)]
 
 /-- Escape one character for a `"`-delimited Python string literal. A bare `'` is left alone: an
 f-string expression may not contain a backslash before Python 3.12, and an apostrophe inside an
@@ -205,7 +205,7 @@ private def unaryOpSym : String → Option String
   | "neg" => some "-" | "pos" => some "+" | "not" => some "not " | "invert" => some "~"
   | _ => none
 
-private def pad (ind : Nat) : String := String.mk (List.replicate (4 * ind) ' ')
+private def pad (ind : Nat) : String := String.ofList (List.replicate (4 * ind) ' ')
 
 /-! ### The renderer -/
 
@@ -702,7 +702,7 @@ partial def renderStmt (cfg : Config) (ind : Nat) (j : Json) : Except String (Ar
         match fieldStr? a "asname" with
         | some asn => return n ++ " as " ++ legal cfg asn
         | none => return n
-      let dots := String.mk (List.replicate level '.')
+      let dots := String.ofList (List.replicate level '.')
       return #[ip ++ "from " ++ dots ++ modName ++ " import " ++ ", ".intercalate names.toList]
   | "FunctionDef" =>
       let some nm := fieldStr? j "name" | .error "unparse: FunctionDef without 'name'"

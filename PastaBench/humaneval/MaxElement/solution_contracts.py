@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def max_element(l: list):

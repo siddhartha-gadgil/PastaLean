@@ -124,7 +124,7 @@ theorem getItem_eq_getElem {xs : List αₚ} {i : Int} (h0 : 0 ≤ i) (h1 : i < 
   have hneg : ¬ (i < 0) := by omega
   have hlen : xs.length ≠ 0 := by omega
   simp [pyGetItem, PyGetItem.getItem, pyListGetItem, hneg, hlen]
-  rw [if_neg (by omega)]
+  rw [ite_eq_right (by omega)]
   cases hx : xs[i.toNat]? with
   | none => simp [List.getElem?_eq_none_iff] at hx; omega
   | some v => simp [hx]
@@ -146,7 +146,7 @@ theorem popRest_eq (xs : List αₚ) : pyPopRest xs = xs.dropLast := by
   · have hi : pyPopIndex (x :: t).length (-1) = (t.length : Int) := by
       simp [pyPopIndex]
     simp only [pyPopRest, PyPopRestSeq.popRestAt, hi]
-    rw [if_pos (by constructor <;> simp)]
+    rw [ite_eq_left (by constructor <;> simp)]
     rw [List.dropLast_eq_eraseIdx (i := t.length) (by simp)]
     simp
 
@@ -158,7 +158,7 @@ theorem popValue_eq (xs : List αₚ) (hne : xs ≠ []) :
   · have hi : pyPopIndex (x :: t).length (-1) = (t.length : Int) := by
       simp [pyPopIndex]
     simp only [pyPopValue, PyPopValSeq.popValAt, hi]
-    rw [if_pos (by constructor <;> simp)]
+    rw [ite_eq_left (by constructor <;> simp)]
     rw [List.getLast_eq_getElem, List.getElem!_eq_getElem?_getD]
     simp only [Int.toNat_natCast]
     rw [List.getElem?_eq_getElem (by simp)]
@@ -169,7 +169,7 @@ theorem popValue_getItem {xs : List αₚ} (hne : 0 < xs.length) :
     pyPopValue xs = pyGetItem xs ((xs.length : Int) - 1) := by
   have hi : pyPopIndex xs.length (-1) = (xs.length : Int) - 1 := by simp [pyPopIndex]; omega
   simp only [pyPopValue, PyPopValSeq.popValAt, hi]
-  rw [if_pos (by omega), getItem_eq_getElem (by omega) (by omega)]
+  rw [ite_eq_left (by omega), getItem_eq_getElem (by omega) (by omega)]
 
 /-- Dropping the last element does not move the slots before it. -/
 theorem getItem_dropLast {xs : List αₚ} {i : Int} (h0 : 0 ≤ i)

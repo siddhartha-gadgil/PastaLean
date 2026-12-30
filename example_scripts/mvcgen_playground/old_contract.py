@@ -1,7 +1,7 @@
 # `Old(p)` is a mutated parameter's value on ENTRY. Without it a postcondition could only read the
 # EXIT value (the bare name), so no claim RELATING the two — "one longer than it was", "the same
 # elements" — could be stated at all, and a mutator's whole contract had to stay hand-written.
-from contracts import *
+from pastalean.contracts import *
 from typing import List
 
 

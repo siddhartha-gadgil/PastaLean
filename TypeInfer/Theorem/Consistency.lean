@@ -47,16 +47,19 @@ theorem all_zip_comm (f : PyType → PyType → Bool) : ∀ (as bs : List PyType
 drives `beq.induct` and closes the single `_, _ => false` catch-all by casing the two constructors (the
 mismatch makes both sides `false`). -/
 
+-- The shared branch runs over every `induct` case at once, and `simp_all` closes some of
+-- them outright. `all_goals` is needed for the rest, which the linter cannot see.
+set_option linter.unusedTactic false in
 theorem beq_comm (a b : PyType) : beq a b = beq b a := by
   induction a, b using PyType.beq.induct with
   | case15 x y => cases x <;> cases y <;> simp_all [beq]
   | _ =>
-    simp_all only [beq] <;>
-    first
-    | rfl
-    | grind
-    | (simp only [List.all_subtype, List.unattach_attach]
-       rw [all_zip_comm _ _ _ (by assumption)]; grind)
+    simp_all only [beq]
+    -- `all_goals`, not `<;>`: `simp_all` already closes some of the cases outright.
+    all_goals first
+      | grind
+      | (simp only [List.all_subtype, List.unattach_attach]
+         rw [all_zip_comm _ _ _ (by assumption)]; grind)
 
 
 /-! ### `consistent` is a gradual-typing consistency relation -/
@@ -88,17 +91,18 @@ theorem consistent_refl : (a : PyType) → consistent a a = true
 whose type we could not determine may flow anywhere. -/
 theorem consistent_unknown (a : PyType) : consistent .unknown a = true := by cases a <;> simp [consistent]
 
+-- The shared branch runs over every `induct` case at once, and `simp_all` closes some of
+-- them outright. `all_goals` is needed for the rest, which the linter cannot see.
+set_option linter.unusedTactic false in
 theorem consistent_symm (a b : PyType) : consistent a b = consistent b a := by
   induction a, b using PyType.consistent.induct with
-  | case19 a b => cases a <;> cases b <;> simp_all [consistent, beq] <;> grind
+  | case19 a b => cases a <;> cases b <;> simp_all [consistent, beq]; grind
   | _ =>
-    simp_all [consistent, beq_comm, consistent_any_l, consistent_any_r, consistent_unknown,
-      consistent_unknown_r] <;>
-    first
-    | rfl
-    | (simp only [List.all_subtype, List.unattach_attach]
+    simp_all [consistent, consistent_any_l, consistent_any_r, consistent_unknown,
+      consistent_unknown_r]
+    all_goals
+      (simp only [List.all_subtype, List.unattach_attach]
        rw [all_zip_comm _ _ _ (by assumption)]; grind)
-    | grind
 
 --------------------------------------- LANDMARK ---------------------------------------
 /-- Consistency is **not transitive** — the property that separates gradual typing from subtyping.

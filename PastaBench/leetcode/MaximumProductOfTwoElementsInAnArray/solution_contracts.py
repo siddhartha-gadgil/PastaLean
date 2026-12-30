@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def maxProduct(nums: List[int]) -> int:
     # The function computes the maximum product of (n-1)*(m-1) for any two distinct elements

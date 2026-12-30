@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def count_upper(s):
     """

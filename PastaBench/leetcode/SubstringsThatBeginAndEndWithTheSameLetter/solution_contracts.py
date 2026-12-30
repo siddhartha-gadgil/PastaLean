@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 import collections
 from collections import Counter
 

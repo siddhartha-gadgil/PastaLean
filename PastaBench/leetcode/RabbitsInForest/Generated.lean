@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def numRabbits(answers: List[int]) -> int:
     Requires(all(a >= 0 for a in answers))

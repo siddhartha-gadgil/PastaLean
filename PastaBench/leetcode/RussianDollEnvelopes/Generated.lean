@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def maxEnvelopes(envelopes: List[List[int]]) -> int:
     Requires(len(envelopes) > 0)

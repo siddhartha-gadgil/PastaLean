@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def any_int(x, y, z):
     '''

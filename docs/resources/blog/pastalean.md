@@ -206,7 +206,7 @@ HumanEval 85 — *add the even elements at odd indices* — with its specificati
 Python:
 
 ```python
-from contracts import *
+from pastalean.contracts import *
 
 def add(lst):
     Requires(len(lst) > 0)
@@ -389,7 +389,7 @@ because it compiles.
 
 ```python
 from typing import *
-from contracts import *
+from pastalean.contracts import *
 
 def count_up_to(n: int):
     """The first n primes less than n."""
@@ -429,7 +429,7 @@ def count_up_to(n: int):
 <h4>1 &middot; The Python, carrying its contract</h4>
 
 ```python
-from contracts import *
+from pastalean.contracts import *
 
 def double_the_difference(lst):
     '''Sum of squares of the odd numbers in lst; negatives and non-integers are ignored.'''

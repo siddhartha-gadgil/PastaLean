@@ -24,7 +24,7 @@ import collections
 import string
 import math
 import datetime
-from contracts import *
+from pastalean.contracts import *
 from typing import *
 from functools import *
 from collections import *

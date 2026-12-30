@@ -27,6 +27,9 @@ import sys
 from pathlib import Path
 
 CONTRACTS_STUB = Path(__file__).resolve().parent / "contracts.pyi"
+# `pastalean.contracts` is the canonical spelling; the bare name still resolves, and corpus files
+# predating the rename use it.
+STUB_ROOTS = ("pastalean", "contracts")
 
 # The flip for each annotation we mutate. Chosen so the mutant is genuinely ill-typed wherever the
 # slot is used at all: no Python type is both a `str` and an `int`, and neither supports the other's
@@ -68,8 +71,17 @@ def candidates(tree: ast.AST) -> list[tuple[ast.expr, str, str]]:
     return out
 
 
+def _install_stub(d: Path) -> None:
+    """Puts the contracts stub where a checker will find it, under both spellings."""
+    shutil.copy(CONTRACTS_STUB, d / "contracts.pyi")
+    pkg = d / "pastalean"
+    pkg.mkdir(exist_ok=True)
+    (pkg / "__init__.pyi").write_text("")
+    shutil.copy(CONTRACTS_STUB, pkg / "contracts.pyi")
+
+
 def self_contained(tree: ast.AST) -> bool:
-    """Every import is stdlib or the stubbed `contracts` module (no relative imports)."""
+    """Every import is stdlib or the stubbed contracts module (no relative imports)."""
     for n in ast.walk(tree):
         if isinstance(n, ast.Import):
             roots = [a.name.split(".")[0] for a in n.names]
@@ -79,7 +91,7 @@ def self_contained(tree: ast.AST) -> bool:
             roots = [(n.module or "").split(".")[0]]
         else:
             continue
-        if any(r != "contracts" and r not in sys.stdlib_module_names for r in roots):
+        if any(r not in STUB_ROOTS and r not in sys.stdlib_module_names for r in roots):
             return False
     return True
 
@@ -117,7 +129,8 @@ def main() -> int:
         d.mkdir(parents=True, exist_ok=True)
         for old in d.glob("*.py*"):
             old.unlink()
-        shutil.copy(CONTRACTS_STUB, d / "contracts.pyi")
+        shutil.rmtree(d / "pastalean", ignore_errors=True)
+        _install_stub(d)
 
     manifest = []
     files = sorted(args.corpus.rglob("*.py")) if args.corpus.is_dir() else [args.corpus]

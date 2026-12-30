@@ -14,7 +14,7 @@ from string import *
 from operator import *
 from math import *
 
-from contracts import *
+from pastalean.contracts import *
 
 def sortByBits(arr: List[int]) -> List[int]:
     Ensures(len(Result()) == len(arr))

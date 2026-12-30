@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -23,7 +22,7 @@ import collections
 import string
 import math
 import datetime
-from contracts import *
+from pastalean.contracts import *
 from typing import *
 from functools import *
 from collections import *

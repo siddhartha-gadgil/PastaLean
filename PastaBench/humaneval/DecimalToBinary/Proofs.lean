@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 def decimal_to_binary(decimal):
     """You will be given a number in decimal form and your task is to convert it to
@@ -107,7 +106,7 @@ theorem slice_drop {α : Type} (l : List α) (k : Int) (hk : 0 ≤ k) :
     pyListSliceStep l (some k) none none = l.drop k.toNat := by
   rw [PastaLean.pyListSliceStep]
   simp only [Option.getD_none, beq_iff_eq, one_ne_zero, if_false, gt_iff_lt, zero_lt_one,
-    ite_true, if_neg (by omega : ¬ k < 0)]
+    ite_true, ite_eq_right (by omega : ¬ k < 0)]
   rw [show (min k (l.length : Int)) = ((min k.toNat l.length : Nat) : Int) by omega,
     slice_go l l.length (l.length + 1) (min k.toNat l.length) (by omega) []]
   simp only [List.reverse_nil, List.nil_append, List.take_length]
@@ -121,7 +120,7 @@ theorem slice_take_drop {α : Type} (l : List α) (a b : Int) (ha : 0 ≤ a) (hb
     pyListSliceStep l (some a) (some b) none = (l.take b.toNat).drop a.toNat := by
   rw [PastaLean.pyListSliceStep]
   simp only [Option.getD_none, beq_iff_eq, one_ne_zero, if_false, gt_iff_lt, zero_lt_one,
-    ite_true, if_neg (by omega : ¬ a < 0), if_neg (by omega : ¬ b < 0)]
+    ite_true, ite_eq_right (by omega : ¬ a < 0), ite_eq_right (by omega : ¬ b < 0)]
   rw [show (min b (l.length : Int)) = ((min b.toNat l.length : Nat) : Int) by omega,
     show (min a (l.length : Int)) = ((min a.toNat l.length : Nat) : Int) by omega,
     slice_go l (min b.toNat l.length) (l.length + 1) (min a.toNat l.length) (by omega) []]
@@ -198,7 +197,7 @@ theorem decimal_to_binary_correct :
       = "0b" ++ String.ofList (Nat.toDigits 2 decimal.natAbs) := by
     rw [show PastaLean.pyBin decimal
         = (if decimal < 0 then "-" else "") ++ "0b"
-            ++ String.ofList (Nat.toDigits 2 decimal.natAbs) from rfl, if_neg hneg]
+            ++ String.ofList (Nat.toDigits 2 decimal.natAbs) from rfl, ite_eq_right hneg]
     simp
   have hpay : PastaLean.pySlice (PastaLean.pyBin decimal) (some (2 : Int)) none none
       = String.ofList (Nat.toDigits 2 decimal.natAbs) := by

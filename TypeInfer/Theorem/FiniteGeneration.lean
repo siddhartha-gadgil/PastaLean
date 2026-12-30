@@ -47,7 +47,7 @@ theorem kt_iteration_reaches_fixpoint
     (hclosed : ∀ x ∈ carrier, F x ∈ carrier) :
     ∃ k, F (F^[k] .unknown) = F^[k] .unknown := by
   by_contra hno
-  push_neg at hno
+  push Not at hno
   -- The iterates never stabilise: `Fⁿ⁺¹ ⊥ ≠ Fⁿ ⊥`.
   have hne : ∀ n, F^[n + 1] .unknown ≠ F^[n] .unknown := by
     intro n; rw [Function.iterate_succ_apply']; exact hno n
@@ -90,7 +90,7 @@ theorem kt_iteration_reaches_fixpoint
     · exact hne_pair a b h hab
     · exact hne_pair b a h hab.symm
   -- An injection `ℕ → carrier` into a finite set is impossible.
-  haveI : Fintype {t : PyType // t ∈ carrier} := FinsetCoe.fintype carrier
+  have : Fintype {t : PyType // t ∈ carrier} := FinsetCoe.fintype carrier
   let g : ℕ → {t : PyType // t ∈ carrier} := fun n => ⟨F^[n] .unknown, hmem n⟩
   have hginj : Function.Injective g := fun a b h => hinj (Subtype.ext_iff.mp h)
   obtain ⟨a, b, hab, heq⟩ := Finite.exists_ne_map_eq_of_infinite g

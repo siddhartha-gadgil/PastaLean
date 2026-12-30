@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 1600000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 1600000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 def x_or_y(n, x, y):
     """A simple program which should return the value of x if n is
@@ -131,7 +130,7 @@ theorem x_or_y_correct :
       · intro h
         rw [red] at h
         simp only [_x_or_y'is_prime] at h
-        rw [if_pos (by rw [red, decide_eq_true_eq]; exact hlt),
+        rw [ite_eq_left (by rw [red, decide_eq_true_eq]; exact hlt),
             decide_eq_true_eq.mpr hlt] at h
         exact absurd h (by decide)
       · rintro ⟨h2, _⟩; omega
@@ -162,7 +161,7 @@ theorem x_or_y_correct :
       have hred : pyTruthy (_x_or_y'is_prime n) = true ↔
           (∀ z : Int, 2 ≤ z → z ≤ s → n %ₚ z ≠ 0) := by
         simp only [_x_or_y'is_prime, red]
-        rw [if_neg (by simp only [decide_eq_true_eq]; omega)]
+        rw [ite_eq_right (by simp only [decide_eq_true_eq]; omega)]
         rw [← hsdef]
         simp only [pyStdAny, PyStdAny.pyStdAny, pyIter_list, List.any_map, Bool.not_eq_true']
         rw [List.any_eq_false]
@@ -189,10 +188,10 @@ theorem x_or_y_correct :
   by_cases hb : pyTruthy (_x_or_y'is_prime n) = true
   · left
     refine ⟨key.mp hb, ?_⟩
-    simp only [x_or_y]; rw [if_pos hb]
+    simp only [x_or_y]; rw [ite_eq_left hb]
   · right
     refine ⟨fun hP => hb (key.mpr hP), ?_⟩
-    simp only [x_or_y]; rw [if_neg hb]
+    simp only [x_or_y]; rw [ite_eq_right hb]
 
 private def _x_or_y'is_prime'rn := fun (a : Int) ↦
   !if PastaLean.pyTruthy (decide (a < (2 : Int))) then decide (a < (2 : Int))

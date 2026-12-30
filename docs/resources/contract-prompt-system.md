@@ -25,7 +25,7 @@ function's purpose over many that capture its bookkeeping.
 - A function with no interesting property to prove (a plain getter, a one-line passthrough) may
   warrant only a `Requires`, or nothing at all. Do not manufacture obligations just to have some.
 
-Contracts are imported with `from contracts import *`. They are PURE BOOLEAN observations: a contract
+Contracts are imported with `from pastalean.contracts import *`. They are PURE BOOLEAN observations: a contract
 is a runtime no-op, returns its argument unchanged, must never have side effects, never mutate state,
 never raise, and never change the value the function returns. They are erased before proving.
 
@@ -166,7 +166,7 @@ involution (`decode(encode(s)) == s`); "is a member AND bounds every element" (t
 permutation + ordering; a modular/parity/divisibility law; a bound tied to the input size.
 
 Hard rules:
-- Add `from contracts import *` if it is missing.
+- Add `from pastalean.contracts import *` if it is missing.
 - Only use names, variables, and attributes that are IN SCOPE at the point of insertion.
 - Every contract must be LOGICALLY TRUE on every run the precondition allows. A false or unprovable
   contract breaks the whole proof — when unsure, write a weaker fact you are certain of rather than a
@@ -202,7 +202,7 @@ is the `Ensures`. Everything else exists only to make that one fact provable —
 invariant is what carries it through the loop; nothing mechanical (like `i == n`) is asserted:
 
 ```python
-from contracts import *
+from pastalean.contracts import *
 
 
 def sum_upto(n: int) -> int:
@@ -229,7 +229,7 @@ to index safely. `euclidean_distance`'s one meaningful contract is the dimension
 depends on — bridged from the guard. No filler contracts are added:
 
 ```python
-from contracts import *
+from pastalean.contracts import *
 import math
 
 

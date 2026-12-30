@@ -14,7 +14,7 @@ from string import *
 from operator import *
 from math import *
 
-from contracts import *
+from pastalean.contracts import *
 
 def taskSchedulerII(tasks: List[int], space: int) -> int:
     Requires(space >= 0)
