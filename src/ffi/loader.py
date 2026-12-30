@@ -285,8 +285,12 @@ class Module:
         return fn
 
     def __getattr__(self, name):
-        if name.startswith("_") or name not in self._names:
-            raise AttributeError("%s exports no %r" % (self._path.name, name))
+        # Membership first, not the leading underscore: a declaration in no Lean namespace is
+        # registered as `_root_.name`, which must stay reachable through getattr.
+        names = self.__dict__.get("_names")
+        if names is None or name not in names:
+            path = self.__dict__.get("_path")
+            raise AttributeError("%s exports no %r" % (path.name if path else "the module", name))
         if name not in self._cache:
             self._cache[name] = self._bind(name)
         return self._cache[name]

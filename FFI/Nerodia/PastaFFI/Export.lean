@@ -95,7 +95,10 @@ private def wrapperFor (n : Name) : CommandElabM (Option (TSyntax `command)) := 
     catch _ => return false
   if !crosses then return none
   let base := n.getString!
-  let short := if base.endsWith "'rn" then (base.dropEnd 3).toString else base
+  -- `'rn` marks the runnable twin; `'usr` is the driver's rename of a Python name that shadows a
+  -- Lean global (`insert`, `max`, …). Neither belongs in the Python-facing name.
+  let unRn := if base.endsWith "'rn" then (base.dropEnd 3).toString else base
+  let short := if unRn.endsWith "'usr" then (unRn.dropEnd 4).toString else unRn
   -- Nerodia rejects a dotted Python name, so a disambiguated one joins the Lean path with `_`.
   let qualified := ((n.getPrefix ++ Name.mkSimple short).toString.replace "." "_")
   let taken ← takenNames.get

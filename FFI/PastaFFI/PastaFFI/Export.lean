@@ -65,10 +65,18 @@ private def entryFor (n : Name) : CommandElabM (Option (TSyntax `term)) := do
     catch _ => return false
   if !ok then return none
   let base := n.getString!
-  let short := if base.endsWith "'rn" then (base.dropEnd 3).toString else base
+  -- `'rn` marks the runnable twin; `'usr` is the driver's rename of a Python name that shadows a
+  -- Lean global (`insert`, `max`, …). Neither belongs in the Python-facing name.
+  let unRn := if base.endsWith "'rn" then (base.dropEnd 3).toString else base
+  let short := if unRn.endsWith "'usr" then (unRn.dropEnd 4).toString else unRn
   let doc := (← liftTermElabM (findDocString? env n)).getD ""
   let c := mkCIdent n
-  return some (← `(Export.mk $(quote short) $(quote (n.getPrefix ++ Name.mkSimple short).toString)
+  -- A declaration in no namespace has nothing to fall back on, so it carries Lean's own spelling
+  -- for the root; without it a collision would register two entries under one name.
+  let pre := n.getPrefix
+  let qualified := if pre.isAnonymous then "_root_." ++ short
+                   else (pre ++ Name.mkSimple short).toString
+  return some (← `(Export.mk $(quote short) $(quote qualified)
                      (arityOf $c) $(quote doc) (wrap $c)))
 
 open Elab Command in

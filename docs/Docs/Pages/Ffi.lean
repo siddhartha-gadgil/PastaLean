@@ -26,30 +26,99 @@ PastaLean translates Python into Lean so it can be proved. We currenty do not pr
 
 # FFI
 
-An FFI lets Python use code compiled from Lean. After the Lean code is built, Python loads it and
-calls its functions. Python does not need a Lean toolchain while the call is running.
+An FFI is a bridge between Python and compiled Lean code. Python loads the compiled library and calls its functions. Python does not need a Lean toolchain when making these calls.
 
-This FFI only supports calls from Python to Lean, as a block-box function. It does not translate Lean back into Python.
+PastaLean provides *PastaFFI* for calling Lean code directly from Python. It is installed with the `pastalean` script.
 
-PastaLean provides *PastaFFI*, a direct and simple FFI for calling Lean code from Python. Install it
-with `uv pip install -e .`; the same command also installs the `pastalean` console script.
 You can also use [Nerodia](https://github.com/leanprover/nerodia/) to create a CPython extension module.
 
-Python and Lean handle values in different ways. This matters for aliasing:
+# How values cross the boundary
 
-- Python variables are references. If two Python variables point to the same object, changing that
-  object through one variable also changes it when read through the other.
-- Lean values are immutable. Lean may share the same underlying data for efficiency, but a function
-  does not change the original value.
-- Instead of mutating a value, Lean functions return a new value or a changed copy.
-- When a Lean function accepts an object, the FFI creates a Lean value from the Python value.
-  A return value is then converted from Lean back into Python.
+PastaLean uses value semantics for translated functions. When a Python function modifies a mutable value, the Lean translation creates an updated value and returns it.
 
-The FFI therefore cannot expose Lean mutations directly as Python mutation. Python values and Lean
-values may have different identities, even when they represent the same data. The data crossing the
-boundary is shared by value: Python does not receive a live reference to Lean's internal state.
+When Python calls Lean, the following steps happen:
 
-*PastaFFI* describes the installed FFI, including how libraries are loaded, how values cross the
-boundary, and how errors are returned. *Nerodia* describes the alternative implementation. Both
-implementations provide the same programs and results. Choose Nerodia only if you also need a
-CPython wheel or native Python exceptions.
+1. Python arguments are converted into Lean values.
+2. Lean runs the translated function on those values.
+3. The returned Lean values are converted back into Python objects.
+
+The Python objects passed to Lean are not used directly. Lean works with copies, so it cannot change the original Python objects in place.
+
+The translation therefore returns the function result followed by the updated values of parameters that the function modified.
+
+```python
+xs = [4, 5, 6]
+total, xs = m.drain(xs)
+
+# total is 15
+# xs is []
+```
+
+The return tuple has this order:
+
+- The function's return value first.
+- Each modified parameter next, in parameter declaration order.
+
+Use the returned value to replace the original variable. In the example above, `xs` must be assigned back from the result. If Python does not rebind `xs`, it remains `[4, 5, 6]`.
+
+# Aliasing and shared objects
+
+Python uses reference semantics. Two variables can refer to the same mutable object:
+
+```python
+first = [1, 2]
+second = first
+```
+
+Here `first` and `second` are names for the same list. Appending with one name changes the object seen through the other name:
+
+```python
+first.append(3)
+print(second)  # [1, 2, 3]
+```
+
+Lean uses separate values across the FFI boundary. Passing the same Python object to two parameters does not preserve their shared identity in Lean. The object is copied once for each parameter.
+
+For example, suppose a translated function appends `3` to two list parameters:
+
+```python
+def add_three(a, b):
+    a.append(3)
+    b.append(3)
+    return 0
+```
+
+In Python, passing one shared list twice has one visible append:
+
+```python
+xs = [1, 2]
+add_three(xs, xs)
+print(xs)  # [1, 2, 3]
+```
+
+Across the FFI, the same call decodes `xs` into two separate Lean lists. Each parameter receives an append, but the updates are not combined into the original Python object:
+
+```python
+xs = [1, 2]
+result, a, b = m.add_three(xs, xs)
+
+print(a)  # [1, 2, 3]
+print(b)  # [1, 2, 3]
+print(xs)  # [1, 2]
+```
+
+This happens because the FFI copies values and does not preserve aliases between parameters. Identity is not available across the boundary. Two returned lists may contain equal values but are separate Python objects. Equality is preserved, but object identity is not.
+
+Use copies or separate variables when a function needs to distinguish shared and independent lists.
+
+[Value semantics](REL/language/types/value-semantics/) explains the translated code model. [Heap mode](REL/implementation/heap-mode/) describes the alternative model, but it is not supported by the FFI loaders.
+
+# Current limitations
+
+Both FFI implementations have the following limitations:
+
+- Heap mode is not supported. Functions translated with `--heap` use `PastaLean.Ref` values, which have no FFI decoder.
+- A module-level name is exported only when it is selected explicitly. It is returned as a zero-argument callable.
+- State does not carry between calls. Functions that modify a module-level name with `global` do not translate.
+
+PastaFFI and Nerodia provide the same translated programs and results. Choose Nerodia when you need a CPython wheel or native Python exceptions.
