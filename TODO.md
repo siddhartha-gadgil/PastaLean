@@ -384,3 +384,12 @@ Python exceptions. `demo/run_demo.py` and `demo/run_arrays.py` pass. Known gaps:
   `FFI/Nerodia/lean-toolchain` to Nerodia's own `v4.37.1`; it has to be put back to the root's
   toolchain or Mathlib's build artifacts stop matching.
 
+## PastaBench
+
+- **Four proofs no longer elaborate**, against the current runtime: `humaneval/XOrY`,
+  `humaneval/CountDistinctCharacters` (`PastaLean.PySet.length` is gone, and an instance no longer
+  synthesises), `humaneval/EvenOddCount` (`Int.fst`/`Int.snd` projections on what is now an `Int`),
+  and `humaneval/SortEven` (unsolved goals). These predate the December 2026 contracts rename and
+  the warning cleanup; both were checked against `HEAD` and reproduce there unchanged. The cause is
+  that `PastaBench` is not a default Lake target, so nothing builds it and it drifts from `PyAPI`.
+  Worth either adding a periodic build or regenerating the affected entries.

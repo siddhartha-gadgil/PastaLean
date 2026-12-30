@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 from typing import List
 
 
@@ -52,9 +51,9 @@ theorem getItem_map_pyRange {β : Type} [Inhabited β] (n : Int) (f : Int → β
   rw [pyRange_eq_ofNat]
   simp only [List.map_map, pyGetItem, PyGetItem.getItem, pyListGetItem, List.length_map, List.length_range]
   have hlt : i.toNat < n.toNat := by omega
-  rw [if_neg (show ¬((n.toNat == 0) = true) by simp; omega)]
-  rw [if_neg (by omega : ¬ i < 0)]
-  rw [if_neg (show ¬((decide (i<0) || decide (i ≥ (↑n.toNat : Int)))=true) by simp; omega)]
+  rw [ite_eq_right (show ¬((n.toNat == 0) = true) by simp; omega)]
+  rw [ite_eq_right (by omega : ¬ i < 0)]
+  rw [ite_eq_right (show ¬((decide (i<0) || decide (i ≥ (↑n.toNat : Int)))=true) by simp; omega)]
   simp only [List.getElem?_map, List.getElem?_range, hlt, ite_true, Option.map_some, Function.comp]
   rw [show Int.ofNat i.toNat = i from Int.toNat_of_nonneg h0]
 

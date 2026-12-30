@@ -544,7 +544,7 @@ private def callSlots (mod : Exact.Module) (ex : Exact.Ctx) (call : Json) : Arra
   let pairs := (List.range args.size).map (fun k => (pos[k]!, args[k]!)) ++
     kws.filterMap (fun (k, v) => ((pos ++ kwo).find? (·.1 == k)).map (·, v))
   let classes := Exact.classNames mod
-  return pairs.toArray.filterMap fun ((pname, ann, noneDefault), arg) => do
+  return pairs.toArray.filterMap fun ((pname, ann, _noneDefault), arg) => do
     guard (!ann.isNull && Exact.concreteAnnotation classes ann)
     let p := ofAnnotation ann
     let t ← Exact.exactType? ex arg

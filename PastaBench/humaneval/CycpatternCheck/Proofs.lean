@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -18,7 +17,7 @@ set_option maxHeartbeats 800000
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
 from typing import *
-from contracts import *
+from pastalean.contracts import *
 
 def cycpattern_check(a: str, b: str):
     """You are given 2 words. You need to return True if the second word or any of its rotations is a substring in the first word

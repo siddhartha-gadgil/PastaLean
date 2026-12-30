@@ -128,12 +128,12 @@ theorem getItem_setItem {xs : List αₚ} {i j : Int} (hi0 : 0 ≤ i) (hi1 : i <
 theorem get_set_ne {xs : List αₚ} {i j : Int} (hi0 : 0 ≤ i) (hi1 : i < xs.length)
     (hj0 : 0 ≤ j) (hj1 : j < xs.length) (v : αₚ) (hne : j ≠ i) :
     pyGetItem (pySetItem xs i v) j = pyGetItem xs j := by
-  rw [getItem_setItem hi0 hi1 hj0 hj1, if_neg hne]
+  rw [getItem_setItem hi0 hi1 hj0 hj1, ite_eq_right hne]
 
 /-- Reading back the slot just written. -/
 theorem get_set_eq {xs : List αₚ} {i : Int} (hi0 : 0 ≤ i) (hi1 : i < xs.length)
     (v : αₚ) : pyGetItem (pySetItem xs i v) i = v := by
-  rw [getItem_setItem hi0 hi1 hi0 hi1, if_pos rfl]
+  rw [getItem_setItem hi0 hi1 hi0 hi1, ite_eq_left rfl]
 
 /-- The parent index the sift loops actually compute, as `par`. -/
 theorem shift_eq_par (i : Int) : pyShiftRight (i -ₚ (1 : Int)) (1 : Int) = par i := by

@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 import random
 import functools
 import collections
@@ -101,7 +100,7 @@ private theorem pop_ok (xs : List String) (hh : xs.head? = some "")
       have hc : 0 ≤ ((a :: b :: rest).length : Int) - 1 ∧
                 ((a :: b :: rest).length : Int) - 1 < (a :: b :: rest).length := by
         simp only [List.length_cons]; omega
-      rw [if_pos hc]
+      rw [ite_eq_left hc]
       have hidx : (((a :: b :: rest).length : Int) - 1).toNat = rest.length + 1 := by
         simp only [List.length_cons]; omega
       rw [hidx]
