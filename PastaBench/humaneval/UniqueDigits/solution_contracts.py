@@ -1,5 +1,5 @@
 from typing import *
-from contracts import *
+from pastalean.contracts import *
 
 def unique_digits(x: List[int]):
     """Given a list of positive integers x. return a sorted list of all 

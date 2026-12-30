@@ -17,7 +17,7 @@ set_option maxRecDepth 8000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 def longestSemiRepetitiveSubstring(s: str) -> int:
     Requires(len(s) >= 1)

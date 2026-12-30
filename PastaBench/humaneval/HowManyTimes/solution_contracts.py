@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def how_many_times(string: str, substring: str) -> int:

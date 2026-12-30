@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def lengthOfLastWord(s: str) -> int:
     # The result is a number of characters, so it's between 0 and len(s).

@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def poorPigs(buckets: int, minutesToDie: int, minutesToTest: int) -> int:
     Requires(buckets >= 1)

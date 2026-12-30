@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def longestPrefix(s: str) -> str:
     Ensures(s.startswith(Result()) and s.endswith(Result()))

@@ -44,7 +44,7 @@ If the two outputs disagree, that is a bug; *Contributing* says how to report it
 # Add contracts
 
 ```python
-from contracts import *
+from pastalean.contracts import *
 
 def clamp(x: int) -> int:
     Requires(True)
@@ -54,8 +54,8 @@ def clamp(x: int) -> int:
     return x
 ```
 
-`contracts` is the marker module, which is a fancy wrapper over `assert` statements (the
-[Contracts](REL/proving/) page covers the full vocabulary). PastaLean recognises the import by name, strips it, and turns each marker into part of the Lean specification, so nothing named `contracts` has to exist on disk for translation to work.
+`pastalean.contracts` is the marker module, which is a fancy wrapper over `assert` statements (the
+[Contracts](REL/proving/) page covers the full vocabulary). It ships with the `pastalean` package, so an annotated program still runs under CPython. PastaLean recognises the import by name, strips it, and turns each marker into part of the Lean specification, so the module does not have to be installed for translation to work. Note that the older spellings `contracts` and `contract_passta` are still recognised.
 
 Once you convert the above function, you will notice a provable and a runnable twin of the function in the generated Lean file. The provable twin is pure and total, shaped for reasoning. The runnable twin, written `f'rn`, executes and must agree with CPython. You can evaluate the runnable twin in Lean using `#eval` commands.
 

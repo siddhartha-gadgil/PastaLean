@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def maxHeight(cuboids: List[List[int]]) -> int:
     Requires(len(cuboids) > 0)

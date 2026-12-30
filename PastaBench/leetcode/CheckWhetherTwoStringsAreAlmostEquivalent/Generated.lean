@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def checkAlmostEquivalent(word1: str, word2: str) -> bool:
     Ensures(Result() == all(abs(word1.count(c) - word2.count(c)) <= 3 for c in string.printable))

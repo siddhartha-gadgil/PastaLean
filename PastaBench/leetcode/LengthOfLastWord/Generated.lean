@@ -17,7 +17,7 @@ set_option maxRecDepth 8000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 def lengthOfLastWord(s: str) -> int:
     # The result is a number of characters, so it's between 0 and len(s).

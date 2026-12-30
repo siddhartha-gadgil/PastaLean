@@ -1,5 +1,5 @@
 from typing import *
-from contracts import *
+from pastalean.contracts import *
 
 def count_up_to(n: int):
     """Implement a function that takes an non-negative integer and returns an array of the first n

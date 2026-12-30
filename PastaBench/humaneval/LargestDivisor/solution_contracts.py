@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def largest_divisor(n: int) -> int:

@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 from typing import List
 
 def numberOfWeeks(milestones: List[int]) -> int:

@@ -103,8 +103,9 @@ The set of modelled modules is the set of subdirectories of `Libraries/`, read a
 directory there is what makes a module importable.
 
 Aliases and package roots are handled in front of that lookup. The contract vocabulary is served
-under `Libraries/passta`, so `import contracts` and `import contract_passta` are both rewritten to
-`passta`. A module whose root is a modelled package resolves through the root, so
+under `Libraries/passta`, so `pastalean.contracts` is rewritten to `passta`, as are the older
+spellings `contracts` and `contract_passta`. A module whose root is a modelled package resolves
+through the root, so
 `from scipy import special` binds a module-kind name that resolves `special.factorial` against
 `scipy`'s own registry.
 

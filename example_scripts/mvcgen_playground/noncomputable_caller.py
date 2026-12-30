@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def sqrt_floor_plus_one(n: int) -> int:

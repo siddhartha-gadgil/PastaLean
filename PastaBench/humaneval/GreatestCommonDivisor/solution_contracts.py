@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def greatest_common_divisor(a: int, b: int) -> int:

@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def maximumBinaryString(binary: str) -> str:
     Requires(all(c == '0' or c == '1' for c in binary))

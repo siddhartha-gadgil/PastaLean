@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def x_or_y(n, x, y):
     """A simple program which should return the value of x if n is 

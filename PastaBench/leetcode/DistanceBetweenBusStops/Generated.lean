@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def distanceBetweenBusStops(distance: List[int], start: int, destination: int) -> int:
     Requires(len(distance) > 0)

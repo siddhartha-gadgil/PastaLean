@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def maxSlidingWindow(nums: List[int], k: int) -> List[int]:
     Requires(k > 0)

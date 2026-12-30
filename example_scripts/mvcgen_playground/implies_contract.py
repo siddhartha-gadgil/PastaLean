@@ -1,7 +1,7 @@
 # `Implies(a, b)` is material implication from the contracts shim. It had no Lean mapping, so any
 # contract naming it degraded the WHOLE function to a placeholder — a conditional postcondition,
 # the natural shape for a guarded claim, could not be written at all.
-from contracts import *
+from pastalean.contracts import *
 from typing import List
 
 

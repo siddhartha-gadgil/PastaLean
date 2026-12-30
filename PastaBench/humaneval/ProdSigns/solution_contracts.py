@@ -1,5 +1,5 @@
 import math
-from contracts import *
+from pastalean.contracts import *
 
 
 def prod_signs(arr):

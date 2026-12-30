@@ -34,7 +34,7 @@ from string import *
 from operator import *
 from math import *
 
-from contracts import *
+from pastalean.contracts import *
 
 
 def numberOfMatches(n: int) -> int:

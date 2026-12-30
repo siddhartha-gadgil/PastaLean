@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def rangeBitwiseAnd(left: int, right: int) -> int:
     Requires(0 <= left <= right)

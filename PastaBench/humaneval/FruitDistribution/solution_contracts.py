@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def fruit_distribution(s: str, n: int) -> int:
     """

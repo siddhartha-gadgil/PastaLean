@@ -1,5 +1,5 @@
 from typing import *
-from contracts import *
+from pastalean.contracts import *
 
 
 def pairs_sum_to_zero(l: List[int]):

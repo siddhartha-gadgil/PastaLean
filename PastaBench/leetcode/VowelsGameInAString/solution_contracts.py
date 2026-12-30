@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def doesAliceWin(s: str) -> bool:
     Ensures(Result() == any(c in 'aeiou' for c in s))

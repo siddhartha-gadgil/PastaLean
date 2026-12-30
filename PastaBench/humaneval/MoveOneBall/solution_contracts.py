@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def move_one_ball(arr: list[int]):

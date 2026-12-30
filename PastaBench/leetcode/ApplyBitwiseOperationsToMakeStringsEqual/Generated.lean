@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def makeStringsEqual(s: str, target: str) -> bool:
     Ensures(Result() == (('1' in s) == ('1' in target)))

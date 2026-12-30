@@ -46,7 +46,7 @@ Cheapest and most decisive first. A unit that fails a gate does not proceed to t
 |---|---|
 | `syntax` | does not parse |
 | `forbidden` | `Forall`/`ForAll`/`Refute`/`Exsures`/`Unfold`/`Reveal`/`isNaN` — no Lean mapping; some return their argument (vacuous), the rest raise |
-| `import` | contract markers used without `from contracts import *` |
+| `import` | contract markers used without `from pastalean.contracts import *` |
 | `scope` | a contract reads a name that is not yet bound at that point (eager evaluation → `UnboundLocalError`), or is not bound anywhere |
 | `nested_ensures` | `Ensures` inside an inner `def` |
 | `loop_mutated` | a postcondition names a variable some loop reassigns (Python reads the entry value, Lean the final one) |

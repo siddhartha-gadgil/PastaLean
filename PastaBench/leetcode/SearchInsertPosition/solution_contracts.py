@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def searchInsert(nums: List[int], target: int) -> int:
     Requires(all(nums[i] <= nums[i+1] for i in range(len(nums) - 1)))

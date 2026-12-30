@@ -41,7 +41,7 @@ INSTRUCTIONS = """\
 PastaLean translates Python deterministically into Lean 4 so its logic can be PROVED, not just tested.
 
 Workflow for verifying a Python function:
-1. Read get_guide("contracts"). Annotate the Python with `from contracts import *` and
+1. Read get_guide("contracts"). Annotate the Python with `from pastalean.contracts import *` and
    Requires / Ensures (with Result()) / Invariant (first statement in each loop) / Decreases.
    State the function's PURPOSE (e.g. Result() == n!), not bookkeeping. Quantify with all()/any().
 2. translate_python. It returns lean_path plus the open proof obligations (theorems ending in
@@ -439,7 +439,7 @@ def build_server():
         shim_dir = WORKSPACE / "_shim"
         shim_dir.mkdir(parents=True, exist_ok=True)
         (shim_dir / "contracts.py").write_text(
-            "from pastalean.transpile.contract_passta import *  # noqa: F401,F403\n", encoding="utf-8")
+            "from pastalean.contracts import *  # noqa: F401,F403\n", encoding="utf-8")
         py = run_python(text, stdin=stdin, timeout=timeout, extra_paths=[shim_dir])
         result = _STATE.session().translate(text, filepath=py_path, mode="run")
         if not result.ok:

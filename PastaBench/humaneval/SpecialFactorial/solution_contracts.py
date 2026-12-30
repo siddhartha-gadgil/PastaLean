@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 # In the verification environment, we assume the existence of a logical function
 # Factorial(k: int) -> int defined as k!

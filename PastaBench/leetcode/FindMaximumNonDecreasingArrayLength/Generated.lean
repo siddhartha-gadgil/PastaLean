@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def findMaximumLength(nums: List[int]) -> int:
     # This algorithm finds the maximum length of a partition of `nums` into subarrays

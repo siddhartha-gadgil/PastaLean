@@ -49,7 +49,7 @@ def digit_count := fun (number : Int) ↦
 Adding contract markers keeps the same loop and attaches an obligation to it:
 
 ```python
-from contracts import *
+from pastalean.contracts import *
 
 
 def countdown(start: int) -> int:

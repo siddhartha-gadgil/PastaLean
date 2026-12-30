@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def processQueries(queries: List[int], m: int) -> List[int]:
     Requires(m >= 1)

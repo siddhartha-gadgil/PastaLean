@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def make_a_pile(n: int) -> list[int]:

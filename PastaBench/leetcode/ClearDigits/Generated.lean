@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def clearDigits(s: str) -> str:
     # This function assumes, but does not state, a precondition that ensures `stk`

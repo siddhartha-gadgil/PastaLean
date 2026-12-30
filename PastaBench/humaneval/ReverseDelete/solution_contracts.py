@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def reverse_delete(s,c):
     """Task

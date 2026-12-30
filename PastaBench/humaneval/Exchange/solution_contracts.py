@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 from typing import *
 
 def exchange(lst1: List[int], lst2: List[int]):

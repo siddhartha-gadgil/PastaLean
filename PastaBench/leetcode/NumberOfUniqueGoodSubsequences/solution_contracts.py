@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def numberOfUniqueGoodSubsequences(binary: str) -> int:
     Requires(all(c in '01' for c in binary))

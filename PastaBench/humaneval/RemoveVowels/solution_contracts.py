@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def remove_vowels(text):

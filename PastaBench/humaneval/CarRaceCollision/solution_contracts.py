@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def car_race_collision(n: int):

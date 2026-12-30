@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def double_the_difference(lst):
     '''

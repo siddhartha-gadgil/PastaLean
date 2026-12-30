@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 # The bug is only reachable inside a narrow precondition (price ≥ 1000, ≡ 3 mod 97, above 1200), which

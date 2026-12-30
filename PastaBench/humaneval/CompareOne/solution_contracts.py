@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def compare_one(a, b):
     """

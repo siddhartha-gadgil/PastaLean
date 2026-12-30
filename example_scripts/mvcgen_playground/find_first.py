@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 # Early-return linear search (mirrors early_return_break.lean): return the first index whose value

@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def largest_smallest_integers(lst):

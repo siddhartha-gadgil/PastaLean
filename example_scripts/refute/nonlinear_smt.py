@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 # False contracts whose counterexamples sit on nonlinear integer constraints: grind's linear solver

@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def checkRecord(s: str) -> bool:
     Ensures(Result() == (s.count('A') < 2 and 'LLL' not in s))

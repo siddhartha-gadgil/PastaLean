@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 from typing import List
 
 def minDeletion(nums: List[int]) -> int:

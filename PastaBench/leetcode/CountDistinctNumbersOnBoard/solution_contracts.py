@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def distinctIntegers(n: int) -> int:
     Ensures(Result() >= 1)

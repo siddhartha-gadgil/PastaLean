@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def flowerGame(n: int, m: int) -> int:

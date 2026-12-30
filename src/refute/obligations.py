@@ -16,6 +16,7 @@ import re
 import copy
 from dataclasses import dataclass, field
 
+from ..contracts import MARKER_MODULES
 from ..pysyntax import called_functions, strip_contract_decorators
 
 CONTRACT_MARKERS = {"Requires", "Ensures", "Invariant", "Decreases", "Assume", "Assert"}
@@ -338,7 +339,7 @@ def cpython_module(source: str, obs: list[Obligation]) -> str:
     tree = _StripMarkers().visit(ast.parse(source))
     strip_contract_decorators(tree)   # CPython calls the function itself, not icontract's wrapper
     tree.body = [s for s in tree.body
-                 if not (isinstance(s, ast.ImportFrom) and s.module in ("contracts", "contract_passta"))]
+                 if not (isinstance(s, ast.ImportFrom) and s.module in MARKER_MODULES)]
     ast.fix_missing_locations(tree)
     return _any_import(obs) + ast.unparse(tree) + "\n" + checker_source(obs, cpython=True)
 

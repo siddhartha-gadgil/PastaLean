@@ -300,7 +300,7 @@ pastalean run your_program.py &lt; input.txt</code></pre>
 <p>Those two outputs disagreeing is the single most useful bug report you can send.</p>
 
 <h2>Add contracts and prove</h2>
-<pre><code>from contracts import *
+<pre><code>from pastalean.contracts import *
 
 def clamp(x: int) -> int:
     Requires(True)

@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 # Two implementations, no property written: `pastalean refute equiv_pairs.py --equiv
 # count_pairs_brute=count_pairs_fast` checks brute(xs, k) == fast(xs, k) under the brute's Requires.

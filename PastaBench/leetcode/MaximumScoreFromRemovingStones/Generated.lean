@@ -17,7 +17,7 @@ set_option maxRecDepth 8000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
   
 def maximumScore(a: int, b: int, c: int) -> int:
     Requires(a >= 0 and b >= 0 and c >= 0)

@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def longestString(x: int, y: int, z: int) -> int:
     Ensures(

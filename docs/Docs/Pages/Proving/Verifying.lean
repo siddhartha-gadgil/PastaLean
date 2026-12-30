@@ -24,8 +24,8 @@ counterexample, and then prove what survived the search.
 
 # Annotate
 
-Contracts come from a shim module imported as `from contracts import *`, which re-exports
-`src/transpile/contract_passta.py`. `Requires(p)` and `Ensures(q)` go at the top of the function
+Contracts come from `pastalean.contracts`, imported as `from pastalean.contracts import *`; it
+ships with the `pastalean` package. `Requires(p)` and `Ensures(q)` go at the top of the function
 body; `Invariant(p)` must be the first statement inside a loop; `Decreases(e)` gives a `while`
 loop its termination measure. `Result()` is the return value and is meaningful only inside an
 `Ensures`.
@@ -79,7 +79,7 @@ about it can be verified; restructure the Python and translate again.
 A loop with an invariant:
 
 ```python
-from contracts import *
+from pastalean.contracts import *
 
 
 def sum_to_n(n: int) -> int:

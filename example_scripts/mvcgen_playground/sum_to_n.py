@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 # Closed-form accumulator: total = 0+1+...+n = n(n+1)/2.

@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def triples_sum_to_zero(l: list):
