@@ -47,7 +47,7 @@ def string_to_md5 := fun (text : String) ↦
       let _ := ()
     let _ := ()
     let mut m : String := Libraries.hashlib.pyMd5Dummy
-    m := Libraries.hashlib.pyHashUpdateDummy m (PastaLean.pyStringEncodeDummy text "utf-8")
+    m := Libraries.hashlib.pyHashUpdateDummy m (PastaLean.pyStringEncode text "utf-8")
     let __py_ret_1 := Libraries.hashlib.pyMd5HexdigestDummy m
     return __py_ret_1 : Id _)
 
@@ -86,7 +86,7 @@ def string_to_md5'rn := fun (text : String) ↦
           let _ := ()
         let _ := ()
         let mut m : String := Libraries.hashlib.pyMd5Dummy
-        m := Libraries.hashlib.pyHashUpdateDummy m (PastaLean.pyStringEncodeDummy text "utf-8")
+        m := Libraries.hashlib.pyHashUpdateDummy m (PastaLean.pyStringEncode text "utf-8")
         let __py_ret_1 := Libraries.hashlib.pyMd5HexdigestDummy m
         return __py_ret_1))
 

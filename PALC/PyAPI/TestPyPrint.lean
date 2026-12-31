@@ -128,3 +128,33 @@ info: 9
 /-- info: "49382716054938271744.00" -/
 #guard_msgs in
 #eval pyFormatSpec (49382716054938271744.0 : Float) ".2f"
+
+-- `repr` of a string escapes exactly what CPython escapes: the ASCII control characters and DEL as
+-- `\xhh`, and every non-ASCII character `str.isprintable()` rejects as `\xhh`, `\uhhhh` or
+-- `\Uhhhhhhhh` by size, with lowercase hex digits.
+#guard pyReprString (String.singleton (Char.ofNat 0x00)) == "'\\x00'"
+#guard pyReprString (String.singleton (Char.ofNat 0x07)) == "'\\x07'"
+#guard pyReprString (String.singleton (Char.ofNat 0x7f)) == "'\\x7f'"
+#guard pyReprString (String.singleton (Char.ofNat 0x80)) == "'\\x80'"
+#guard pyReprString (String.singleton (Char.ofNat 0xa0)) == "'\\xa0'"
+#guard pyReprString (String.singleton (Char.ofNat 0xad)) == "'\\xad'"
+#guard pyReprString (String.singleton (Char.ofNat 0x2028)) == "'\\" ++ "u2028'"
+#guard pyReprString (String.singleton (Char.ofNat 0xfeff)) == "'\\" ++ "ufeff'"
+#guard pyReprString (String.singleton (Char.ofNat 0xffff)) == "'\\" ++ "uffff'"
+#guard pyReprString (String.singleton (Char.ofNat 0xe0001)) == "'\\" ++ "U000e0001'"
+-- A printable non-ASCII character is kept as it is.
+#guard pyReprString (String.singleton (Char.ofNat 0xe9)) == "'" ++ String.singleton (Char.ofNat 0xe9) ++ "'"
+#guard pyReprString (String.singleton (Char.ofNat 0x391)) == "'" ++ String.singleton (Char.ofNat 0x391) ++ "'"
+-- The short escapes and the choice of quote are unchanged.
+#guard pyReprString "\t" == "'\\t'"
+#guard pyReprString "\n" == "'\\n'"
+#guard pyReprString "\r" == "'\\r'"
+#guard pyReprString "\\" == "'\\\\'"
+#guard pyReprString "'" == "\"'\""
+#guard pyReprString "\"" == "'\"'"
+#guard pyReprString "'\"" == "'\\'\"'"
+#guard pyReprString " ~" == "' ~'"
+#guard pyReprString ("'" ++ String.singleton (Char.ofNat 0x07)) == "\"'\\x07\""
+#guard pyHexPadded 2 7 == "07"
+#guard pyHexPadded 4 0x2028 == "2028"
+#guard pyHexPadded 8 0xe0001 == "000e0001"

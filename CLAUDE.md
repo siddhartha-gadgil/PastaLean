@@ -221,6 +221,12 @@ implementing _what a Python operation does_, it goes here.
   so mixed-numeric results reduce). Instances cover Int/Nat/Rat/Float/String mixes.
 - `Strings.lean`, `Lists.lean`, `Dicts.lean`, `Sets.lean` — per-container helpers
   (`pyStringSplit`, `pyAppend`, `pyItems`, set ops, ...).
+- `UnicodeTables.lean` — **generated data, never hand-edited.** The character classes and the case
+  mappings of every scalar value, read off a CPython by `tools/gen_unicode_tables.py` and written as
+  packed hex strings; `UnicodeProps.lean` decodes them once and answers by binary search. The file's
+  header names the interpreter and the Unicode version it was read from, and the same interpreter
+  always reproduces it byte for byte. Regenerate with `python3 tools/gen_unicode_tables.py` and
+  verify with `--check`; `tests/test_unicode_tables.py` runs that check in CI.
 - `Input.lean`, `PyPrint.lean` — `pyInputIO`, `pyPrintIO`, `PyPrintable`/`pyStringify`.
 - `Builtins/` — Python builtins: `Casting.lean` (`pyInt`/`pyStr`/`pyFloat`/`pyList` casts),
   `Character.lean` (`chr`/`ord`), `Functional.lean` (`map`/`filter`/`sum`/`min`/`max`/`zip`),

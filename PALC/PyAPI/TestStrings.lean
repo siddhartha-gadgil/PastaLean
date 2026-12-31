@@ -146,3 +146,73 @@ open PastaLean
 
 -- `s[-1]` counts from the end, as in Python.
 #guard pyStringGetItemStr "pasta" (-1) == "a"
+
+/-! ### Case mapping and classification beyond ASCII
+
+Every value below is CPython's. A character can map to more than one, so `upper` and `swapcase` can
+return a longer string than they were given, and a capital sigma lowercases to a final sigma at the
+end of a word. -/
+
+/-- The one-character string at code point `n`, so this file stays ASCII. -/
+private def ch (n : Nat) : String := String.singleton (Char.ofNat n)
+
+-- A character can map to several: U+00DF to "SS", U+FB00 to "FF", U+0130 to "i" and U+0307.
+#guard pyStringUpper (ch 0xdf) == "SS"
+#guard pyStringUpper (ch 0xfb00) == "FF"
+#guard pyStringUpper (ch 0xe9) == ch 0xc9
+#guard pyStringUpper (ch 0x1c5) == ch 0x1c4
+#guard pyStringLower (ch 0x130) == "i" ++ ch 0x307
+#guard pyStringLower (ch 0x1c5) == ch 0x1c6
+#guard pyStringLower (ch 0xdf) == ch 0xdf
+#guard pyStringUpper ("a" ++ ch 0xe9 ++ "B") == "A" ++ ch 0xc9 ++ "B"
+#guard pyStringLower "STRASSE" == "strasse"
+
+-- The final-sigma rule: a capital sigma lowercases to U+03C2 after a cased character when no cased
+-- character follows, and to U+03C3 otherwise.
+#guard pyStringLower (ch 0x391 ++ ch 0x3a3) == ch 0x3b1 ++ ch 0x3c2
+#guard pyStringLower (ch 0x391 ++ ch 0x3a3 ++ ch 0x391) == ch 0x3b1 ++ ch 0x3c3 ++ ch 0x3b1
+#guard pyStringLower (ch 0x3a3) == ch 0x3c3
+#guard pyStringTitle ("gree" ++ ch 0x3a3) == "Gree" ++ ch 0x3c2
+#guard pyStringSwapcase ("gree" ++ ch 0x3a3) == "GREE" ++ ch 0x3c2
+#guard pyStringCapitalize (ch 0x391 ++ ch 0x3a3) == ch 0x391 ++ ch 0x3c2
+
+-- `casefold` maps more than `lower` does: U+00DF folds to "ss" where it lowercases to itself, and a
+-- final sigma folds to an ordinary one.
+#guard pyStringCasefold (ch 0xdf) == "ss"
+#guard pyStringCasefold (ch 0xfb00) == "ff"
+#guard pyStringCasefold (ch 0x3c2) == ch 0x3c3
+#guard pyStringCasefold (ch 0x3a3) == ch 0x3c3
+
+-- `title` starts a word after any character that is not cased, and `swapcase` leaves a titlecase
+-- letter alone.
+#guard pyStringTitle "ab c'd" == "Ab C'D"
+#guard pyStringTitle (ch 0xdf) == "Ss"
+#guard pyStringTitle "STRASSE" == "Strasse"
+#guard pyStringSwapcase (ch 0x1c5) == ch 0x1c5
+#guard pyStringSwapcase (ch 0xdf) == "SS"
+#guard pyStringCapitalize (ch 0x1c5) == ch 0x1c5
+#guard pyStringCapitalize "ab c'd" == "Ab c'd"
+
+-- `isdigit`, `isdecimal` and `isnumeric` are three different questions outside ASCII: U+0663 is all
+-- three, the superscript two is a digit without being decimal, and one half is numeric only.
+#guard pyIsDecimal (ch 0x663) && pyIsDigit (ch 0x663) && pyIsNumeric (ch 0x663)
+#guard !pyIsDecimal (ch 0xb2) && pyIsDigit (ch 0xb2) && pyIsNumeric (ch 0xb2)
+#guard !pyIsDigit (ch 0xbd) && pyIsNumeric (ch 0xbd)
+#guard pyIsAlpha (ch 0xe9) && pyIsAlpha (ch 0x391) && !pyIsAlpha (ch 0x663)
+#guard pyIsAlphanum (ch 0xe9) && pyIsAlphanum (ch 0x663) && pyIsAlphanum (ch 0xbd)
+
+-- `islower` and `isupper` ask that no character have the opposite case or be titlecase, and that at
+-- least one have their own, so a titlecase letter is neither.
+#guard pyIsLower (ch 0xe9) && pyIsUpper (ch 0xc9)
+#guard !pyIsLower (ch 0x1c5) && !pyIsUpper (ch 0x1c5)
+#guard !pyIsLower ("a" ++ ch 0x1c5)
+#guard pyIsLower "abc" && pyIsUpper "ABC"
+#guard !pyIsLower "" && !pyIsUpper ""
+#guard !pyIsLower "123" && !pyIsUpper "123"
+#guard pyIsLower "a1"
+
+-- `isidentifier` and `isprintable`, the two methods the table makes possible.
+#guard pyIsIdentifier "x1" && pyIsIdentifier "_" && pyIsIdentifier (ch 0xe9 ++ "x")
+#guard !pyIsIdentifier "1x" && !pyIsIdentifier "" && !pyIsIdentifier "a b"
+#guard pyIsPrintable "ab c" && pyIsPrintable "" && pyIsPrintable (ch 0xe9)
+#guard !pyIsPrintable "a\tb" && !pyIsPrintable (ch 0xad) && !pyIsPrintable (ch 0x2028)

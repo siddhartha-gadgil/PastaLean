@@ -131,6 +131,25 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
   `yield from` and copes with `merge`'s body shape; `merge` is refused today only by a syntactic
   `while True` guard that cannot see the loop exits by a propagating `StopIteration`.
 
+## Strings
+
+- **`chr` of a lone surrogate records a `ValueError` instead of returning a one-character string.**
+  CPython gives `'\ud800'`; a Lean `String` is a sequence of scalar values and cannot hold one, and
+  `Char.ofNat` silently turns it into NUL. `pyChr` now reports the error through `pyPanic`, so the
+  value is still wrong but `pastalean refute` can see it. An exact answer needs the string runtime
+  rebuilt over code points or WTF-8. `Libraries/json/Decoder.lean` calls `pyChr` twice, so decoding
+  a `\ud800` escape reports the same error.
+- **`str.encode` and `bytes.decode` know three codecs**, UTF-8, ASCII and Latin-1, and take no
+  `errors` argument. Any other codec is a runtime error rather than wrong bytes.
+- **`PyBytes` has `len`, `decode`, equality and printing, and nothing else.** Iteration, indexing,
+  slicing, `in` and hashing are left out on purpose, so a program that needs one fails to elaborate
+  instead of quietly answering about code points.
+- **`hashlib` holds its message as text**, so a chunk of bytes that is not valid UTF-8 is a runtime
+  error where CPython hashes it.
+- **`float()` does not read non-ASCII decimal digits**, which CPython accepts, and `str.istitle` has
+  no entry in `pythonMethodMap`. Both want the same character tables `int()` and the `isX`
+  predicates now use.
+
 ## Translator
 
 - **A `finally` clause that assigns a hoisted `let mut` emits Lean that does not elaborate.** The

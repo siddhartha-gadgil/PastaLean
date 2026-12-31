@@ -1,4 +1,5 @@
 import PastaLean.Imports
+import PastaLean.PyAPI.Bytes
 
 namespace Libraries.hashlib
 
@@ -85,15 +86,22 @@ def md5HexBytes (input : ByteArray) : String := Id.run do
 
 /-! ### The `hashlib` object model
 
-`m = hashlib.md5()` carries the accumulated message (a `String`); `m.update(chunk)` appends;
-`m.hexdigest()` runs the real MD5 over the message's UTF-8 bytes (matching `text.encode("utf-8")`).
+`m = hashlib.md5()` carries the accumulated message as text; `m.update(chunk)` appends the text of a chunk
+of bytes (`text.encode("utf-8")`); `m.hexdigest()` runs the real MD5 over the message's UTF-8 bytes. A chunk
+that is not valid UTF-8 cannot be held as text and is a runtime error.
 -/
 
-/-- `hashlib.md5()` / `hashlib.md5(s)` — the hash object, modelled as its accumulated message. -/
-def pyMd5 (s : String := "") : String := s
+/-- The text of a chunk of bytes; bytes that are not valid UTF-8 are a runtime error. -/
+private def chunkText (b : PastaLean.PyBytes) : String :=
+  match String.fromUTF8? b.data with
+  | some s => s
+  | none => PastaLean.pyPanic "ValueError: hashlib in this runtime hashes only bytes that are valid UTF-8"
+
+/-- `hashlib.md5()` / `hashlib.md5(data)`: the hash object, modelled as its accumulated message. -/
+def pyMd5 (data : PastaLean.PyBytes := default) : String := chunkText data
 
 /-- `h.update(chunk)`: append to the accumulated message (Python mutates in place; codegen rebinds). -/
-def pyHashUpdate (acc chunk : String) : String := acc ++ chunk
+def pyHashUpdate (acc : String) (chunk : PastaLean.PyBytes) : String := acc ++ chunkText chunk
 
 /-- `hashlib.md5(s).hexdigest()` — the REAL MD5 of `s`'s UTF-8 encoding. -/
 def pyMd5Hexdigest (s : String) : String := md5HexBytes s.toUTF8
@@ -110,8 +118,8 @@ private def toHexPadded (n : Nat) (width : Nat) : String :=
   else String.ofList (List.replicate (width - k) '0' ++ digits)
 
 /-- **DUMMY** `hashlib.sha256(s).hexdigest()`: an FNV-1a stand-in widened to 64 hex chars, NOT SHA-256. -/
-def pySha256HexdigestDummy (s : String) : String :=
-  let bytes := s.toList.map Char.toNat
+def pySha256HexdigestDummy (data : PastaLean.PyBytes) : String :=
+  let bytes := (chunkText data).toList.map Char.toNat
   let lane₁ := bytes.foldl absorb 14695981039346656037
   let lane₂ := bytes.reverse.foldl absorb 1099511628211
   let d := toHexPadded lane₁ 16 ++ toHexPadded lane₂ 16

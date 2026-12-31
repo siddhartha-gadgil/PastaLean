@@ -182,11 +182,11 @@ def pyStringSplit : String → (sep : String := splitNoSepSentinel) → List Str
 ```
 
 `find` answers `-1` for an absent substring and `index` raises `ValueError`, matching the pair
-CPython draws. `str.encode` and `bytes.decode` both map to `pyStringEncodeDummy`, which is the
-identity: there is no `bytes` type in the runtime, so a program whose behaviour depends on an
-encoding round trip is not modelled. `isdigit`, `isnumeric` and `isdecimal` all map to
-`pyIsDecimal`, which agrees with CPython on ASCII and diverges on superscripts and other
-non-ASCII numerics.
+CPython draws. `str.encode` returns a `PyBytes`, whose `len` counts bytes rather than code points,
+and `bytes.decode` reads one back; the UTF-8, ASCII and Latin-1 codecs are supported and any other
+is a runtime error. `isdigit`, `isnumeric` and `isdecimal` are three separate predicates over the
+Unicode character tables, so they answer the superscripts and the other non-ASCII numerals the way
+CPython does.
 
 # Why it is this way
 

@@ -83,3 +83,12 @@ issue #48's substring bug: `max(("ab", "cd", "ef"))` answered `"f"`. -/
 /-- info: "ab" -/
 #guard_msgs in
 #eval pyMin ("ab", "cd", "ef")
+
+-- `chr`/`ord` round trip on either side of the surrogate range and at the top of the code space. A
+-- surrogate itself has no `#guard`: a Lean `String` cannot hold one, so `pyChr` records a
+-- `ValueError` and returns the empty string.
+#guard pyOrd (pyChr 0xd7ff) == (0xd7ff : Int)
+#guard pyOrd (pyChr 0xe000) == (0xe000 : Int)
+#guard pyOrd (pyChr 0x10ffff) == (0x10ffff : Int)
+#guard pyOrd (pyChr 0x20ac) == (0x20ac : Int)
+#guard pyChr 0xd800 == ""

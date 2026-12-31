@@ -19,6 +19,12 @@ open Libraries.hashlib
 -- The HumanEval StringToMd5 docstring vector:
 #guard pyMd5Hexdigest "Hello world" == "3e25960a79dbc69b674cd4ec67a72c62"
 -- Object model: md5() carries the message, update appends, hexdigest digests.
-#guard pyMd5Hexdigest (pyHashUpdate (pyMd5) "abc") == pyMd5Hexdigest "abc"
+#guard pyMd5Hexdigest (pyHashUpdate (pyMd5) (PastaLean.pyStringEncode "abc")) == pyMd5Hexdigest "abc"
+-- `md5(data)` and `update(data)` take the bytes `text.encode("utf-8")` gives, UTF-8 text included.
+#guard pyMd5Hexdigest (pyMd5 (PastaLean.pyStringEncode "abc")) == "900150983cd24fb0d6963f7d28e17f72"
+#guard pyMd5Hexdigest (pyHashUpdate (pyMd5 (PastaLean.pyStringEncode "a")) (PastaLean.pyStringEncode "bc"))
+        == "900150983cd24fb0d6963f7d28e17f72"
+#guard pyMd5Hexdigest (pyMd5 (PastaLean.pyStringEncode (String.singleton (Char.ofNat 0xE9))))
+        == pyMd5Hexdigest (String.singleton (Char.ofNat 0xE9))
 
 end PALC.Libraries.hashlib_test
