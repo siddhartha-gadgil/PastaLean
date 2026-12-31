@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def reverseBits(n: int) -> int:
     Requires(0 <= n < 2**32)

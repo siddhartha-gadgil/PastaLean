@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def sumOfTheDigitsOfHarshadNumber(x: int) -> int:
     Requires(x > 0)

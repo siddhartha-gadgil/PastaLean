@@ -14,7 +14,7 @@ from string import *
 from operator import *
 from math import *
 
-from contracts import *
+from pastalean.contracts import *
 
 def predictPartyVictory(senate: str) -> str:
     Requires(len(senate) > 0)

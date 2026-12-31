@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 import collections
 import string

@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def sortSentence(s: str) -> str:
     # Preconditions: The input string `s` must be a well-formed "shuffled" sentence.

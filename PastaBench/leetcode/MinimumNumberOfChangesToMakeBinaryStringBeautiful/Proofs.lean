@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 import random
 import functools
 import collections
@@ -81,7 +80,7 @@ theorem minChanges_correct :
     ∀ (s : String), (0 : Int) ≤ minChanges s ∧ minChanges s ≤ PastaLean.pyFloorDiv (PastaLean.pyLen s) (2 : Int) := by
   intro s
   simp only [minChanges, pyFloorDiv, PyFloorDiv.floorDiv]
-  rw [if_neg (by decide)]
+  rw [ite_eq_right (by decide)]
   set M := (PastaLean.pyRange (PastaLean.pyLen s) (1 : Int) (2 : Int)).map
     (fun i => s⦋i⦌ != s⦋i -ₚ (1 : Int)⦌) with hM
   obtain ⟨hlo, hhi⟩ := pySum_bool_bounds M

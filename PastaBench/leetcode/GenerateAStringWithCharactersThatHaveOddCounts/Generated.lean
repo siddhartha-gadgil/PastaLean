@@ -34,7 +34,7 @@ from string import *
 from operator import *
 from math import *
 
-from contracts import *
+from pastalean.contracts import *
 
 def generateTheString(n: int) -> str:
     Requires(n >= 1)

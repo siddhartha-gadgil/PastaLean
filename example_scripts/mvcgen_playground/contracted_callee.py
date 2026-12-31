@@ -1,5 +1,5 @@
 # A pure caller of a contracted (`Id`-typed) function: the call must read its value, not the action.
-from contracts import *
+from pastalean.contracts import *
 
 
 def classify(a: int, b: int) -> int:

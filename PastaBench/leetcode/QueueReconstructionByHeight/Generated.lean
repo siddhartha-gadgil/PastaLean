@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 
 def reconstructQueue(people: List[List[int]]) -> List[List[int]]:

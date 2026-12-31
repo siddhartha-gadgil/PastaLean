@@ -21,7 +21,7 @@ import traceback
 import types
 from dataclasses import dataclass, field
 
-from .unit import CONTRACT_MARKERS, RESULT_MARKERS, parse_input
+from .unit import CONTRACT_MARKERS, MARKER_MODULES, RESULT_MARKERS, parse_input
 
 RESULT_VAR = "__cqa_result"
 _BUILTIN_NAMES = set(dir(builtins))
@@ -104,7 +104,7 @@ class _Anything:
 
 
 def make_shim() -> types.ModuleType:
-    """The `contracts` module as the QA harness needs it.
+    """The contract-marker module as the QA harness needs it.
 
     `Requires`/`Assume`/`Assert`/`Invariant`/`Decreases` stay asserted, but raise a
     `ContractViolation` naming the marker, so a mutation kill can be attributed. `Ensures` is
@@ -190,7 +190,9 @@ class Program:
 
 def load(source: str, entry: str, path: str = "<contracts>", with_shim: bool = True) -> Program:
     if with_shim:
-        sys.modules["contracts"] = make_shim()
+        # Bind every accepted spelling, so the source's own import finds the stand-in.
+        for name in MARKER_MODULES:
+            sys.modules[name] = make_shim()
     ns: dict = {}
     try:
         exec(compile(source, path, "exec"), ns)  # noqa: S102

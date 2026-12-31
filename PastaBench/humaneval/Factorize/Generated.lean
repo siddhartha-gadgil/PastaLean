@@ -18,7 +18,7 @@ set_option maxRecDepth 8000
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
 from typing import List
-from contracts import *
+from pastalean.contracts import *
 import math
 
 

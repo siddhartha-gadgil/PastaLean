@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def maximumNumberOfOnes(width: int, height: int, sideLength: int, maxOnes: int) -> int:
     Requires(width > 0)

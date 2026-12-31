@@ -20,7 +20,18 @@ EXAMPLES = ROOT / "example_scripts" / "mutation"
 def main() -> int:
     failures = 0
     for prog in sorted(EXAMPLES.glob("*.py")):
-        expected = subprocess.run([sys.executable, str(prog)], capture_output=True, text=True).stdout
+        ref = subprocess.run([sys.executable, str(prog)], capture_output=True, text=True)
+        if ref.returncode != 0:
+            # An optional third-party dependency (numpy) is absent, so there is nothing to compare
+            # against; PALC still compile-checks the program. Any OTHER CPython failure is a broken
+            # example and must not be read as an empty expected output.
+            if "ModuleNotFoundError" in ref.stderr:
+                print(f"skip {prog.name} (CPython: {ref.stderr.strip().splitlines()[-1]})")
+                continue
+            failures += 1
+            print(f"FAIL {prog.name}: CPython exited {ref.returncode}\n{ref.stderr}")
+            continue
+        expected = ref.stdout
         got = subprocess.run(["uv", "run", "pastalean", "run", str(prog)], capture_output=True,
                              text=True, stdin=subprocess.DEVNULL, cwd=ROOT).stdout
         if got != expected:

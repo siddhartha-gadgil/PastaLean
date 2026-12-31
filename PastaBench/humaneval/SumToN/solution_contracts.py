@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def sum_to_n(n: int):

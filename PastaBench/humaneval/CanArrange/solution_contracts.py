@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 from typing import *
 
 def can_arrange(arr: List[int]):

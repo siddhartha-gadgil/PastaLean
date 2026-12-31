@@ -1,0 +1,17 @@
+[project]
+name = "pasta-ffi"
+version = "0.1.0"
+description = "Call PastaLean's computable Lean from Python."
+requires-python = ">=3.14"
+
+[build-system]
+requires = ["setuptools", "setuptools-lean"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+# setuptools-lean generates the Python package; without this setuptools would
+# mistake the Lean libraries for Python ones.
+packages = []
+
+[[tool.setuptools-lean.ext-modules]]
+lean-module = "PastaFFI"

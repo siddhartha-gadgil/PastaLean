@@ -71,8 +71,8 @@ never change a program's behaviour — only remove the unreachable panic. -/
   obtain ⟨h0, hlt⟩ := h
   have hn : i.toNat < xs.length := by omega
   have hneg : ¬ i < 0 := by omega
-  simp only [pyListGetProof, pyGetItem, PyGetItem.getItem, pyListGetItem, hneg, if_false,
+  simp only [pyListGetProof, pyGetItem, PyGetItem.getItem, pyListGetItem, hneg, ite_false,
     beq_iff_eq, decide_eq_true_eq, Bool.or_eq_true, false_or]
-  rw [if_neg (by omega), if_neg (by omega), List.getElem?_eq_getElem hn]
+  rw [ite_eq_right (by omega), ite_eq_right (by omega), List.getElem?_eq_getElem hn]
 
 end PastaLean

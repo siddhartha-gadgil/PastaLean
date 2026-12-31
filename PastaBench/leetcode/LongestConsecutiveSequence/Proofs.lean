@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 import random
 import functools
 import collections
@@ -74,7 +73,7 @@ private theorem size_erase_lt {α : Type} [BEq α] [Hashable α] [EquivBEq α] [
       simp [Std.HashSet.isEmpty_eq_false_iff_exists_mem]; exact ⟨x, hmem⟩
     have hz := Std.HashSet.isEmpty_eq_size_eq_zero (m := m)
     rw [hne] at hz; simp at hz; omega
-  rw [Std.HashSet.size_erase, if_pos hmem]
+  rw [Std.HashSet.size_erase, ite_eq_left hmem]
   omega
 
 /-- The `while` loop's measure: `s.remove(y)` drops `y` from the membership index, so the index

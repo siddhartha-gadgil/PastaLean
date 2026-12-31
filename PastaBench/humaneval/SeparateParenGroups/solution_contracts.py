@@ -1,5 +1,5 @@
 from typing import List
-from contracts import *
+from pastalean.contracts import *
 
 
 def separate_paren_groups(paren_string: str) -> List[str]:

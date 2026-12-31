@@ -10,7 +10,7 @@ Pipeline order (see `driver.translate_to_json`):
 
 Types are NOT annotated here: the Lean `TypeInfer` library infers and stamps them on the IR.
 
-`contract_passta` describes the PASSTA contract shim's surface; `llm` holds the optional
+`contract_passta` re-exports the contract vocabulary (`pastalean.contracts`); `llm` holds the optional
 source-rewriting pre-passes (`--contracts` / `--redesign`).
 
 Mutable module state (`_LAST_UNSUPPORTED`, `_NUMERIC_MODE`) lives on `driver`. Import the module

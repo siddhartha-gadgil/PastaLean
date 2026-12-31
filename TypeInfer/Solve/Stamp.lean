@@ -541,6 +541,21 @@ partial def markBoxIndex (sigs : Sigs) (env : Env) (json : Json) : Json :=
     | none => json
   else json
 
+/-- `d[k]` on a dict with a known scalar key type whose index expression TypeInfer cannot type
+(`table[m.group(0)]`): stamp the key annotation on the index so codegen elaborates it AT that type.
+`PyGetItem`'s index is an `outParam`, so without the ascription the index pins it to the wrong type
+and no coercion is ever attempted. -/
+def markKeyType (sigs : Sigs) (env : Env) (json : Json) : Json :=
+  match (getField json "value").map (typeOfExpr sigs env), getField json "slice" with
+  | some (.dict k _), some sl =>
+      if nodeTypeOf sl == some "Slice" then json
+      else if typeOfExpr sigs env sl != .unknown then json
+      else if k != .str && k != .int && k != .bool then json
+      else match toAnnotation? k with
+        | some ann => json.setObjVal! "slice" (sl.setObjVal! "_key_ty" ann)
+        | none => json
+  | _, _ => json
+
 /-- `a < b` (`>`, `<=`, `>=`) on a class whose `__lt__`/`__le__` raises (a naive `datetime` against an
 aware one): stamp `_dunder_class` and `effect_mode: except` so codegen calls and awaits the method. -/
 def markEffectfulCompare (sigs : Sigs) (env : Env) (json : Json) : Json :=
@@ -706,7 +721,7 @@ skips `markOptAttrs`). -/
 partial def markBoxIndices (sigs : Sigs) (env : Env) (json : Json) : Json :=
   if nodeTypeOf json == some "FunctionDef" then json
   else
-    let json := if nodeTypeOf json == some "Subscript" then markBoxIndex sigs env json
+    let json := if nodeTypeOf json == some "Subscript" then markKeyType sigs env (markBoxIndex sigs env json)
       else if nodeTypeOf json == some "BinOp" then markEffectfulOperator sigs env json
       else if nodeTypeOf json == some "Call" then markReceiverClass sigs env json
       else if nodeTypeOf json == some "UnaryOp" then markEffectfulUnary sigs env json
@@ -741,7 +756,7 @@ partial def markOptAttrs (sigs : Sigs) (env : Env) (noneTested : Std.HashSet Str
       -- `X if c else None` (or `None if c else X`) whose value branch is ALREADY `Option`-typed
       -- (`l1 = l1.next if l1 else None`, `.next` an `Option` field): mark `_branch_opt` so codegen
       -- does not re-wrap it in `some`, which would nest to `Option (Option _)`.
-      else if nodeTypeOf json == some "Subscript" then markBoxIndex sigs env json
+      else if nodeTypeOf json == some "Subscript" then markKeyType sigs env (markBoxIndex sigs env json)
       else if nodeTypeOf json == some "BinOp" then markEffectfulOperator sigs env json
       else if nodeTypeOf json == some "Call" then markReceiverClass sigs env json
       else if nodeTypeOf json == some "UnaryOp" then markEffectfulUnary sigs env json

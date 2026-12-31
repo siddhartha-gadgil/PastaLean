@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def same_chars(s0: str, s1: str):

@@ -84,7 +84,13 @@ partial def ofAnnotation (json : Json) (anyDynamic : Bool := false) : PyType :=
   -- `typing.List[int]` if the pre-pass left it alone.
   | some "Attribute" =>
       match (json.getObjValAs? String "attr").toOption with
-      | some attr => ofAnnotation (Json.mkObj [("node_type", .str "Name"), ("id", .str attr)]) anyDynamic
+      | some attr =>
+          let bare := ofAnnotation (Json.mkObj [("node_type", .str "Name"), ("id", .str attr)]) anyDynamic
+          -- A library class (`re.Match`) keeps its module, which is how the emitted Lean resolves it
+          -- (`open Libraries`); only `typing`'s own spellings are folded onto the builtin names.
+          match bare, (json.getObjVal? "value").toOption.bind (·.getObjValAs? String "id" |>.toOption) with
+          | .cls c, some modName => if modName == "typing" then .cls c else .cls (modName ++ "." ++ c)
+          | t, _ => t
       | none => .unknown
   -- `X | None`, which is how `Optional[X]` reaches us.
   | some "BinOp" =>

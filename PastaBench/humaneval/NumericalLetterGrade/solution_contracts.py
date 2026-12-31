@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 # Hoisted to module scope: an `Ensures` inside a nested helper is attributed to the enclosing

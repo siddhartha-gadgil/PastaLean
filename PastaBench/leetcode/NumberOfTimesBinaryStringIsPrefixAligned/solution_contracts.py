@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def numTimesAllBlue(flips: List[int]) -> int:
     Requires(set(flips) == set(range(1, len(flips) + 1)))

@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -33,7 +32,7 @@ from string import *
 from operator import *
 from math import *
 
-from contracts import *
+from pastalean.contracts import *
 
 def sum(num1: int, num2: int) -> int:
     Ensures(Result() == num1 + num2)

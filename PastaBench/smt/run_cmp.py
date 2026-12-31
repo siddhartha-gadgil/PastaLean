@@ -1,6 +1,6 @@
 """Elaborate every .cache/cmp/*.lean (`gen_cmp.py`) with `lake lean`, logging each `taste_cmp` goal to
 .cache/cmp.jsonl; `PASTALEAN_CMP_NO_TASTE=1` runs only the SMT closers. Needs the `PastaSmt` library
-(lean-smt) built: see docs/smt.md."""
+(lean-smt) built: see docs/resources/smt.md."""
 import os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path

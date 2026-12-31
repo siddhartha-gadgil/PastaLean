@@ -17,7 +17,7 @@ set_option maxRecDepth 8000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 def file_name_check(file_name):
     """Create a function which takes a string representing a file's name, and returns

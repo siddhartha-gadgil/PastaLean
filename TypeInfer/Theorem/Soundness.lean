@@ -101,9 +101,8 @@ private theorem hasType_join_left_aux : ∀ (n : Nat) (v : Val) (a b : PyType),
     all_goals (try (cases v <;> simp_all only [HasType, join, beq] <;> split <;> simp_all [HasType]; done))
     -- `list e₁ ⊔ list e₂ = list (e₁ ⊔ e₂)`: widen each element by the IH.
     case list.list e1 e2 =>
-      cases v <;> simp only [join, HasType] at h ⊢ <;>
+      cases v <;> simp only [join, HasType] at h ⊢;
         first
-        | exact h.elim
         | (intro x hx; exact ih x e1 e2 (by simp only [PyType.list.sizeOf_spec] at hn; omega) (h x hx))
     -- `opt ⊔ X` and `X ⊔ opt`: split `join`'s Optional combinator; the `opt` branch holds because the
     -- value is `None`, or by the IH on the smaller join has the combined inner type.

@@ -101,12 +101,12 @@ theorem join_idem : ∀ (a : PyType), normalized a = true → join a a = a
   | .tuple es, h => by
       have hw : es.attach.all (fun ⟨e, _⟩ => normalized e) = true := by simpa [normalized] using h
       have hall : ∀ e ∈ es, join e e = e := fun e he => join_idem e (normalized_mem hw he)
-      rw [join]; simp only [beq_self_eq_true, if_true]; rw [tuple_help es hall]
+      rw [join]; simp only [beq_self_eq_true, ite_true]; rw [tuple_help es hall]
   | .fn args r, h => by
       have h' : args.attach.all (fun ⟨e, _⟩ => normalized e) = true ∧ normalized r = true := by
         simpa [normalized] using h
       have hall : ∀ e ∈ args, join e e = e := fun e he => join_idem e (normalized_mem h'.1 he)
-      rw [join]; simp only [beq_self_eq_true, if_true]
+      rw [join]; simp only [beq_self_eq_true, ite_true]
       rw [tuple_help args hall, join_idem r h'.2]
 termination_by a => sizeOf a
 decreasing_by

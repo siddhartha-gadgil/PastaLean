@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 
 def sort_even(l: list):
@@ -82,10 +81,10 @@ private theorem getItem_map_pyRange {β : Type} [Inhabited β] (n : Int) (f : In
   rw [pyRange_eq_ofNat]
   simp only [List.map_map, pyGetItem, PyGetItem.getItem, pyListGetItem, List.length_map, List.length_range]
   have hlt : i.toNat < n.toNat := by omega
-  rw [if_neg (show ¬((n.toNat == 0) = true) by simp; omega)]
-  rw [if_neg (by omega : ¬ i < 0)]
-  rw [if_neg (show ¬((decide (i<0) || decide (i ≥ (↑n.toNat : Int)))=true) by simp; omega)]
-  simp only [List.getElem?_map, List.getElem?_range, hlt, if_true, Option.map_some, Function.comp]
+  rw [ite_eq_right (show ¬((n.toNat == 0) = true) by simp; omega)]
+  rw [ite_eq_right (by omega : ¬ i < 0)]
+  rw [ite_eq_right (show ¬((decide (i<0) || decide (i ≥ (↑n.toNat : Int)))=true) by simp; omega)]
+  simp only [List.getElem?_map, List.getElem?_range, hlt, ite_true, Option.map_some, Function.comp]
   rw [show Int.ofNat i.toNat = i from Int.toNat_of_nonneg h0]
 
 open PastaLean in
@@ -198,14 +197,14 @@ theorem sort_even_spec :
   · intro i hi hodd
     rw [pyIter_list, pyRange_mem] at hi
     change ((pyRange (pyLen l)).map _)⦋i⦌ = l⦋i⦌
-    rw [getItem_map_pyRange _ _ i hi.1 hi.2, if_neg hodd]
+    rw [getItem_map_pyRange _ _ i hi.1 hi.2, ite_eq_right hodd]
   · refine Eq.trans ?_ (fmap_key (pyLen l) (pySort E) hSlen)
     apply List.map_congr_left
     intro i hi
     rw [List.mem_filter, pyRange_mem] at hi
     have heven : i %ₚ (2 : Int) = (0 : Int) := by simpa using hi.2
     change ((pyRange (pyLen l)).map _)⦋i⦌ = (pySort E)⦋pyFloorDiv i (2:Int)⦌
-    rw [getItem_map_pyRange _ _ i hi.1.1 hi.1.2, if_pos heven]
+    rw [getItem_map_pyRange _ _ i hi.1.1 hi.1.2, ite_eq_left heven]
 
 theorem sort_even_correct :
     ∀ (l : List PyAny),
@@ -233,7 +232,7 @@ def sort_even'rn := fun (l : List PyAny) ↦
           [1, 2, 3]
           >>> sort_even([5, 6, 3, 4])
           [3, 6, 5, 4]
-          
+
       -/
       -- The elements at odd indices are unchanged.
       -- The elements at even indices are the sorted version of the original even-indexed elements.

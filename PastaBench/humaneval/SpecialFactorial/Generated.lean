@@ -17,7 +17,7 @@ set_option maxRecDepth 8000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 # In the verification environment, we assume the existence of a logical function
 # Factorial(k: int) -> int defined as k!

@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 # Multi-loop pipeline with assert checkpoints between phases (mirrors pipeline.lean).

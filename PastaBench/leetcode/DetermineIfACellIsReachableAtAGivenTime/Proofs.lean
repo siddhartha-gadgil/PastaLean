@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -32,7 +31,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def isReachableAtTime(sx: int, sy: int, fx: int, fy: int, t: int) -> bool:
     Ensures(Result() == ((sx == fx and sy == fy and t != 1)

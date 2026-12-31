@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def sorted_list_sum(lst):

@@ -111,7 +111,7 @@ default gives each project the whole machine); `--repo NAME` restricts the run t
 ## 4. Type checking: precision, recall and certificates (`typecheck_bench`)
 
 Harness: `PastaBench/typecheck_bench/`. A checker needs both numbers, so there are two corpora, and
-a third artifact — the certificate behind each verdict (`docs/typeinfer-certificates.md`).
+a third artifact — the certificate behind each verdict (`docs/resources/typeinfer-certificates.md`).
 
 ```bash
 lake build typeinfer

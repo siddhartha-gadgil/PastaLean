@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def f(n):
     """ Implement the function f that takes n as a parameter,

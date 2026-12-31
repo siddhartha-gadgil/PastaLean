@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def waysToBuyPensPencils(total: int, cost1: int, cost2: int) -> int:
     Requires(cost1 > 0 and cost2 > 0)

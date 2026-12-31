@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 # Conditional accumulator over a list: count strictly-positive entries.

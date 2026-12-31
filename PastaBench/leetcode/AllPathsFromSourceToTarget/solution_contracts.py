@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def allPathsSourceTarget(graph: List[List[int]]) -> List[List[int]]:
     n = len(graph)

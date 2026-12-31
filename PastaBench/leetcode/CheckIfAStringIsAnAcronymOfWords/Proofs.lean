@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 0
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 0
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 def isAcronym(words: List[str], s: str) -> bool:
     Requires(all(len(w) > 0 for w in words))

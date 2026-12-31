@@ -18,7 +18,7 @@ set_option maxRecDepth 8000
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
 from typing import *
-from contracts import *
+from pastalean.contracts import *
 
 def valid_date(date: str):
     """You have to write a function which validates a given date string and

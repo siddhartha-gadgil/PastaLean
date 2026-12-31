@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,18 +16,18 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 def double_the_difference(lst):
     '''
     Given a list of numbers, return the sum of squares of the numbers
     in the list that are odd. Ignore numbers that are negative or not integers.
-    
+
     double_the_difference([1, 3, 2, 0]) == 1 + 9 + 0 + 0 = 10
     double_the_difference([-1, -2, 0]) == 0
     double_the_difference([9, -2]) == 81
-    double_the_difference([0]) == 0  
-   
+    double_the_difference([0]) == 0
+
     If the input list is empty, return 0.
     '''
     # No precondition: the recorded inputs deliberately mix ints, floats and negatives, so any
@@ -61,7 +60,7 @@ def double_the_difference := fun (lst : List Int) ↦
       if h_1 :
           (num %ₚ (2 : Int) = (1 : Int) ∧ num > (0 : Int)) ∧
             !(PastaLean.pyStrContainsSubstr (PastaLean.pyStr num) ".") then
-        
+
         ans := ans +ₚ num ^ₚ (2 : Int)
       else
         let _ := ()
@@ -153,7 +152,7 @@ theorem double_the_difference_spec :
       (!PastaLean.pyStrContainsSubstr (PastaLean.pyStr (_:Int)) ".") = true)›
     have hsq := sq_odd_emod_two hg.1.1
     simp (config := { zetaDelta := true }) only [decide_eq_true_eq, hg, and_self, true_and,
-      and_true, if_true, List.map_cons, List.map_nil, pySum_int_singleton, List.length_cons,
+      and_true, ite_true, List.map_cons, List.map_nil, pySum_int_singleton, List.length_cons,
       List.length_nil, pyHPow_two, pow_two,
       show ∀ x y : Int, x +ₚ y = x + y from fun _ _ => rfl,
       show ∀ x y : Int, x *ₚ y = x * y from fun _ _ => rfl] at *
@@ -196,17 +195,17 @@ def double_the_difference'rn := fun (lst : List Int) ↦
   Id.run
     (do
       /-
-      
+
           Given a list of numbers, return the sum of squares of the numbers
           in the list that are odd. Ignore numbers that are negative or not integers.
-          
+
           double_the_difference([1, 3, 2, 0]) == 1 + 9 + 0 + 0 = 10
           double_the_difference([-1, -2, 0]) == 0
           double_the_difference([9, -2]) == 81
-          double_the_difference([0]) == 0  
-         
+          double_the_difference([0]) == 0
+
           If the input list is empty, return 0.
-          
+
       -/
       -- No precondition: the recorded inputs deliberately mix ints, floats and negatives, so any
       -- `Requires` restricting the element type would be false.
@@ -220,7 +219,7 @@ def double_the_difference'rn := fun (lst : List Int) ↦
         if h_1 :
             num %ₚ (2 : Int) == (1 : Int) && decide (num > (0 : Int)) &&
               !(PastaLean.pyStrContainsSubstr (PastaLean.pyStr num) ".") then
-          
+
           ans := ans +ₚ num ^ₚ (2 : Int)
         else
           let _ := ()

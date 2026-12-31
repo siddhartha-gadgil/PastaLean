@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def below_threshold(l: list, t: int):

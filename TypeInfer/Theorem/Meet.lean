@@ -62,18 +62,18 @@ private theorem meet_comm_aux : ∀ (n : Nat) (a b : PyType), sizeOf a + sizeOf 
     case tuple.tuple as bs =>
       simp only [meet]
       by_cases hl : as.length = bs.length
-      · rw [if_pos (by simpa using hl), if_pos (by simpa using hl.symm)]; congr 1
+      · rw [ite_eq_left (by simpa using hl), ite_eq_left (by simpa using hl.symm)]; congr 1
         apply zip_map_swap as bs _ hl
         intro i h1 h2
         refine ih as[i] bs[i] ?_
         have := List.sizeOf_lt_of_mem (List.getElem_mem (l := as) h1)
         have := List.sizeOf_lt_of_mem (List.getElem_mem (l := bs) h2)
         simp only [PyType.tuple.sizeOf_spec] at hn; omega
-      · rw [if_neg (by simpa using hl), if_neg (by simpa using fun h => hl h.symm)]
+      · rw [ite_eq_right (by simpa using hl), ite_eq_right (by simpa using fun h => hl h.symm)]
     case fn.fn as r1 bs r2 =>
       simp only [meet]
       by_cases hl : as.length = bs.length
-      · rw [if_pos (by simpa using hl), if_pos (by simpa using hl.symm)]
+      · rw [ite_eq_left (by simpa using hl), ite_eq_left (by simpa using hl.symm)]
         rw [ih r1 r2 (by simp only [PyType.fn.sizeOf_spec] at hn; omega)]; congr 1
         apply zip_map_swap as bs _ hl
         intro i h1 h2
@@ -81,7 +81,7 @@ private theorem meet_comm_aux : ∀ (n : Nat) (a b : PyType), sizeOf a + sizeOf 
         have := List.sizeOf_lt_of_mem (List.getElem_mem (l := as) h1)
         have := List.sizeOf_lt_of_mem (List.getElem_mem (l := bs) h2)
         simp only [PyType.fn.sizeOf_spec] at hn; omega
-      · rw [if_neg (by simpa using hl), if_neg (by simpa using fun h => hl h.symm)]
+      · rw [ite_eq_right (by simpa using hl), ite_eq_right (by simpa using fun h => hl h.symm)]
 
 --------------------------------------- LANDMARK ---------------------------------------
 /-- **Commutativity** of the meet: `a ⊓ b = b ⊓ a`. -/
@@ -113,10 +113,10 @@ theorem meet_idem : ∀ (a : PyType), meet a a = a
   | .opt e => by rw [meet, meet_idem e]
   | .tuple es => by
       have hall : ∀ e ∈ es, meet e e = e := fun e _ => meet_idem e
-      rw [meet]; simp only [beq_self_eq_true, if_true]; rw [tuple_help_meet es hall]
+      rw [meet]; simp only [beq_self_eq_true, ite_true]; rw [tuple_help_meet es hall]
   | .fn args r => by
       have hall : ∀ e ∈ args, meet e e = e := fun e _ => meet_idem e
-      rw [meet]; simp only [beq_self_eq_true, if_true]
+      rw [meet]; simp only [beq_self_eq_true, ite_true]
       rw [tuple_help_meet args hall, meet_idem r]
 termination_by a => sizeOf a
 decreasing_by
@@ -137,19 +137,19 @@ theorem m_length (as bs : List PyType) : (M as bs).length = min as.length bs.len
 
 theorem meet_tuple_eq {as bs : List PyType} (h : as.length = bs.length) :
     meet (tuple as) (tuple bs) = tuple (M as bs) := by
-  simp only [meet]; rw [if_pos (by simpa using h)]
+  simp only [meet]; rw [ite_eq_left (by simpa using h)]
 
 theorem meet_tuple_ne {as bs : List PyType} (h : as.length ≠ bs.length) :
     meet (tuple as) (tuple bs) = unknown := by
-  simp only [meet]; rw [if_neg (by simpa using h)]
+  simp only [meet]; rw [ite_eq_right (by simpa using h)]
 
 theorem meet_fn_eq {as bs : List PyType} {r1 r2 : PyType} (h : as.length = bs.length) :
     meet (fn as r1) (fn bs r2) = fn (M as bs) (meet r1 r2) := by
-  simp only [meet]; rw [if_pos (by simpa using h)]
+  simp only [meet]; rw [ite_eq_left (by simpa using h)]
 
 theorem meet_fn_ne {as bs : List PyType} {r1 r2 : PyType} (h : as.length ≠ bs.length) :
     meet (fn as r1) (fn bs r2) = unknown := by
-  simp only [meet]; rw [if_neg (by simpa using h)]
+  simp only [meet]; rw [ite_eq_right (by simpa using h)]
 
 /-- Reassociate an index-wise `meet`, given index-wise associativity. -/
 theorem zip_map_assoc_meet (as bs cs : List PyType)
@@ -457,8 +457,7 @@ private theorem meet_assoc_aux : ∀ (n : Nat) (a b c : PyType), sizeOf a + size
       · rw [meet_fn_ne hab, meet_unknown_left, meet_fn_ne hbc, meet_unknown_right]
     all_goals
       first
-      | (simp only [meet, beq, reduceCtorEq, ite_true, ite_false, ite_self]; done)
-      | (simp only [meet, beq, reduceIte, reduceCtorEq]; split_ifs <;> simp_all only [reduceCtorEq]; done)
+      | (simp only [meet, beq, reduceCtorEq, ite_true, ite_false]; done)
       -- Every triple ending in an `Optional` whose middle admits no `None` is a wrapper-drop.
       | (refine meet_opt_right n ih _ _ _ ?_ (by first
             | exact noneFree_list _ | exact noneFree_set _ | exact noneFree_dict _ _
@@ -493,12 +492,11 @@ private theorem hasType_meet_left_aux : ∀ (n : Nat) (v : Val) (a b : PyType),
     cases a <;> cases b
     all_goals (try (cases v <;> simp_all [HasType, meet, beq]; done))
     all_goals (try (cases v <;> simp_all only [HasType, meet, beq] <;> split at h <;>
-      simp_all [HasType]; done))
+      simp_all [HasType]))
     -- `list e₁ ⊓ list e₂ = list (e₁ ⊓ e₂)`: narrow each element by the IH.
     case list.list e1 e2 =>
-      cases v <;> simp only [meet, HasType] at h ⊢ <;>
+      cases v <;> simp only [meet, HasType] at h ⊢;
         first
-        | exact h.elim
         | (intro x hx; exact ih x e1 e2 (by simp only [PyType.list.sizeOf_spec] at hn; omega) (h x hx))
     -- `opt` rungs: either the value is `None` (admitted by any `opt`), or it inhabits the narrowed
     -- inner type and the IH lifts it back.
@@ -513,9 +511,7 @@ private theorem hasType_meet_left_aux : ∀ (n : Nat) (v : Val) (a b : PyType),
           | (rcases h with rfl | h
              · exact Or.inl rfl
              · exact Or.inr (ih v _ _ (by simp only [PyType.opt.sizeOf_spec] at hn; omega) h))
-          | exact Or.inr (ih v _ _ (by simp only [PyType.opt.sizeOf_spec] at hn; omega) h)
-          | (cases v <;> simp_all [HasType]))
-       | (simp_all [HasType]))
+          | exact Or.inr (ih v _ _ (by simp only [PyType.opt.sizeOf_spec] at hn; omega) h)))
 
 --------------------------------------- LANDMARK ---------------------------------------
 /-- **Semantic soundness of narrowing (left):** `HasType v (a ⊓ b) → HasType v a`. The meet only ever

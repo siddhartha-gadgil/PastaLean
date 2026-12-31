@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def common(l1: list, l2: list):

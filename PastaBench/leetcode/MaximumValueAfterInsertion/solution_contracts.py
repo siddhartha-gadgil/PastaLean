@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def maxValue(n: str, x: int) -> str:

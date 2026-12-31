@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def int_to_mini_roman(number):

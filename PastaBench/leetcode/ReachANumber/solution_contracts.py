@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def reachNumber(target: int) -> int:
     # Let K = Result(). The sum of the first K steps is S_K = K * (K + 1) / 2.

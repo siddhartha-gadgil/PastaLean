@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def is_simple_power(x, n):

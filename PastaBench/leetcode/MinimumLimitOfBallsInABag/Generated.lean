@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def minimumSize(nums: List[int], maxOperations: int) -> int:
     Requires(len(nums) > 0)

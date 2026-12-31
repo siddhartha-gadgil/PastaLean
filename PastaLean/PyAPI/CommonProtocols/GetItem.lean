@@ -44,7 +44,8 @@ instance {α β : Type} [PyIterable (α × β) α] [Inhabited α] : PyGetItem (�
 /-- A string indexed by `Int` yields the one-character string at that position (negative indices
 count from the end), since Python has no separate character type — `s[i]` is a length-1 `str`.
 This keeps `s[i]` interoperable with string literals (`s[i] == 'x'`), `ord`, and the string
-methods, all of which are `String`-oriented. An out-of-range index yields the empty string. -/
+methods, all of which are `String`-oriented. An out-of-range index raises `IndexError`, as in
+CPython. -/
 instance : PyGetItem String Int String where
   getItem s i := pyStringGetItemStr s i
 

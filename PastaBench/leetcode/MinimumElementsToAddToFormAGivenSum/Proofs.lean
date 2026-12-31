@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 import random
 import functools
 import collections
@@ -62,7 +61,7 @@ theorem minElements_correct :
   by
   intro nums limit goal d h
   simp only [minElements, pyFloorDiv, PyFloorDiv.floorDiv, PyHAdd.hAdd, PyHSub.hSub, PyHMul.hMul, ge_iff_le]
-  rw [if_neg (by simp only [beq_iff_eq]; omega)]
+  rw [ite_eq_right (by simp only [beq_iff_eq]; omega)]
   have hD : (0:Int) ≤ pyAbs (pySum nums - goal) := by
     simp only [pyAbs, PyAbs.pyAbs]; split <;> omega
   set D := pyAbs (pySum nums - goal) with hDdef

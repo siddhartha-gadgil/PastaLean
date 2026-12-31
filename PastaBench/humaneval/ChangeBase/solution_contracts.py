@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 
 def change_base(x: int, base: int):

@@ -1,6 +1,6 @@
 # A bug behind three nested conditions: random and hill-climbing search on the result alone never reach
 # it; the branch-coverage engine climbs one condition at a time (with the literal 13 as its step).
-from contracts import *
+from pastalean.contracts import *
 
 
 def classify(a: int, b: int, c: int) -> int:

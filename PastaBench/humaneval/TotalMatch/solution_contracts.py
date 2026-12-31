@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def total_match(lst1, lst2):
     '''

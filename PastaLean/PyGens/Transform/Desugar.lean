@@ -838,23 +838,32 @@ private partial def rewriteDefaultFactory (facts : List (String × Json)) : Json
       | none => j
     else j
 
-/-- Run every desugaring over one translation request's AST. -/
-def desugarAst (json : Json) : Except String Json := do
+/-- The whole-tree rewrites that run before the counter-threaded statement-list passes. -/
+def desugarPrologue (json : Json) : Json :=
   let json := rewriteZipCount json
   let facts := collectConstFactories json
-  let json := if facts.isEmpty then json else rewriteDefaultFactory facts json
-  let pass : DesugarM Json := do
-    let json ← rewriteStatementLists rewriteFullSliceAssign json
-    let json ← rewriteStatementLists splitChainedAssign json
-    let json ← rewriteStatementLists splitIndependentTupleAssign json
-    let json ← rewriteStatementLists flattenForTargets json
-    let json ← rewriteStatementLists unrollInfiniteIter json
-    let json ← rewriteStatementLists unfoldWalrusAnd json
-    let json ← rewriteStatementLists hoistWalrus json
-    let json ← rewriteStatementLists unfoldMutatingComprehension json
-    let json ← rewriteStatementLists hoistShortCircuitMutator json
-    let json ← rewriteStatementLists hoistConditionalMutator json
-    rewriteStatementLists hoistMutatingCalls json
+  if facts.isEmpty then json else rewriteDefaultFactory facts json
+
+/-- The statement-list rewrites, named and in order. They must run inside ONE `DesugarM` so they
+share a single gensym counter; separate runs would restart it and collide on fresh names. -/
+def desugarRewrites : Array (String × (Array Json → DesugarM (Array Json))) := #[
+  ("fullSliceAssign", rewriteFullSliceAssign),
+  ("chainedAssign", splitChainedAssign),
+  ("independentTupleAssign", splitIndependentTupleAssign),
+  ("forTargets", flattenForTargets),
+  ("infiniteIter", unrollInfiniteIter),
+  ("walrusAnd", unfoldWalrusAnd),
+  ("walrus", hoistWalrus),
+  ("mutatingComprehension", unfoldMutatingComprehension),
+  ("shortCircuitMutator", hoistShortCircuitMutator),
+  ("conditionalMutator", hoistConditionalMutator),
+  ("mutatingCalls", hoistMutatingCalls)]
+
+/-- Run every desugaring over one translation request's AST. -/
+def desugarAst (json : Json) : Except String Json := do
+  let json := desugarPrologue json
+  let pass : DesugarM Json :=
+    desugarRewrites.foldlM (fun json (_, f) => rewriteStatementLists f json) json
   return (← pass.run 0).1
 
 end PastaLean

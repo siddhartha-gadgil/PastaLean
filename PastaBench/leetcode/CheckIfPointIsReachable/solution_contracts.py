@@ -14,7 +14,7 @@ from string import *
 from operator import *
 from math import *
 
-from contracts import *
+from pastalean.contracts import *
 
 def isReachable(targetX: int, targetY: int) -> bool:
     Requires(targetX >= 0 and targetY >= 0)

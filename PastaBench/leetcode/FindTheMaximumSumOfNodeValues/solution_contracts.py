@@ -13,7 +13,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 inf = float('inf')
 
 def maximumValueSum(nums: List[int], k: int, edges: List[List[int]]) -> int:

@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def longestSemiRepetitiveSubstring(s: str) -> int:
     Requires(len(s) >= 1)

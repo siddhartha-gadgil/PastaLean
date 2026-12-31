@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def anti_shuffle(s: str) -> str:
     """

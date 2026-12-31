@@ -2,6 +2,8 @@ import PastaLean.PyAPI.Core
 import PastaLean.PyAPI.Refinement
 import PastaLean.PyGens.Basic
 import PastaLean.PyGens.Core.Utils
+import TypeInfer.Emit
+import TypeInfer.Annotation
 
 namespace PastaLean
 
@@ -53,6 +55,12 @@ def subscriptTermFromValue (valueJson sliceJson : Json) (valueCode : TSyntax `te
     -- A boxed `PyAny` container takes a boxed index (its `PyGetItem` index is the `outParam` `PyAny`).
     if sliceJson.getObjValAs? Bool "_box_index" == .ok true then
       return ← `($valueCode⦋($(← getCode sliceJson `term) : PastaLean.PyAny)⦌)
+    -- A dict index of otherwise-unknown type, elaborated at the dict's key type so a coercion can
+    -- fire (`re.Group` → `String`); `PyGetItem`'s index is an `outParam`, so nothing coerces after.
+    if let some ann := (sliceJson.getObjVal? "_key_ty").toOption then
+      if let some keyTy ← TypeInfer.toTypeSyntax? (mkIdent ``Int) (mkIdent `PastaLean.PyAny)
+          (TypeInfer.ofAnnotation ann) then
+        return ← `($valueCode⦋($(← getCode sliceJson `term) : $keyTy)⦌)
 
     -- TypeInfer proved this index in range (`for h : i in range(len(xs))`, `_inbounds_h` on the slice):
     -- index through the proof, so no `Inhabited` default and no unreachable `panic!`. Not under

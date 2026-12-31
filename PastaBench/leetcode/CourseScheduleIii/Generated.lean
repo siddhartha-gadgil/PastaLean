@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def scheduleCourse(courses: List[List[int]]) -> int:
     Requires(all(len(c) == 2 and c[0] > 0 and c[1] > 0 for c in courses))

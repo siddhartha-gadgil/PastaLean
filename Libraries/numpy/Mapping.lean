@@ -4,6 +4,7 @@ import Libraries.numpy.Statistics
 import Libraries.numpy.LinearAlgebra
 import Libraries.numpy.Creation
 import Libraries.Behaviour
+import Libraries.TypeBehaviour
 import Libraries.numpy.NumpyDef
 
 namespace Libraries.numpy
@@ -122,7 +123,14 @@ def pythonNumpyMemberMapReal? (member : String) : Option Lean.Name :=
   | "std" => some ``pyNumpyStdR
   | _ => none
 
--- `scalarField` + `numpyBehaviour?` (type-inference return shapes) moved to
+-- `scalarField` + the return shapes (`numpyTypeBehaviours`) moved to
 -- `Libraries/TypeBehaviour.lean` — the Mathlib-free half consumed by the type engine.
+
+/-- The codegen view of `numpy`: the type-only shapes plus the members that mutate an argument in
+place. `np.put(a, idx, vals)` writes into `a`, so without a `mutator` the call would be lowered to a
+discarded `let _ := …` and the write lost. -/
+def numpyBehaviours : List (String × Libraries.Behaviour) :=
+  numpyTypeBehaviours ++
+    [("put", { mutator := some { stmtFn := ``pyNumpyPut } })]
 
 end Libraries.numpy

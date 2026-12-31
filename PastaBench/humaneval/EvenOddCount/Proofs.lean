@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 
 
 def even_odd_count(num: int):
@@ -72,11 +71,11 @@ def even_odd_count := fun (num : Int) ↦
         Libraries.passta.pyPassInvariant
           (decide (num ≥ (0 : Int)) && even +ₚ odd == i ||
             decide (num < (0 : Int)) && even +ₚ odd == if i > (0 : Int) then i -ₚ (1 : Int) else (0 : Int))
-      if h_1 : PastaLean.pyContains "02468" ch then 
+      if h_1 : PastaLean.pyContains "02468" ch then
         even := even +ₚ (1 : Int)
       else
         let _ := ()
-      if h_2 : PastaLean.pyContains "13579" ch then 
+      if h_2 : PastaLean.pyContains "13579" ch then
         odd := odd +ₚ (1 : Int)
       else
         let _ := ()
@@ -104,10 +103,10 @@ theorem contains_even_table :
     pyContains "02468" "-" = false := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
     (simp only [pyContains_string, pyStrContainsSubstr]
-     simp +decide only [if_false, if_true]
+     simp +decide only [if_false, ite_true]
      rw [String.splitOn]
-     simp +decide only [if_false, if_true]
-     repeat (rw [String.splitOnAux]; simp +decide only [if_true, if_false]))
+     simp +decide only [if_false, ite_true]
+     repeat (rw [String.splitOnAux]; simp +decide only [ite_true, if_false]))
 
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 4000000 in
@@ -122,10 +121,10 @@ theorem contains_odd_table :
     pyContains "13579" "-" = false := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
     (simp only [pyContains_string, pyStrContainsSubstr]
-     simp +decide only [if_false, if_true]
+     simp +decide only [if_false, ite_true]
      rw [String.splitOn]
-     simp +decide only [if_false, if_true]
-     repeat (rw [String.splitOnAux]; simp +decide only [if_true, if_false]))
+     simp +decide only [if_false, ite_true]
+     repeat (rw [String.splitOnAux]; simp +decide only [ite_true, if_false]))
 /-- Every character of a decimal numeral is a digit character. -/
 theorem toDigits_ten_mem (n : Nat) : ∀ c ∈ Nat.toDigits 10 n,
     c = '0' ∨ c = '1' ∨ c = '2' ∨ c = '3' ∨ c = '4' ∨
@@ -176,7 +175,7 @@ theorem count_digit_strings : ∀ (l : List String),
     rw [List.countP_cons, List.countP_cons, List.length_cons]
     rcases h x (List.mem_cons_self ..) with hx|hx|hx|hx|hx|hx|hx|hx|hx|hx <;> subst hx <;>
       simp +decide only [e0, e1, e2, e3, e4, e5, e6, e7, e8, e9,
-        o0, o1, o2, o3, o4, o5, o6, o7, o8, o9, if_true, if_false] <;> omega
+        o0, o1, o2, o3, o4, o5, o6, o7, o8, o9, ite_true, if_false] <;> omega
 
 open PastaLean in
 /-- `countP` on a predicate that only looks at the value ignores `enumerate`'s indices. -/
@@ -196,9 +195,9 @@ theorem pyStr_toList (num : Int) :
       = (if num < 0 then ['-'] else []) ++ Nat.toDigits 10 num.natAbs := by
   rw [show pyStr num = toString num from rfl, Int.toString_eq_repr, Int.repr_eq_if]
   by_cases hn : 0 ≤ num
-  · rw [if_pos hn, if_neg (by omega : ¬ num < 0)]
+  · rw [ite_eq_left hn, ite_eq_right (by omega : ¬ num < 0)]
     simp [show num.toNat = num.natAbs by omega]
-  · rw [if_neg hn, if_pos (by omega : num < 0)]
+  · rw [ite_eq_right hn, ite_eq_left (by omega : num < 0)]
     simp [String.toList_append, show (-num).toNat = num.natAbs by omega,
       show ("-" : String).toList = ['-'] from by decide]
 
@@ -240,14 +239,14 @@ theorem even_odd_count_spec :
       have hds := count_digit_strings _ (digits_map_mem num.natAbs)
       rw [List.length_map] at hds
       by_cases hn : num < 0
-      · rw [if_pos hn]
+      · rw [ite_eq_left hn]
         obtain ⟨-, -, -, -, -, -, -, -, -, -, em⟩ := contains_even_table
         obtain ⟨-, -, -, -, -, -, -, -, -, -, om⟩ := contains_odd_table
         simp only [List.cons_append, List.nil_append, List.map_cons, List.countP_cons,
           show ('-' : Char).toString = "-" from by decide]
-        simp +decide only [em, om, if_true, if_false]
+        simp +decide only [em, om, ite_true, if_false]
         omega
-      · rw [if_neg hn]
+      · rw [ite_eq_right hn]
         simp only [List.nil_append]
         omega
     have hz : ret⦋(0 : Int)⦌ = r.fst := PastaLean.pyGetItem_pair_zero _ _
@@ -257,8 +256,8 @@ theorem even_odd_count_spec :
     rw [hz, ho, hE', hO', hadd]
     refine ⟨⟨by omega, by omega⟩, ?_⟩
     by_cases hn : num < 0
-    · rw [if_pos hn, hsub, hlen, if_pos hn]; omega
-    · rw [if_neg hn, hlen, if_neg hn]; omega
+    · rw [ite_eq_left hn, hsub, hlen, ite_eq_left hn]; omega
+    · rw [ite_eq_right hn, hlen, ite_eq_right hn]; omega
   all_goals
     simp_all (config := { zetaDelta := true })
       [taste_ingr, List.countP_append, List.countP_singleton]
@@ -280,11 +279,11 @@ def even_odd_count'rn := fun (num : Int) ↦
     (do
       /-
       Given an integer. return a tuple that has the number of even and odd digits respectively.
-      
+
            Example:
               even_odd_count(-12) ==> (1, 1)
               even_odd_count(123) ==> (1, 2)
-          
+
       -/
       let mut s : String := PastaLean.pyStr num
       let mut even : Int := (0 : Int)
@@ -303,11 +302,11 @@ def even_odd_count'rn := fun (num : Int) ↦
           Libraries.passta.pyPassInvariant
             (decide (num ≥ (0 : Int)) && even +ₚ odd == i ||
               decide (num < (0 : Int)) && even +ₚ odd == if i > (0 : Int) then i -ₚ (1 : Int) else (0 : Int))
-        if h_1 : PastaLean.pyContains "02468" ch then 
+        if h_1 : PastaLean.pyContains "02468" ch then
           even := even +ₚ (1 : Int)
         else
           let _ := ()
-        if h_2 : PastaLean.pyContains "13579" ch then 
+        if h_2 : PastaLean.pyContains "13579" ch then
           odd := odd +ₚ (1 : Int)
         else
           let _ := ()

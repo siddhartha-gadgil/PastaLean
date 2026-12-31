@@ -1,4 +1,4 @@
-from contracts import *
+from pastalean.contracts import *
 
 def digits(n: int):
     """Given a positive integer n, return the product of the odd digits.

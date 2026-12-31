@@ -7,7 +7,6 @@ open Libraries
 open Std.Do
 
 set_option linter.all false
-set_option mvcgen.warning false
 
 set_option maxHeartbeats 800000
 
@@ -17,7 +16,7 @@ set_option maxHeartbeats 800000
 
 /- Python source converted to produce the Lean below (the exact input to PastaLean):
 
-from contracts import *
+from pastalean.contracts import *
 import random
 import functools
 import collections
@@ -78,7 +77,7 @@ theorem maximumSetSize_correct :
   by
   intro nums1 nums2 s1 s2 n a b
   simp only [maximumSetSize, pyMin_pair, PyHAdd.hAdd, pyFloorDiv, PyFloorDiv.floorDiv]
-  rw [if_neg (by decide)]
+  rw [ite_eq_right (by decide)]
   have hF : (0:Int) ≤ (pyLen nums1).fdiv 2 := by
     rw [Int.fdiv_eq_ediv_of_nonneg _ (by norm_num : (0:Int) ≤ 2)]
     exact Int.ediv_nonneg (pyLen_list_nonneg _) (by norm_num)

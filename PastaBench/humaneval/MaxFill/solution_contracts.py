@@ -1,5 +1,5 @@
 from typing import *
-from contracts import *
+from pastalean.contracts import *
 import math
 
 def max_fill(grid: List[List[int]], capacity: int):

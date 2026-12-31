@@ -131,6 +131,8 @@ class ASTToJsonLeanVisitorBase:
         local sibling `.py` we could translate ourselves."""
         if not isinstance(module_name, str) or not module_name:
             return False
+        if module_name in self.supported_modules:
+            return False
         root = module_name.split(".")[0]
         if root in self.supported_modules or root in self.type_only_modules:
             return False

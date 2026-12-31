@@ -33,7 +33,7 @@ from bisect import *
 from string import *
 from operator import *
 from math import *
-from contracts import *
+from pastalean.contracts import *
 
 def findTheDifference(s: str, t: str) -> str:
     # The function's purpose is to find the single character that was added to a string `s`
