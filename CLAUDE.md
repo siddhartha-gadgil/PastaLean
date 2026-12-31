@@ -28,6 +28,75 @@ only the files you actually need.
 - **Comments: minimal and precise** (see Code writing tips below).
 - **STOP** only after significant changes are done. Donot stop after any small change. Edit your fix properly, test, edit again. Only stop when it's a good place to stop.
 
+## English to use
+
+- The english you should use should load the humanize skill and make sure it is academic, Full sentences, and DONOT write token optimized english.
+- Documentation should be professional, intuition, example, and build up should be there, so that any reader and not only AI, can read it smoothly.
+- Your sentences should start from articles instead of verbs, clarity in language is important.
+
+### Writing that does not read as AI
+
+The habits below are what make a page read as machine-written. They apply to the docs, to PR and
+commit messages, to issue replies, and to code comments. Each one spends the reader's attention and
+returns nothing, so the fix is to remove it rather than to soften it. This list is the short form
+of the humanize skill, which is worth loading in full for anything longer than a few paragraphs.
+
+**State the point instead of staging it.**
+
+- Avoid `not X but Y`, and its relatives `not just X, it is Y` and `X rather than Y`. The negative
+  half names a claim nobody made, so the positive half only sounds larger than it is. A contrast
+  earns its place when the reader genuinely holds the belief being corrected, and not otherwise.
+- A closing line that restates the paragraph above it is filler. `That is the real win.` and
+  `This is what makes the design work.` carry no fact. The paragraph should end on its last fact.
+- A run-up is deletable in full, not merely in tone. `Let us dive in`, `Here is the thing`,
+  `It is worth noting that` and `At a high level` are all removable without loss.
+- An objection that appears nowhere else on the page should not be answered. `This is not about
+  performance` and `One might be tempted to` are usually leftovers from an earlier draft.
+
+**Let the shape follow the meaning.**
+
+- A list has three items because the idea has three parts, never because three sounds complete.
+- Em dashes are out. A full stop, a comma, a colon or a bracket states how two clauses relate,
+  whereas a dash declines to choose. Hyphens inside code, paths and identifiers are untouched.
+- Sentence length should vary. Prose where every sentence runs the same length reads as generated.
+- Several consecutive sentences should not open with the same subject.
+
+**Do not inflate.**
+
+- The words `crucial`, `key`, `robust`, `powerful`, `seamless`, `leverage`, `delve`, `landscape`,
+  `showcase`, `underscore` and `testament` almost always replace a concrete statement. Write what
+  the thing does instead.
+- Significance claims such as `marks a turning point`, `plays a key role` and `highlights the
+  importance of` dress an ordinary fact as a discovery. Keep the fact and drop the frame.
+- The verbs `is`, `are` and `has` are the right ones. `Serves as`, `stands as`, `boasts` and
+  `represents` are longer ways of saying them.
+- A claim is attributed to the source that makes it, or it is cut. `Experts argue` attributes
+  nothing.
+
+**Formatting carries meaning or it goes.**
+
+- Headings are sentence case. No title case, no emoji, no arrows, no horizontal rule between every
+  section.
+- A bold label on every item of a list is decoration. When the labels hold no information of their
+  own, the list should be prose.
+- The first sentence under a heading does not restate the heading.
+
+**Write about the subject, not about the page.**
+
+- The text should not describe what it replaced, how it was assembled, or what the table below
+  shows. The reader can see the table.
+- Context the reader already holds does not need rebuilding. In a reply, the decision comes first
+  and the reasoning follows only where it would change the reader's mind.
+
+**Be concrete.** The specific name, file and value does the work that an adjective cannot:
+
+> `math.log2(2**1024)` returned `0.0` where CPython gives `1024.0`, because the argument went
+> through `float(n)` first.
+
+says more than:
+
+> The logarithm functions had robustness issues with very large inputs.
+
 ---
 
 ## The pipeline (Python text → Lean text)
