@@ -82,14 +82,14 @@ def jsonStringLiteral? (json : Json) : Option String :=
   | _ => none
 
 /-- Escape a literal chunk so it is safe inside a Lean interpolated string `s!"…"`: backslash,
-double quote and the interpolation braces are escaped, and control characters spelled out. -/
+double quote and the interpolation-opening brace are escaped, and control characters spelled out. A
+literal `}` is left bare, because `s!` has no `\}` escape and rejects one. -/
 def escapeInterpChunk (s : String) : String :=
   s.foldl (fun acc c =>
     acc ++ (match c with
       | '\\' => "\\\\"
       | '"' => "\\\""
       | '{' => "\\{"
-      | '}' => "\\}"
       | '\n' => "\\n"
       | '\t' => "\\t"
       | '\r' => "\\r"

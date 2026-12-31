@@ -5,14 +5,19 @@ import PastaLean.PyAPI.CommonProtocols.Iterable
 
 namespace PastaLean
 
-/-- Python's whitespace set for `str.split()`/`strip()` — ASCII space/tab/newline/CR plus vertical
-tab (`\v`), form feed (`\f`), and the common Unicode blanks NEL (U+0085) and NBSP (U+00A0), so a
-`str.split()` on `"a\xa0b"` (a non-breaking space) drops it as CPython does. -/
+/-- Python's whitespace set for `str.split()`/`strip()`/`isspace()`: the 29 code points CPython
+treats as whitespace, which are the ASCII blanks, the file and record separators U+001C to U+001F,
+NEL, NBSP, OGHAM SPACE MARK, the EN QUAD to HAIR SPACE run U+2000 to U+200A, the line and paragraph
+separators, NARROW NO-BREAK SPACE, MEDIUM MATHEMATICAL SPACE and IDEOGRAPHIC SPACE. The zero-width
+and format characters U+200B, U+00AD and U+FEFF are not whitespace, as in CPython, so a
+`str.split()` on `"a\xa0b"` (a non-breaking space) drops it while one on `"a\u200bb"` does not. -/
 private def isPyWhitespace (c : Char) : Bool :=
   c = ' ' || c = '\t' || c = '\n' || c = '\r'
     || c.val == 0x0b || c.val == 0x0c || c.val == 0x1c || c.val == 0x1d
     || c.val == 0x1e || c.val == 0x1f || c.val == 0x85 || c.val == 0xa0
-    || c.val == 0x2028 || c.val == 0x2029
+    || c.val == 0x1680 || (0x2000 ≤ c.val && c.val ≤ 0x200a)
+    || c.val == 0x2028 || c.val == 0x2029 || c.val == 0x202f || c.val == 0x205f
+    || c.val == 0x3000
 
 /-- Helper used by `strip` to remove matching characters from the left. -/
 private def stripLeftBy (p : Char → Bool) : List Char → List Char
@@ -137,30 +142,54 @@ def pyStringZfill (s : String) (width : Int) : String :=
     | '+' :: rest => "+" ++ zeros ++ String.ofList rest
     | _ => zeros ++ s
 
+/-- The `chars` value that stands for "no argument was given", so that `strip` falls back to the
+whitespace set. An explicit `" "` is an ordinary character set naming the space, exactly as in
+CPython. This mirrors `splitNoSepSentinel`, which `str.split` uses for the same reason. -/
+def stripNoCharsSentinel : String := "\x00\x00PASTA_STRIP_WS\x00\x00"
+
+/-- Python `str.expandtabs(tabsize=8)`: every tab is replaced by spaces up to the next multiple of
+`tabsize`, and is dropped when `tabsize` is zero or negative. A newline or carriage return resets
+the column; every other character advances it by one. -/
+def pyStringExpandtabs (s : String) (tabsize : Int := 8) : String :=
+  let rec go : List Char → Nat → List Char → List Char
+    | [], _, accRev => accRev
+    | '\t' :: rest, col, accRev =>
+        if tabsize ≤ 0 then go rest col accRev
+        else
+          let t := tabsize.toNat
+          let pad := t - col % t
+          go rest (col + pad) (List.replicate pad ' ' ++ accRev)
+    | c :: rest, col, accRev =>
+        let col' := if c = '\n' || c = '\r' then 0 else col + 1
+        go rest col' (c :: accRev)
+  String.ofList (go s.toList 0 []).reverse
+
 /--
 Concrete string implementation for Python `strip`.
 
 When `chars` is omitted, Python strips surrounding whitespace. When `chars` is given,
 Python treats it as a set of characters to trim from both ends.
 -/
-def pyStringStrip : String → (chars : String := " ") → String
+def pyStringStrip : String → (chars : String := stripNoCharsSentinel) → String
   | s, chars =>
-      if chars = " " then
+      if chars = stripNoCharsSentinel then
         stripBy isPyWhitespace s
       else
         let stripCharSet := chars.toList
         stripBy (fun c => stripCharSet.contains c) s
 
 /-- Python `lstrip`: drop leading whitespace, or leading characters from `chars`. -/
-def pyStringLstrip : String → (chars : String := " ") → String
+def pyStringLstrip : String → (chars : String := stripNoCharsSentinel) → String
   | s, chars =>
-      let p := if chars = " " then isPyWhitespace else (fun c => chars.toList.contains c)
+      let p := if chars = stripNoCharsSentinel then isPyWhitespace
+               else (fun c => chars.toList.contains c)
       String.ofList (stripLeftBy p s.toList)
 
 /-- Python `rstrip`: drop trailing whitespace, or trailing characters from `chars`. -/
-def pyStringRstrip : String → (chars : String := " ") → String
+def pyStringRstrip : String → (chars : String := stripNoCharsSentinel) → String
   | s, chars =>
-      let p := if chars = " " then isPyWhitespace else (fun c => chars.toList.contains c)
+      let p := if chars = stripNoCharsSentinel then isPyWhitespace
+               else (fun c => chars.toList.contains c)
       String.ofList (stripLeftBy p s.toList.reverse).reverse
 
 /-- Clamp a Python slice bound (negative counts from the end) into `[0, n]`. -/
@@ -295,14 +324,32 @@ def pyStringSplit : String → (sep : String := splitNoSepSentinel) → List Str
         else
           s.splitOn sep
 
-/-- Python `str.splitlines()`: split on line boundaries (`\n`, `\r`, `\r\n`), dropping the empty
-tail a trailing newline would produce. `"a\nb\n".splitlines() == ["a", "b"]`; `"".splitlines() == []`. -/
-def pyStringSplitlines (s : String) : List String :=
-  if s.isEmpty then []
-  else
-    let s := (s.replace "\r\n" "\n").replace "\r" "\n"
-    let parts := s.splitOn "\n"
-    if s.endsWith "\n" then parts.dropLast else parts
+/-- The code points `str.splitlines` breaks at. This is not the whitespace set: U+001F and the
+horizontal blanks are whitespace without being line boundaries. -/
+private def isPyLineBoundary (c : Char) : Bool :=
+  c = '\n' || c = '\r'
+    || c.val == 0x0b || c.val == 0x0c || c.val == 0x1c || c.val == 0x1d
+    || c.val == 0x1e || c.val == 0x85 || c.val == 0x2028 || c.val == 0x2029
+
+/-- Python `str.splitlines(keepends=False)`: break at every line-boundary code point, counting
+`\r\n` as one boundary, with a trailing boundary adding no empty line. Under `keepends` each line
+keeps the characters it was broken at. `"a\nb\n".splitlines() == ["a", "b"]`;
+`"".splitlines() == []`. -/
+def pyStringSplitlines (s : String) (keepends : Bool := false) : List String :=
+  let rec go : List Char → List Char → List String → List String
+    | [], currentRev, accRev =>
+        (if currentRev.isEmpty then accRev
+         else String.ofList currentRev.reverse :: accRev).reverse
+    | '\r' :: '\n' :: rest, currentRev, accRev =>
+        let line := if keepends then '\n' :: '\r' :: currentRev else currentRev
+        go rest [] (String.ofList line.reverse :: accRev)
+    | c :: rest, currentRev, accRev =>
+        if isPyLineBoundary c then
+          let line := if keepends then c :: currentRev else currentRev
+          go rest [] (String.ofList line.reverse :: accRev)
+        else
+          go rest (c :: currentRev) accRev
+  go s.toList [] []
 
 /-- Concrete string implementation for Python `splitlines()`. -/
 def pyStringSplitLines : String → List String
@@ -317,7 +364,7 @@ def pyReplace : String → (old : String) → (new : String) → String :=
   pyStringReplace
 
 /-- Public runtime surface for Python `strip`. -/
-def pyStrip : String → (chars : String := " ") → String
+def pyStrip : String → (chars : String := stripNoCharsSentinel) → String
   | s, chars => pyStringStrip s chars
 
 def pyStringCount : String → (sub : String) → Int
@@ -350,6 +397,11 @@ def pyIsAlphanum : String → Bool
 
 def pyIsWhitespace : String → Bool
   | s => !s.isEmpty && s.toList.all isPyWhitespace
+
+/-- Python `str.isascii()`: every character is in U+0000 to U+007F. Unlike the other `isX`
+predicates it is `True` on the empty string. -/
+def pyIsAscii (s : String) : Bool :=
+  s.toList.all (fun c => c.val ≤ 0x7f)
 
 
 def pyPartition : String → (sep : String) → (String × String × String)

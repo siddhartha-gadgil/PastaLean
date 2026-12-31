@@ -128,3 +128,22 @@ info: 9
 /-- info: "49382716054938271744.00" -/
 #guard_msgs in
 #eval pyFormatSpec (49382716054938271744.0 : Float) ".2f"
+
+-- `repr` of a string escapes the ASCII control characters and DEL as `\xhh`, the way CPython does.
+-- The short escapes and the choice of quote are unchanged.
+#guard pyReprString (String.singleton (Char.ofNat 0x00)) == "'\\x00'"
+#guard pyReprString (String.singleton (Char.ofNat 0x07)) == "'\\x07'"
+#guard pyReprString (String.singleton (Char.ofNat 0x1b)) == "'\\x1b'"
+#guard pyReprString (String.singleton (Char.ofNat 0x7f)) == "'\\x7f'"
+#guard pyReprString "a\x00b" == "'a\\x00b'"
+#guard pyReprString "\t" == "'\\t'"
+#guard pyReprString "\n" == "'\\n'"
+#guard pyReprString "\r" == "'\\r'"
+#guard pyReprString "\\" == "'\\\\'"
+#guard pyReprString "'" == "\"'\""
+#guard pyReprString "\"" == "'\"'"
+#guard pyReprString "'\"" == "'\\'\"'"
+#guard pyReprString " ~" == "' ~'"
+#guard pyReprString ("'" ++ String.singleton (Char.ofNat 0x07)) == "\"'\\x07\""
+#guard pyHexPadded 2 7 == "07"
+#guard pyHexPadded 4 0x2028 == "2028"
