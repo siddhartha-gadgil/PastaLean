@@ -110,4 +110,42 @@ info: 120
 #guard_msgs in
 #eval pyMathFactorial 5
 
+/-! ### Logarithms past the largest double
+
+`float(2**1024)` already raises `OverflowError`, but CPython takes the logarithm of an int from its
+bit length, so these are its own answers. The two-argument form is `log x / log base`, which is why
+`log(10**400, 10)` lands just under 400. -/
+
+#guard pyMathLog2 ((2 : Int) ^ 1024) == 1024.0
+#guard pyMathLog ((2 : Int) ^ 1024) == 709.782712893384
+#guard pyMathLog10 ((10 : Int) ^ 400) == 400.0
+#guard pyMathLog ((10 : Int) ^ 400) (10 : Int) == 399.99999999999994
+#guard pyMathLog2 ((3 : Int) * 2 ^ 1070) == 1071.584962500721
+#guard pyMathLog (8 : Int) (2 : Int) == 3.0
+#guard pyMathLog (8 : Int) (2.0 : Float) == 3.0
+#guard pyMathLog ((7 : Rat) / 2) == 1.252762968495368
+
+-- A rational out of float range at either end still has `log (n/d) = log n - log d`.
+#guard pyMathLog (1 / (10 : Rat) ^ 400) == -921.0340371976182
+
+/-! ### The domain, where CPython raises `ValueError` -/
+
+#guard (pyMathLogOfFloat? Float.log 0.0).isNone
+#guard (pyMathLogOfFloat? Float.log (-0.0)).isNone
+#guard (pyMathLogOfInt? Float.log 0).isNone
+#guard (pyMathLogOfInt? Float.log (-1)).isNone
+#guard (pyMathLogOfRat? Float.log 0).isNone
+-- A `nan` fails every comparison, so it is in the domain and propagates.
+#guard (pyMathLogOfFloat? Float.log (0.0 / 0.0)).isSome
+
+/-! ### `floor`, `ceil` and `trunc` keep an exact argument exact -/
+
+#guard pyMathFloor ((10 : Int) ^ 23) == (10 : Int) ^ 23
+#guard pyMathCeil ((10 : Int) ^ 23) == (10 : Int) ^ 23
+#guard pyMathFloor ((10 : Int) ^ 400) == (10 : Int) ^ 400
+#guard pyMathTrunc ((10 : Int) ^ 400) == (10 : Int) ^ 400
+#guard pyMathFloor ((7 : Rat) / 2) == 3
+#guard pyMathCeil ((7 : Rat) / 2) == 4
+#guard pyMathTrunc (-(7 : Rat) / 2) == -3
+
 end Libraries.math
