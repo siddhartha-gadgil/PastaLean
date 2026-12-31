@@ -868,7 +868,7 @@ def annotate_container_returning_calls(module_json):
 # in exact mode (mirrors `pythonLibraryMapReal?` on the Lean side). A function that (transitively)
 # produces one of these can't stay in `ℚ`, so its floats lower to `ℝ` instead.
 REAL_TRANSCENDENTAL_MEMBERS = {
-    "math": {"sqrt", "exp", "log", "sin", "cos", "tan", "pi", "e"},
+    "math": {"sqrt", "exp", "log", "log2", "log10", "sin", "cos", "tan", "pi", "e"},
     "numpy": {"exp", "log", "log10", "log2", "sqrt", "std"},
     "scipy": {"pi", "gamma", "gmean", "norm"},
 }

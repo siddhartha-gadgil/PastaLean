@@ -3,6 +3,41 @@ import Libraries.math.MathDef
 
 namespace Libraries.math
 
+/-! ### The `ℝ` surface
+
+`simp` normalizes an exact-mode `math` call to its Mathlib counterpart: the argument leaves
+`PyMathRealArg`, and the member becomes `Real.log`/`Real.logb`. The two steps are kept apart so they
+are confluent — a `math.log` call always unfolds to `Real.logb`, and only then does an omitted base
+collapse to `Real.log`. -/
+
+@[simp] theorem toReal_real (x : ℝ) : PyMathRealArg.toReal x = x := rfl
+@[simp] theorem toReal_rat (q : ℚ) : PyMathRealArg.toReal q = (q : ℝ) := rfl
+@[simp] theorem toReal_int (n : ℤ) : PyMathRealArg.toReal n = (n : ℝ) := rfl
+@[simp] theorem toReal_nat (n : ℕ) : PyMathRealArg.toReal n = (n : ℝ) := rfl
+
+/-- `math.log(x, base)` is Mathlib's `Real.logb`. -/
+@[simp] theorem pyMathLogR_eq {α : Type} [PyMathRealArg α] (x : α) (base : ℝ) :
+    pyMathLogR x base = Real.logb base (PyMathRealArg.toReal x) := rfl
+
+/-- The default base, which is what an omitted second argument elaborates to: `Real.logb` divides by
+`Real.log e = 1`, leaving `Real.log`. -/
+@[simp] theorem logb_exp_one (y : ℝ) : Real.logb (Real.exp 1) y = Real.log y := by
+  simp [Real.logb]
+
+@[simp] theorem pyMathLog2R_eq {α : Type} [PyMathRealArg α] (x : α) :
+    pyMathLog2R x = Real.logb 2 (PyMathRealArg.toReal x) := rfl
+
+@[simp] theorem pyMathLog10R_eq {α : Type} [PyMathRealArg α] (x : α) :
+    pyMathLog10R x = Real.logb 10 (PyMathRealArg.toReal x) := rfl
+
+/-- `math.log2` of a power of two is exact over `ℝ`, at any size. The computable twin agrees
+(`PALC/Libraries/math/math_test.lean` pins `n = 1024`) because it takes the logarithm from the bit
+length instead of converting to a double first. -/
+theorem pyMathLog2R_two_pow (n : ℕ) : pyMathLog2R ((2 : Int) ^ n) = n := by
+  simp only [pyMathLog2R_eq, toReal_int]
+  rw [show (((2 : Int) ^ n : Int) : ℝ) = (2 : ℝ) ^ n by push_cast; ring]
+  simp [Real.logb_pow, Real.logb_self_eq_one]
+
 /-! ### `gcd` -/
 
 /-- `math.gcd` is commutative. -/

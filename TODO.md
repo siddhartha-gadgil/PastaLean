@@ -102,6 +102,14 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
 - **`json`**: `load`/`dump` (file objects), `object_hook`/`object_pairs_hook`/`default`/`cls`,
   `NaN`/`Infinity` (floats are exact rationals; reals with infinities are not modelled), a user `dict`
   passed to `dumps` comes out in `Std.HashMap` order rather than insertion order.
+- **`math`**: exact-mode `math.pow` silently truncates a negative exponent (`pyMathPowExact` applies
+  `y.toNat`, so `math.pow(2, -1)` is `1` where CPython gives `0.5`). Fixing it is a decision about
+  whether exact `math.pow` stays in `ℤ` or widens to `ℚ`, which is what CPython's float result
+  models. The real (`ℝ`) map covers only `sqrt exp log log2 log10 sin cos tan pi e`, so in exact
+  mode `asin`/`acos`/`atan`/`sinh`/`cosh`/`tanh`/`expm1`/`log1p`/`radians`/`degrees`/`hypot`/`atan2`
+  still fall back to `Float` and stay unprovable. `math.log1p` is computed as `log(1 + x)`, which
+  loses every significant digit near zero: `math.log1p(1e-20)` is `1e-20` in CPython and `0.0` here.
+  `math.prod` takes only a `List Int`.
 - **`re`**: possessive quantifiers and atomic groups, Unicode classes beyond ASCII,
   `finditer`, `subn`, `Pattern.groups`/`groupindex`, `Match.groupdict`, `re.error` details.
 - Class-library declarations (`Libraries/datetime/Mapping.lean`) are JSON written by hand-maintained
