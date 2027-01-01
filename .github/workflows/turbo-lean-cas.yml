@@ -1,0 +1,251 @@
+name: turbo-lean CAS & Verification
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-pr:
+    name: Verify PR (untrusted, read-only)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      TURBO_LEAN_HOME: ${{ github.workspace }}/.turbo-cache
+      TURBO_LEAN_PIN_FREE: "1"
+    steps:
+      - name: Checkout PastaLean
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Install host prerequisites (zstd, bubblewrap)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd bubblewrap
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: "stable"
+
+      - name: Checkout turbo-lean
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Switch repository to lfglabs-dev/turbo-lean once upstream pin-free + Release TLCP v1 dep-cone support merges
+          repository: mh0pe/turbo-lean-public
+          ref: main
+          path: .turbo-lean-src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Lean toolchains and build turbo-lean
+        run: |
+          set -euo pipefail
+          TL_TC="$(tr -d '[:space:]' < .turbo-lean-src/lean/lean-toolchain)"
+          PL_TC="$(tr -d '[:space:]' < lean-toolchain)"
+          [ -x "$HOME/.elan/bin/elan" ] || .turbo-lean-src/scripts/release_binary.sh install-elan
+          export PATH="$HOME/.elan/bin:$HOME/.local/bin:$PATH"
+          for TC in "$TL_TC" "$PL_TC"; do
+            "$HOME/.elan/bin/elan" toolchain list | grep -Fq "$TC" || "$HOME/.elan/bin/elan" toolchain install "$TC"
+          done
+          "$HOME/.elan/bin/elan" default "$TL_TC"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          (cd .turbo-lean-src/lean && LEAN_NUM_THREADS=2 lake build || LEAN_NUM_THREADS=1 lake build)
+          cargo build --release --locked --manifest-path .turbo-lean-src/Cargo.toml
+          mkdir -p "$HOME/.local/bin"
+          cp .turbo-lean-src/target/release/turbo-lean "$HOME/.local/bin/turbo-lean"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          rm -rf .turbo-lean-src
+          "$HOME/.elan/bin/elan" default "$PL_TC"
+          lean --version
+          turbo-lean --version
+
+      - name: Detect base turbo-lean.toml and materialize pinned manifest git packages
+        id: base-cfg
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if git cat-file -e "origin/${BASE_REF}:turbo-lean.toml" 2>/dev/null; then
+            echo "has_base_toml=true" >> "$GITHUB_OUTPUT"
+            python3 - <<'PY'
+          import json
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          manifest_path = pathlib.Path("lake-manifest.json")
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          pkg_dir_raw = manifest.get("packagesDir", ".lake/packages")
+          pkg_dir = pathlib.PurePosixPath(pkg_dir_raw)
+          if pkg_dir.is_absolute() or ".." in pkg_dir.parts or not pkg_dir_raw:
+              sys.exit(f"Unsafe packagesDir in lake-manifest.json: {pkg_dir_raw!r}")
+
+          root = pathlib.Path(pkg_dir_raw)
+          root.mkdir(parents=True, exist_ok=True)
+          rev_re = re.compile(r"^[0-9a-fA-F]{40}$")
+
+          for pkg in manifest.get("packages", []):
+              if pkg.get("type") != "git":
+                  continue
+              name = str(pkg.get("name", "")).replace("«", "").replace("»", "")
+              if not name or "/" in name or name in (".", ".."):
+                  sys.exit(f"Unsafe package name in lake-manifest.json: {pkg.get('name')!r}")
+              url = str(pkg.get("url", ""))
+              if not url.startswith("https://github.com/"):
+                  sys.exit(f"Unsupported package git URL for {name}: {url!r}")
+              rev = str(pkg.get("rev", ""))
+              if not rev_re.match(rev):
+                  sys.exit(f"Non-pinned package revision for {name}: {rev!r}")
+              dest = root / name
+              if dest.exists():
+                  continue
+              dest.mkdir(parents=True, exist_ok=True)
+              subprocess.run(["git", "-C", str(dest), "init", "-q"], check=True)
+              subprocess.run(
+                  ["git", "-c", "protocol.file.allow=never", "-C", str(dest), "fetch", "--depth", "1", "-q", url, rev],
+                  check=True,
+              )
+              subprocess.run(["git", "-C", str(dest), "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
+              print(f"Materialized {name} @ {rev}")
+          PY
+          else
+            echo "has_base_toml=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Pull CAS + TLCP v1 dep-cone bundle (untrusted PR)
+        if: steps.base-cfg.outputs.has_base_toml == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          turbo-lean --json cache pull \
+            --project-dir . \
+            --repo "${{ github.repository }}" \
+            --tag turbo-lean-cache \
+            --dep-cones \
+            --base "origin/${{ github.base_ref }}" \
+            --trust-domain untrusted \
+          || echo "::warning::no published PastaLean CAS bundle found yet"
+
+      - name: Verify PR incrementally (untrusted)
+        if: steps.base-cfg.outputs.has_base_toml == 'true'
+        run: |
+          turbo-lean --json pr-verify --mode untrusted --pin-free --base "origin/${{ github.base_ref }}" --project-dir .
+
+      - name: Bootstrap verification (base has no turbo-lean.toml yet)
+        if: steps.base-cfg.outputs.has_base_toml != 'true'
+        run: |
+          set -euo pipefail
+          echo "::notice::origin/${{ github.base_ref }} does not have turbo-lean.toml yet; full base-pinned pr-verify activates once turbo-lean.toml lands on ${{ github.base_ref }}."
+          turbo-lean doctor --project-dir .
+          turbo-lean --json build --audit --pin-free +TypeInfer --project-dir .
+
+  publish-cas:
+    name: Build, verify, and publish CAS bundles
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    env:
+      TURBO_LEAN_HOME: ${{ github.workspace }}/.turbo-cache
+      TURBO_LEAN_PIN_FREE: "1"
+    steps:
+      - name: Checkout PastaLean
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Install host prerequisites (zstd, bubblewrap)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd bubblewrap
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: "stable"
+
+      - name: Checkout turbo-lean
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Switch repository to lfglabs-dev/turbo-lean once upstream pin-free + Release TLCP v1 dep-cone support merges
+          repository: mh0pe/turbo-lean-public
+          ref: main
+          path: .turbo-lean-src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Lean toolchains and build turbo-lean
+        run: |
+          set -euo pipefail
+          TL_TC="$(tr -d '[:space:]' < .turbo-lean-src/lean/lean-toolchain)"
+          PL_TC="$(tr -d '[:space:]' < lean-toolchain)"
+          [ -x "$HOME/.elan/bin/elan" ] || .turbo-lean-src/scripts/release_binary.sh install-elan
+          export PATH="$HOME/.elan/bin:$HOME/.local/bin:$PATH"
+          for TC in "$TL_TC" "$PL_TC"; do
+            "$HOME/.elan/bin/elan" toolchain list | grep -Fq "$TC" || "$HOME/.elan/bin/elan" toolchain install "$TC"
+          done
+          "$HOME/.elan/bin/elan" default "$TL_TC"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          (cd .turbo-lean-src/lean && LEAN_NUM_THREADS=2 lake build || LEAN_NUM_THREADS=1 lake build)
+          cargo build --release --locked --manifest-path .turbo-lean-src/Cargo.toml
+          mkdir -p "$HOME/.local/bin"
+          cp .turbo-lean-src/target/release/turbo-lean "$HOME/.local/bin/turbo-lean"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          rm -rf .turbo-lean-src
+          "$HOME/.elan/bin/elan" default "$PL_TC"
+          lean --version
+          turbo-lean --version
+
+      - name: Fetch Mathlib prebuilt cache (best effort)
+        run: |
+          lake exe cache get || echo "::warning::lake exe cache get skipped or failed"
+
+      - name: Pull CAS + TLCP v1 dep-cone bundle (trusted master/dispatch)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          turbo-lean --json cache pull \
+            --project-dir . \
+            --repo "${{ github.repository }}" \
+            --tag turbo-lean-cache \
+            --dep-cones \
+            --trust-domain trusted \
+          || echo "::warning::no published PastaLean CAS bundle found yet"
+
+      - name: Build and audit PastaLean core targets (master/dispatch)
+        run: |
+          turbo-lean --json build --audit --pin-free PastaLean Libraries TypeInfer PALC py2lean typeinfer --project-dir .
+
+      - name: Publish rolling PastaLean CAS + TLCP v1 dep-cone bundles (master/dispatch)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          turbo-lean --json cache push \
+            --project-dir . \
+            --repo "${{ github.repository }}" \
+            --tag turbo-lean-cache \
+            --dep-cones \
+            --keep 5

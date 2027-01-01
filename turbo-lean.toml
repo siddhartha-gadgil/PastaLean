@@ -1,0 +1,48 @@
+[project]
+exclude = ["docs", "docbuild", "FFI", "cp_harness"]
+
+[cache]
+auto_pull = true
+repo = "siddhartha-gadgil/PastaLean"
+tag = "turbo-lean-cache"
+dep_cones = true
+
+[kernel]
+engine = "standard"
+pin_free = true
+
+[host_effects]
+trust = [
+  "Mathlib.*",
+  "Batteries.*",
+  "Aesop.*",
+  "Qq.*",
+  "Plausible.*",
+  "ProofWidgets.*",
+]
+
+[unsafe]
+allow = [
+  "PastaLean.runPyExceptUnsafe",
+  "PastaLean.pyPanicImpl",
+  "PastaLean.pyRaiseOrImpl",
+  "PastaLean.codeFromFunc",
+  "PastaLean.getCode",
+  "PastaLean.elabPyTerm",
+  "PastaLean.Refute.*",
+  "bootEnv",
+  "evalHarness",
+  "runEvalLoop",
+  "initBackend",
+  "main",
+  "_lean_main",
+]
+
+[implemented_by]
+allow = [
+  "PastaLean.runPyExcept",
+  "PastaLean.pyPanic",
+  "PastaLean.pyRaiseOr",
+  "PastaLean.Refute.*",
+  "Libraries.scipy.pyScipyOdeint",
+]
