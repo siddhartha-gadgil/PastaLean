@@ -21,8 +21,19 @@ class PyPrintable (α : Type u) where
 
 export PyPrintable (pyStringify pyReprify)
 
+/-- `n` written as exactly `width` lowercase hex digits, zero-padded on the left. -/
+def pyHexPadded (width n : Nat) : String :=
+  let ds := Nat.toDigits 16 n
+  String.ofList (List.replicate (width - ds.length) '0' ++ ds)
+
 /-- Python's `repr` of a string: single quotes, switching to double when the text contains a `'`
-and no `"`, with the backslash, the active quote and the usual control characters escaped. -/
+and no `"`. The backslash, the active quote, newline, carriage return and tab keep their short
+escapes; printable ASCII is written as itself; and the remaining ASCII control characters and DEL
+are written `\xhh` with lowercase hex digits, as CPython writes them.
+
+A non-ASCII character is still written as itself. CPython escapes it unless `str.isprintable()`
+holds, which needs the Unicode character tables that #60 adds; the branch below is where that
+test goes. -/
 def pyReprString (s : String) : String :=
   let useDouble := s.contains '\'' && !s.contains '"'
   let quote := if useDouble then '"' else '\''
@@ -33,6 +44,8 @@ def pyReprString (s : String) : String :=
       else if c == '\n' then "\\n"
       else if c == '\r' then "\\r"
       else if c == '\t' then "\\t"
+      else if c.val ≥ 0x20 && c.val < 0x7f then String.singleton c
+      else if c.val < 0x80 then "\\x" ++ pyHexPadded 2 c.toNat
       else String.singleton c
   String.singleton quote ++ escaped ++ String.singleton quote
 
