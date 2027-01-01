@@ -134,6 +134,7 @@ info: 9
 -- `\Uhhhhhhhh` by size, with lowercase hex digits.
 #guard pyReprString (String.singleton (Char.ofNat 0x00)) == "'\\x00'"
 #guard pyReprString (String.singleton (Char.ofNat 0x07)) == "'\\x07'"
+#guard pyReprString (String.singleton (Char.ofNat 0x1b)) == "'\\x1b'"
 #guard pyReprString (String.singleton (Char.ofNat 0x7f)) == "'\\x7f'"
 #guard pyReprString (String.singleton (Char.ofNat 0x80)) == "'\\x80'"
 #guard pyReprString (String.singleton (Char.ofNat 0xa0)) == "'\\xa0'"
@@ -142,6 +143,7 @@ info: 9
 #guard pyReprString (String.singleton (Char.ofNat 0xfeff)) == "'\\" ++ "ufeff'"
 #guard pyReprString (String.singleton (Char.ofNat 0xffff)) == "'\\" ++ "uffff'"
 #guard pyReprString (String.singleton (Char.ofNat 0xe0001)) == "'\\" ++ "U000e0001'"
+#guard pyReprString "a\x00b" == "'a\\x00b'"
 -- A printable non-ASCII character is kept as it is.
 #guard pyReprString (String.singleton (Char.ofNat 0xe9)) == "'" ++ String.singleton (Char.ofNat 0xe9) ++ "'"
 #guard pyReprString (String.singleton (Char.ofNat 0x391)) == "'" ++ String.singleton (Char.ofNat 0x391) ++ "'"

@@ -133,6 +133,16 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
 
 ## Strings
 
+- **A `+` or space sign flag in a format spec is ignored.** `f"{42:+06d}"` gives `42` where CPython
+  gives `+00042`, because `pyFmtApply` parses a fill, an alignment, a bare `0` and a width, and
+  nothing between the alignment and the `0`. The argument reaching `pyFmtApply` is already rendered
+  and carries no `+`, so the flag has to be honoured before the number is stringified.
+- **`str.format` cannot tell a rendered string from a rendered number under a bare `0`.**
+  `"{:05}".format("-42")` pads after the sign and gives `-0042`, and `"{:05}".format("ab")` right-aligns
+  to `000ab`; CPython leaves a string left-aligned under a bare `0`, giving `-4200` and `ab000`. An
+  f-string cannot reach either case, because `pyFormatSpec` requires a numeric type.
+- **`str.rpartition` has no entry in `pythonMethodMap`**, so the call falls through to a Lean field
+  access and the program does not translate.
 - **`chr` of a lone surrogate records a `ValueError` instead of returning a one-character string.**
   CPython gives `'\ud800'`; a Lean `String` is a sequence of scalar values and cannot hold one, and
   `Char.ofNat` silently turns it into NUL. `pyChr` now reports the error through `pyPanic`, so the
