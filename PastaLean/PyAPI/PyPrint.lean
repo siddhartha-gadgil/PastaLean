@@ -1,7 +1,7 @@
 import PastaLean.Imports
 import PastaLean.PyAPI.Core
 import PastaLean.PyAPI.Builtins.FloatRepr
-import PastaLean.PyAPI.UnicodeProps
+import PastaLean.PyAPI.Unicode
 
 namespace PastaLean
 

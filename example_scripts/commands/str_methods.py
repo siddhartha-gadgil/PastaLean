@@ -1,9 +1,83 @@
-"""String behaviour outside ASCII, against CPython.
+"""String behaviour against CPython: format specs, whitespace, and Unicode.
 
 Python's `str` is Unicode, so case mapping, classification and `int()` have to answer for every
-script, not only for ASCII. A character can map to more than one under `upper()`, and a capital
-sigma lowercases differently depending on what surrounds it.
+script rather than for ASCII alone. A character can map to more than one under `upper()`, a capital
+sigma lowercases differently depending on what surrounds it, and the whitespace set `strip()` uses
+is wider than the four ASCII blanks. Formatting has its own rule that is easy to get wrong: a bare
+`0` in a format spec is Python's `=` alignment, so the fill goes between the sign and the digits.
 """
+
+
+def zero_padding() -> None:
+    n = -5
+    print(f"INV-{n:05d}")
+    print(f"{0:05d}")
+    print(f"{7:05d}")
+    print("{:05d}".format(-5))
+    print(f"{-42:06x}")
+    print(f"{-42:06X}")
+    print(f"{-5:08b}")
+    print(f"{-1.5:07.2f}")
+    print(f"{2.5:07.2f}")
+
+
+def explicit_alignment() -> None:
+    n = -42
+    print(f"{n:>05d}")
+    print(f"{n:<05d}")
+    print(f"{n:^06d}")
+    print(f"{n:=5d}")
+    print(f"{n:*=6d}")
+    print(f"{n:5d}")
+    print(f"{n:<6d}|")
+
+
+def braces() -> None:
+    x = "a"
+    print(f"{x}-${{NAME}}")
+    print(f"${{{x}}}")
+    print(f"{{{x}}}-{{{x}}}")
+    print(f"{{literal}}")
+    print("{{kept}}".format())
+
+
+def whitespace_set() -> None:
+    wide = chr(0x3000) + "ref" + chr(0x3000)
+    print(len(wide.strip()))
+    print(len((chr(0x1680) + "ref").strip()))
+    print(len((chr(0x2009) + "ref").strip()))
+    print(len((chr(0x205F) + "ref").strip()))
+    print(len((chr(0x200B) + "ref").strip()))
+    print(chr(0x3000).isspace(), chr(0x200B).isspace())
+    print(len(("a" + chr(0x3000) + "b").split()))
+
+
+def explicit_space() -> None:
+    print(len("\ta\t".strip(" ")))
+    print(len(" \ta\t ".strip(" ")))
+    print(len("  a ".lstrip(" ")))
+    print(len(" a  ".rstrip(" ")))
+    print(len("\ta".lstrip(" ")))
+    print("xyxhelloxy".strip("xy"))
+
+
+def line_boundaries() -> None:
+    print(len(("a" + chr(11) + "b").splitlines()))
+    print(len(("a" + chr(12) + "b").splitlines()))
+    print(len(("a" + chr(0x85) + "b").splitlines()))
+    print(len(("a" + chr(0x2028) + "b").splitlines()))
+    print(len(("a" + chr(0x1F) + "b").splitlines()))
+    print(len("a\r\nb".splitlines()))
+    print("a\r\nb\n".splitlines(keepends=True))
+    print("a\nb".splitlines(True))
+
+
+def tabs_and_ascii() -> None:
+    print("a\tb".expandtabs(4))
+    print("a\tb".expandtabs())
+    print("ab\tc".expandtabs(3))
+    print("abc\td".expandtabs(3))
+    print("abc".isascii(), "".isascii(), chr(0xE9).isascii())
 
 
 def encoding() -> None:
@@ -69,14 +143,24 @@ def identifiers_and_printing() -> None:
 
 def representation() -> None:
     print(repr(chr(7)), repr(chr(0x7F)))
+    print(repr("a" + chr(0) + "b"), repr(chr(0x1B)))
     print(repr(chr(0x80)), repr(chr(0xA0)), repr(chr(0xAD)))
     print(repr(chr(0x2028)), repr(chr(0xFEFF)), repr(chr(0xFFFF)))
     print(repr(chr(0xE9)), repr(chr(0x391)))
     print(repr(chr(0xE0001)))
+    print(repr("'" + chr(7)))
+    print(repr("\t"), repr("\\"), repr("'"))
     print(repr([chr(7), chr(0xE9)]))
 
 
 def main() -> None:
+    zero_padding()
+    explicit_alignment()
+    braces()
+    whitespace_set()
+    explicit_space()
+    line_boundaries()
+    tabs_and_ascii()
     encoding()
     case_mapping()
     folding_and_title()

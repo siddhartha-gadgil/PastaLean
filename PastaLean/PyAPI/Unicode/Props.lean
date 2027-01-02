@@ -1,4 +1,4 @@
-import PastaLean.PyAPI.UnicodeTables
+import PastaLean.PyAPI.Unicode.Tables
 
 namespace PastaLean
 

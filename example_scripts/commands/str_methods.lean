@@ -13,12 +13,199 @@ set_option maxHeartbeats 200000
 namespace PastaLean.User.Root
 
 /-
-String behaviour outside ASCII, against CPython.
+String behaviour against CPython: format specs, whitespace, and Unicode.
 
 Python's `str` is Unicode, so case mapping, classification and `int()` have to answer for every
-script, not only for ASCII. A character can map to more than one under `upper()`, and a capital
-sigma lowercases differently depending on what surrounds it.
+script rather than for ASCII alone. A character can map to more than one under `upper()`, a capital
+sigma lowercases differently depending on what surrounds it, and the whitespace set `strip()` uses
+is wider than the four ASCII blanks. Formatting has its own rule that is easy to get wrong: a bare
+`0` in a format spec is Python's `=` alignment, so the fill goes between the sign and the digits.
 -/
+def zero_padding : PastaLean.ProofMode.PyProofM Unit := do
+  let mut n : Int := -(5 : Int)
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "INV-{PastaLean.pyFormatSpec n "05d"}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec (0 : Int) "05d"}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec (7 : Int) "05d"}"]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.pyStrFormat "{:05d}" [PastaLean.PyPrintable.pyStringify (-(5 : Int))])]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec (-(42 : Int)) "06x"}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec (-(42 : Int)) "06X"}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec (-(5 : Int)) "08b"}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec (-(1.5 : Rat)) "07.2f"}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec (2.5 : Rat) "07.2f"}"]
+
+attribute [simp] zero_padding
+
+def zero_padding'rn : IO Unit := do
+  let mut n : Int := -(5 : Int)
+  let _ ← pyPrintIO [pyPrintArg s! "INV-{PastaLean.pyFormatSpec n "05d"}"]
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec (0 : Int) "05d"}"]
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec (7 : Int) "05d"}"]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyStrFormat "{:05d}" [PastaLean.PyPrintable.pyStringify (-(5 : Int))])]
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec (-(42 : Int)) "06x"}"]
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec (-(42 : Int)) "06X"}"]
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec (-(5 : Int)) "08b"}"]
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec (-(1.5 : Float)) "07.2f"}"]
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec (2.5 : Float) "07.2f"}"]
+
+def explicit_alignment : PastaLean.ProofMode.PyProofM Unit := do
+  let mut n : Int := -(42 : Int)
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec n ">05d"}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec n "<05d"}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec n "^06d"}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec n "=5d"}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec n "*=6d"}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec n "5d"}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{PastaLean.pyFormatSpec n "<6d"}|"]
+
+attribute [simp] explicit_alignment
+
+def explicit_alignment'rn : IO Unit := do
+  let mut n : Int := -(42 : Int)
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec n ">05d"}"]
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec n "<05d"}"]
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec n "^06d"}"]
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec n "=5d"}"]
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec n "*=6d"}"]
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec n "5d"}"]
+  let _ ← pyPrintIO [pyPrintArg s! "{PastaLean.pyFormatSpec n "<6d"}|"]
+
+def braces : PastaLean.ProofMode.PyProofM Unit := do
+  let mut x : String := "a"
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "{x}-$\{NAME}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "$\{{x}}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg s! "\{{x }}-\{{x}}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg "{literal}"]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyStrFormat "{{kept}}" [])]
+
+attribute [simp] braces
+
+def braces'rn : IO Unit := do
+  let mut x : String := "a"
+  let _ ← pyPrintIO [pyPrintArg s! "{x}-$\{NAME}"]
+  let _ ← pyPrintIO [pyPrintArg s! "$\{{x}}"]
+  let _ ← pyPrintIO [pyPrintArg s! "\{{x }}-\{{x}}"]
+  let _ ← pyPrintIO [pyPrintArg "{literal}"]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyStrFormat "{{kept}}" [])]
+
+def whitespace_set : PastaLean.ProofMode.PyProofM Unit := do
+  let mut wide : String := PastaLean.pyChr (12288 : Int) +ₚ "ref" +ₚ PastaLean.pyChr (12288 : Int)
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip wide))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip (PastaLean.pyChr (5760 : Int) +ₚ "ref")))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip (PastaLean.pyChr (8201 : Int) +ₚ "ref")))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip (PastaLean.pyChr (8287 : Int) +ₚ "ref")))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip (PastaLean.pyChr (8203 : Int) +ₚ "ref")))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.pyIsWhitespace (PastaLean.pyChr (12288 : Int))),
+          pyPrintArg (PastaLean.pyIsWhitespace (PastaLean.pyChr (8203 : Int)))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplit ("a" +ₚ PastaLean.pyChr (12288 : Int) +ₚ "b")))]
+
+attribute [simp] whitespace_set
+
+def whitespace_set'rn : IO Unit := do
+  let mut wide : String := PastaLean.pyChr (12288 : Int) +ₚ "ref" +ₚ PastaLean.pyChr (12288 : Int)
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip wide))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip (PastaLean.pyChr (5760 : Int) +ₚ "ref")))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip (PastaLean.pyChr (8201 : Int) +ₚ "ref")))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip (PastaLean.pyChr (8287 : Int) +ₚ "ref")))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip (PastaLean.pyChr (8203 : Int) +ₚ "ref")))]
+  let _ ←
+    pyPrintIO
+        [pyPrintArg (PastaLean.pyIsWhitespace (PastaLean.pyChr (12288 : Int))),
+          pyPrintArg (PastaLean.pyIsWhitespace (PastaLean.pyChr (8203 : Int)))]
+  let _ ←
+    pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplit ("a" +ₚ PastaLean.pyChr (12288 : Int) +ₚ "b")))]
+
+def explicit_space : PastaLean.ProofMode.PyProofM Unit := do
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip "\ta\t" " "))]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip " \ta\t " " "))]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringLstrip "  a " " "))]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringRstrip " a  " " "))]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringLstrip "\ta" " "))]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyStringStrip "xyxhelloxy" "xy")]
+
+attribute [simp] explicit_space
+
+def explicit_space'rn : IO Unit := do
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip "\ta\t" " "))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringStrip " \ta\t " " "))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringLstrip "  a " " "))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringRstrip " a  " " "))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringLstrip "\ta" " "))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyStringStrip "xyxhelloxy" "xy")]
+
+def line_boundaries : PastaLean.ProofMode.PyProofM Unit := do
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplitlines ("a" +ₚ PastaLean.pyChr (11 : Int) +ₚ "b")))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplitlines ("a" +ₚ PastaLean.pyChr (12 : Int) +ₚ "b")))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplitlines ("a" +ₚ PastaLean.pyChr (133 : Int) +ₚ "b")))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplitlines ("a" +ₚ PastaLean.pyChr (8232 : Int) +ₚ "b")))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplitlines ("a" +ₚ PastaLean.pyChr (31 : Int) +ₚ "b")))]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplitlines "a\x0d\nb"))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyStringSplitlines "a\x0d\nb\n" (keepends := Bool.true))]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyStringSplitlines "a\nb" Bool.true)]
+
+attribute [simp] line_boundaries
+
+def line_boundaries'rn : IO Unit := do
+  let _ ←
+    pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplitlines ("a" +ₚ PastaLean.pyChr (11 : Int) +ₚ "b")))]
+  let _ ←
+    pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplitlines ("a" +ₚ PastaLean.pyChr (12 : Int) +ₚ "b")))]
+  let _ ←
+    pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplitlines ("a" +ₚ PastaLean.pyChr (133 : Int) +ₚ "b")))]
+  let _ ←
+    pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplitlines ("a" +ₚ PastaLean.pyChr (8232 : Int) +ₚ "b")))]
+  let _ ←
+    pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplitlines ("a" +ₚ PastaLean.pyChr (31 : Int) +ₚ "b")))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyLen (PastaLean.pyStringSplitlines "a\x0d\nb"))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyStringSplitlines "a\x0d\nb\n" (keepends := Bool.true))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyStringSplitlines "a\nb" Bool.true)]
+
+def tabs_and_ascii : PastaLean.ProofMode.PyProofM Unit := do
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyStringExpandtabs "a\tb" (4 : Int))]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyStringExpandtabs "a\tb")]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyStringExpandtabs "ab\tc" (3 : Int))]
+  let _ ← PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.pyStringExpandtabs "abc\td" (3 : Int))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.pyIsAscii "abc"), pyPrintArg (PastaLean.pyIsAscii ""),
+          pyPrintArg (PastaLean.pyIsAscii (PastaLean.pyChr (233 : Int)))]
+
+attribute [simp] tabs_and_ascii
+
+def tabs_and_ascii'rn : IO Unit := do
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyStringExpandtabs "a\tb" (4 : Int))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyStringExpandtabs "a\tb")]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyStringExpandtabs "ab\tc" (3 : Int))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.pyStringExpandtabs "abc\td" (3 : Int))]
+  let _ ←
+    pyPrintIO
+        [pyPrintArg (PastaLean.pyIsAscii "abc"), pyPrintArg (PastaLean.pyIsAscii ""),
+          pyPrintArg (PastaLean.pyIsAscii (PastaLean.pyChr (233 : Int)))]
+
 def encoding : PastaLean.ProofMode.PyProofM Unit := do
   let _ ←
     PastaLean.ProofMode.pyPrintProof
@@ -303,6 +490,10 @@ def representation : PastaLean.ProofMode.PyProofM Unit := do
           pyPrintArg (PastaLean.PyPrintable.pyReprify (PastaLean.pyChr (127 : Int)))]
   let _ ←
     PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.PyPrintable.pyReprify ("a" +ₚ PastaLean.pyChr (0 : Int) +ₚ "b")),
+          pyPrintArg (PastaLean.PyPrintable.pyReprify (PastaLean.pyChr (27 : Int)))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
         [pyPrintArg (PastaLean.PyPrintable.pyReprify (PastaLean.pyChr (128 : Int))),
           pyPrintArg (PastaLean.PyPrintable.pyReprify (PastaLean.pyChr (160 : Int))),
           pyPrintArg (PastaLean.PyPrintable.pyReprify (PastaLean.pyChr (173 : Int)))]
@@ -318,6 +509,12 @@ def representation : PastaLean.ProofMode.PyProofM Unit := do
   let _ ←
     PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.PyPrintable.pyReprify (PastaLean.pyChr (917505 : Int)))]
   let _ ←
+    PastaLean.ProofMode.pyPrintProof [pyPrintArg (PastaLean.PyPrintable.pyReprify ("'" +ₚ PastaLean.pyChr (7 : Int)))]
+  let _ ←
+    PastaLean.ProofMode.pyPrintProof
+        [pyPrintArg (PastaLean.PyPrintable.pyReprify "\t"), pyPrintArg (PastaLean.PyPrintable.pyReprify "\\"),
+          pyPrintArg (PastaLean.PyPrintable.pyReprify "'")]
+  let _ ←
     PastaLean.ProofMode.pyPrintProof
         [pyPrintArg (PastaLean.PyPrintable.pyReprify [PastaLean.pyChr (7 : Int), PastaLean.pyChr (233 : Int)])]
 
@@ -328,6 +525,10 @@ def representation'rn : IO Unit := do
     pyPrintIO
         [pyPrintArg (PastaLean.PyPrintable.pyReprify (PastaLean.pyChr (7 : Int))),
           pyPrintArg (PastaLean.PyPrintable.pyReprify (PastaLean.pyChr (127 : Int)))]
+  let _ ←
+    pyPrintIO
+        [pyPrintArg (PastaLean.PyPrintable.pyReprify ("a" +ₚ PastaLean.pyChr (0 : Int) +ₚ "b")),
+          pyPrintArg (PastaLean.PyPrintable.pyReprify (PastaLean.pyChr (27 : Int)))]
   let _ ←
     pyPrintIO
         [pyPrintArg (PastaLean.PyPrintable.pyReprify (PastaLean.pyChr (128 : Int))),
@@ -343,12 +544,24 @@ def representation'rn : IO Unit := do
         [pyPrintArg (PastaLean.PyPrintable.pyReprify (PastaLean.pyChr (233 : Int))),
           pyPrintArg (PastaLean.PyPrintable.pyReprify (PastaLean.pyChr (913 : Int)))]
   let _ ← pyPrintIO [pyPrintArg (PastaLean.PyPrintable.pyReprify (PastaLean.pyChr (917505 : Int)))]
+  let _ ← pyPrintIO [pyPrintArg (PastaLean.PyPrintable.pyReprify ("'" +ₚ PastaLean.pyChr (7 : Int)))]
+  let _ ←
+    pyPrintIO
+        [pyPrintArg (PastaLean.PyPrintable.pyReprify "\t"), pyPrintArg (PastaLean.PyPrintable.pyReprify "\\"),
+          pyPrintArg (PastaLean.PyPrintable.pyReprify "'")]
   let _ ←
     pyPrintIO [pyPrintArg (PastaLean.PyPrintable.pyReprify [PastaLean.pyChr (7 : Int), PastaLean.pyChr (233 : Int)])]
 
 def main' :=
   (show Unit from
     Id.run do
+      let _ := zero_padding
+      let _ := explicit_alignment
+      let _ := braces
+      let _ := whitespace_set
+      let _ := explicit_space
+      let _ := line_boundaries
+      let _ := tabs_and_ascii
       let _ := encoding
       let _ := case_mapping
       let _ := folding_and_title
@@ -362,6 +575,13 @@ attribute [simp, taste_ingr] main'
 def main''rn :=
   (show Unit from
     Id.run do
+      let _ := zero_padding'rn
+      let _ := explicit_alignment'rn
+      let _ := braces'rn
+      let _ := whitespace_set'rn
+      let _ := explicit_space'rn
+      let _ := line_boundaries'rn
+      let _ := tabs_and_ascii'rn
       let _ := encoding'rn
       let _ := case_mapping'rn
       let _ := folding_and_title'rn

@@ -3,7 +3,7 @@ import PastaLean.PyAPI.FloatOps
 import PastaLean.PyAPI.Operators
 import PastaLean.PyAPI.CommonProtocols.Iterable
 import PastaLean.PyAPI.PyPrint
-import PastaLean.PyAPI.UnicodeProps
+import PastaLean.PyAPI.Unicode
 
 namespace PastaLean
 

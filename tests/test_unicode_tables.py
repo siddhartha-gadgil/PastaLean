@@ -1,4 +1,4 @@
-"""Check that `PastaLean/PyAPI/UnicodeTables.lean` still holds the tables its interpreter produces.
+"""Check that `PastaLean/PyAPI/Unicode/Tables.lean` still holds the tables its interpreter produces.
 
 The table is generated data, and it is the normative character data compiled into PastaLean: a
 program's translated output is decided by the table, not by whoever's interpreter happens to run

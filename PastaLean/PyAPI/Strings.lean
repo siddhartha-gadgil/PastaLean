@@ -2,7 +2,7 @@ import PastaLean.PyAPI.PyPanic
 import PastaLean.Imports
 import PastaLean.PyAPI.Core
 import PastaLean.PyAPI.CommonProtocols.Iterable
-import PastaLean.PyAPI.UnicodeProps
+import PastaLean.PyAPI.Unicode
 
 namespace PastaLean
 

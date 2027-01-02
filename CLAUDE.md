@@ -221,10 +221,11 @@ implementing _what a Python operation does_, it goes here.
   so mixed-numeric results reduce). Instances cover Int/Nat/Rat/Float/String mixes.
 - `Strings.lean`, `Lists.lean`, `Dicts.lean`, `Sets.lean` — per-container helpers
   (`pyStringSplit`, `pyAppend`, `pyItems`, set ops, ...).
-- `UnicodeTables.lean` — **generated data, never hand-edited.** The character classes and the case
+- `Unicode/Tables.lean` — **generated data, never hand-edited.** The character classes and the case
   mappings of every scalar value, read off a CPython by `src/gen_unicode_tables.py` and written as
-  packed hex strings; `UnicodeProps.lean` decodes them once and answers by binary search. The
-  file's header names the interpreter and the Unicode version it was read from. Regenerate with
+  packed hex strings; `Unicode/Props.lean` decodes them once and answers by binary search, and
+  `Unicode.lean` is the import the rest of the runtime uses. The file's header names the interpreter
+  and the Unicode version it was read from. Regenerate with
   `python3 src/gen_unicode_tables.py` and verify with `--check`, which compares the tables rather
   than the whole file: the header's interpreter version moves with every CPython patch release
   while the character data follows the Unicode version, which is fixed within a minor series.
@@ -333,6 +334,15 @@ await into the pure position rather than letting a raw `IO _` leak — see `inli
   `test_refute_daemon.py`, `test_stdin_shapes.py`, `test_contract_qa.py`. `test.py` is a translation
   fixture, not a test.
 
+### Where a new test belongs
+
+A new check goes into the file that already covers its subject. The Lean unit checks for a runtime
+module live in the one `PALC/PyAPI/Test<Module>.lean` that tests it, and a Python program exercising
+a feature area joins the `example_scripts/` program that already exercises that area. Write a new
+file only when the subject itself is new, meaning there is no existing file whose topic contains it.
+Several small files split across one subject cost more to read and to keep in step than one longer
+file does, and the build has to elaborate each of them separately.
+
 ## Build / run quick reference
 
 ```bash
@@ -366,7 +376,7 @@ lake exe palc <dir|file>    # run PALC directly on a dir/file
   does, do NOT add a comment on every edit, and never write multi-line rationale/history blocks.
   Also any pre-existing comment, don't remove it either.
 - Think about robustness solution for the same, touching a generic problem, then just a temporary solution for the same. This will help in future bugs, to avoid code duplication and will help in maintainability of the code.
-- If you find some python code very nice/hard/typical, add them within pre-existing regression tests for those files testing them, or make new ones. Add those examples which really test the boundaries of PastaLean, and which are likely to be bugs if not handled properly.
+- If you find some python code very nice/hard/typical, add it to the pre-existing regression test that covers that area, and write a new file only when no existing one does. Add those examples which really test the boundaries of PastaLean, and which are likely to be bugs if not handled properly.
 
 ## Proof writing
 

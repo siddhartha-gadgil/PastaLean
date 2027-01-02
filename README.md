@@ -11,7 +11,7 @@ PastaLean transpiles Python code into Lean 4 and verifies it there. As the name 
 
 **Blog:** [PastaLean: proving Python correct](https://anirudhg07.github.io/blogs/pastalean-proving-python-correct/) · **Paper:** [arXiv](https://arxiv.org/abs/2610.34205) · **Documentation** : [Docs](https://siddhartha-gadgil.github.io/PastaLean)
 
-PastaLean was awarded the **Best Poster Award(1st position)** at the [RHPL workshop](https://fmindia.cmi.ac.in/rhpl2026/) at [FSTTCS](https://www.fsttcs.org.in/2026/) Conference 2026.
+PastaLean was awarded the **Best Poster Award(1st position)** at the [RHPL workshop](https://fmindia.cmi.ac.in/rhpl2026/poster_competition) at [FSTTCS](https://www.fsttcs.org.in/2026/) Conference 2026.
 
 > [!NOTE]
 > PastaLean is under heavy development, and bugs are being fixed to improve the quality of our conversion.
