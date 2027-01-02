@@ -16,10 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LIB_EXAMPLES = ROOT / "example_scripts" / "libraries"
 CLASS_EXAMPLES = [ROOT / "example_scripts" / "commands" / "class_operator_effects.py"]
-RUNTIME_EXAMPLES = [
-    ROOT / "example_scripts" / "commands" / "str_format_specs.py",
-    ROOT / "example_scripts" / "commands" / "str_whitespace_methods.py",
-]
+RUNTIME_EXAMPLES = [ROOT / "example_scripts" / "commands" / "str_methods.py"]
 
 
 def main() -> int:

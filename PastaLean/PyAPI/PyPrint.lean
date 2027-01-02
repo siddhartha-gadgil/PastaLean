@@ -1,6 +1,7 @@
 import PastaLean.Imports
 import PastaLean.PyAPI.Core
 import PastaLean.PyAPI.Builtins.FloatRepr
+import PastaLean.PyAPI.Unicode
 
 namespace PastaLean
 
@@ -26,14 +27,11 @@ def pyHexPadded (width n : Nat) : String :=
   let ds := Nat.toDigits 16 n
   String.ofList (List.replicate (width - ds.length) '0' ++ ds)
 
-/-- Python's `repr` of a string: single quotes, switching to double when the text contains a `'`
-and no `"`. The backslash, the active quote, newline, carriage return and tab keep their short
-escapes; printable ASCII is written as itself; and the remaining ASCII control characters and DEL
-are written `\xhh` with lowercase hex digits, as CPython writes them.
-
-A non-ASCII character is still written as itself. CPython escapes it unless `str.isprintable()`
-holds, which needs the Unicode character tables that #60 adds; the branch below is where that
-test goes. -/
+/-- Python's `repr` of a string: single quotes, switching to double when the text contains a `'` and
+no `"`. The backslash, the active quote, newline, carriage return and tab keep their short escapes,
+and printable ASCII is written as itself. Every other character is escaped the way CPython escapes
+it: `\xhh` up to U+00FF, `\uhhhh` up to U+FFFF and `\Uhhhhhhhh` above that, with lowercase hex
+digits. A non-ASCII character is escaped exactly when `str.isprintable()` rejects it. -/
 def pyReprString (s : String) : String :=
   let useDouble := s.contains '\'' && !s.contains '"'
   let quote := if useDouble then '"' else '\''
@@ -45,8 +43,10 @@ def pyReprString (s : String) : String :=
       else if c == '\r' then "\\r"
       else if c == '\t' then "\\t"
       else if c.val ≥ 0x20 && c.val < 0x7f then String.singleton c
-      else if c.val < 0x80 then "\\x" ++ pyHexPadded 2 c.toNat
-      else String.singleton c
+      else if pyCharIsPrintable c then String.singleton c
+      else if c.val ≤ 0xff then "\\x" ++ pyHexPadded 2 c.toNat
+      else if c.val ≤ 0xffff then "\\" ++ "u" ++ pyHexPadded 4 c.toNat
+      else "\\" ++ "U" ++ pyHexPadded 8 c.toNat
   String.singleton quote ++ escaped ++ String.singleton quote
 
 /--

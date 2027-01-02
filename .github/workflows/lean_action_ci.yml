@@ -52,6 +52,7 @@ jobs:
         run: |
           uv run python tests/test_stdin_shapes.py
           uv run python tests/test_contract_qa.py
+          uv run python tests/test_unicode_tables.py
 
       - name: Build and Test Lean project
         uses: leanprover/lean-action@v1

@@ -133,11 +133,6 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
 
 ## Strings
 
-- **`repr` of a non-ASCII non-printing character prints the character itself.** CPython writes
-  `\xhh`, `\uhhhh` or `\Uhhhhhhhh` for any character `str.isprintable()` rejects, so
-  `repr(chr(0xad))` is `'\xad'` where we give a raw SOFT HYPHEN. `pyReprString` already escapes the
-  ASCII control characters and DEL; the non-ASCII branch waits on the Unicode character tables that
-  issue #60 adds, and is marked in the source.
 - **A `+` or space sign flag in a format spec is ignored.** `f"{42:+06d}"` gives `42` where CPython
   gives `+00042`, because `pyFmtApply` parses a fill, an alignment, a bare `0` and a width, and
   nothing between the alignment and the `0`. The argument reaching `pyFmtApply` is already rendered
@@ -147,8 +142,23 @@ obligations no witness violates (`tasteProves`, also in `refute?`/`#refute`). Ne
   to `000ab`; CPython leaves a string left-aligned under a bare `0`, giving `-4200` and `ab000`. An
   f-string cannot reach either case, because `pyFormatSpec` requires a numeric type.
 - **`str.rpartition` has no entry in `pythonMethodMap`**, so the call falls through to a Lean field
-  access and the program does not translate. `isidentifier` and `isprintable` are likewise unmapped
-  and belong with #60, since both need the character tables.
+  access and the program does not translate.
+- **`chr` of a lone surrogate records a `ValueError` instead of returning a one-character string.**
+  CPython gives `'\ud800'`; a Lean `String` is a sequence of scalar values and cannot hold one, and
+  `Char.ofNat` silently turns it into NUL. `pyChr` now reports the error through `pyPanic`, so the
+  value is still wrong but `pastalean refute` can see it. An exact answer needs the string runtime
+  rebuilt over code points or WTF-8. `Libraries/json/Decoder.lean` calls `pyChr` twice, so decoding
+  a `\ud800` escape reports the same error.
+- **`str.encode` and `bytes.decode` know three codecs**, UTF-8, ASCII and Latin-1, and take no
+  `errors` argument. Any other codec is a runtime error rather than wrong bytes.
+- **`PyBytes` has `len`, `decode`, equality and printing, and nothing else.** Iteration, indexing,
+  slicing, `in` and hashing are left out on purpose, so a program that needs one fails to elaborate
+  instead of quietly answering about code points.
+- **`hashlib` holds its message as text**, so a chunk of bytes that is not valid UTF-8 is a runtime
+  error where CPython hashes it.
+- **`float()` does not read non-ASCII decimal digits**, which CPython accepts, and `str.istitle` has
+  no entry in `pythonMethodMap`. Both want the same character tables `int()` and the `isX`
+  predicates now use.
 
 ## Translator
 
